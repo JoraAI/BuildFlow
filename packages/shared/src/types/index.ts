@@ -222,6 +222,8 @@ export interface Resource {
   hsnSacCode: string | null;
   brandOrSpec: string | null;
   category: string | null;
+  /** Manufacturer vertical only; null for other verticals. */
+  manufactureItemKind?: 'FINISHED' | 'MATERIAL' | null;
   imageUrl: string | null;
   lastRateUpdatedAt: string | null;
   isActive: boolean;

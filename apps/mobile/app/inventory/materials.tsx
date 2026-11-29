@@ -61,6 +61,27 @@ const MATERIAL_STATUS_TABS = [
 ];
 type MaterialStatus = (typeof MATERIAL_STATUS_TABS)[number]['value'];
 
+const MATERIAL_KIND_TABS = [
+  { value: 'ALL' as const, label: 'All' },
+  { value: 'FINISHED' as const, label: 'Finished' },
+  { value: 'MATERIAL' as const, label: 'Materials' },
+];
+type MaterialKindFilter = (typeof MATERIAL_KIND_TABS)[number]['value'];
+
+function ManufactureKindChip({ kind }: { kind: 'FINISHED' | 'MATERIAL' | null | undefined }) {
+  if (!kind) return null;
+  const finished = kind === 'FINISHED';
+  return (
+    <View
+      className={`px-1.5 py-0.5 rounded ${finished ? 'bg-primary/10' : 'bg-surface border border-border'}`}
+    >
+      <Text className={`text-[10px] font-semibold ${finished ? 'text-primary' : 'text-muted'}`}>
+        {finished ? 'Finished' : 'Material'}
+      </Text>
+    </View>
+  );
+}
+
 /** Keep header + row columns in lockstep (thumbnail sits ahead of the Item flex). */
 const MAT_THUMB = 44;
 const MAT_THUMB_GAP = 12;
@@ -113,6 +134,7 @@ export default function InventoryMaterialsScreen() {
   const [importOpen, setImportOpen] = useState(false);
   const [skuLibraryOpen, setSkuLibraryOpen] = useState(false);
   const filters = useInventoryListFilters();
+  const [kindFilter, setKindFilter] = useState<MaterialKindFilter>('ALL');
   const [editing, setEditing] = useState<Resource | null>(null);
   const [receiving, setReceiving] = useState<Resource | null>(null);
   const createResource = useCreateResource();
@@ -209,23 +231,28 @@ export default function InventoryMaterialsScreen() {
 
   const rows = useMemo<MaterialRow[]>(
     () =>
-      allRows.filter(
-        (row) =>
-          matchesText(
-            [
-              row.name,
-              row.category,
-              row.resource.sku,
-              row.resource.itemCode,
-              row.resource.barcode,
-              row.resource.brandOrSpec,
-              row.resource.hsnSacCode,
-              row.key,
-            ],
-            filters.debouncedQuery,
-          ) && matchesStatus(row.stockState, filters.status),
-      ),
-    [allRows, filters.debouncedQuery, filters.status],
+      allRows.filter((row) => {
+        const textOk = matchesText(
+          [
+            row.name,
+            row.category,
+            row.resource.sku,
+            row.resource.itemCode,
+            row.resource.barcode,
+            row.resource.brandOrSpec,
+            row.resource.hsnSacCode,
+            row.key,
+          ],
+          filters.debouncedQuery,
+        );
+        const statusOk = matchesStatus(row.stockState, filters.status);
+        const kindOk =
+          !isIceCream ||
+          kindFilter === 'ALL' ||
+          (row.resource.manufactureItemKind ?? 'MATERIAL') === kindFilter;
+        return textOk && statusOk && kindOk;
+      }),
+    [allRows, filters.debouncedQuery, filters.status, isIceCream, kindFilter],
   );
 
   const onDelete = async (item: Resource) => {
@@ -278,12 +305,20 @@ export default function InventoryMaterialsScreen() {
           'inventory.materials.searchLabel',
           `Search ${itemPluralLabel.toLowerCase()} - name, SKU, barcode, ${taxCode.short}`,
         )}
+        kindTabs={isIceCream ? MATERIAL_KIND_TABS : undefined}
+        kind={isIceCream ? kindFilter : undefined}
+        onKindChange={isIceCream ? setKindFilter : undefined}
         statusTabs={MATERIAL_STATUS_TABS}
         status={filters.status as MaterialStatus}
         onStatusChange={filters.setStatus}
         resultCount={{ shown: rows.length, total: allRows.length }}
-        isFiltered={filters.isFiltered}
-        onClear={filters.clearAll}
+        isFiltered={
+          filters.isFiltered || (isIceCream && kindFilter !== 'ALL')
+        }
+        onClear={() => {
+          filters.clearAll();
+          setKindFilter('ALL');
+        }}
       />
     </>
   );
@@ -419,9 +454,14 @@ export default function InventoryMaterialsScreen() {
                     />
                   </View>
                   <View style={MAT_COL.item} className="min-w-0">
-                    <Text className="text-sm font-semibold text-text" numberOfLines={1}>
-                      {row.name}
-                    </Text>
+                    <View className="flex-row items-center gap-1.5 min-w-0">
+                      <Text className="text-sm font-semibold text-text flex-shrink" numberOfLines={1}>
+                        {row.name}
+                      </Text>
+                      {isIceCream ? (
+                        <ManufactureKindChip kind={row.resource.manufactureItemKind} />
+                      ) : null}
+                    </View>
                     <Text className="text-[11px] text-muted mt-1">
                       {row.unit}
                       {row.resource.brandOrSpec ? ` · ${row.resource.brandOrSpec}` : ''}
@@ -515,7 +555,12 @@ export default function InventoryMaterialsScreen() {
                   <MaterialThumbnail material={row.resource} size={56} iceCream={isIceCream} />
                 </View>
                 <View className="flex-1 mr-2">
-                  <Text className="text-sm font-semibold text-text">{row.name}</Text>
+                  <View className="flex-row items-center flex-wrap gap-1.5">
+                    <Text className="text-sm font-semibold text-text">{row.name}</Text>
+                    {isIceCream ? (
+                      <ManufactureKindChip kind={row.resource.manufactureItemKind} />
+                    ) : null}
+                  </View>
                   <Text className="text-xs text-muted mt-0.5">
                     {row.unit}
                     {row.resource.brandOrSpec ? ` · ${row.resource.brandOrSpec}` : ''}
@@ -643,6 +688,7 @@ export default function InventoryMaterialsScreen() {
         taxCodeShort={taxCode.short}
         taxCodeMissing={taxCode.missing}
         showRoleRates={rolePricing}
+        showManufactureKind={isIceCream}
         showOpeningStock={stockAdjustEnabled}
         submitting={createResource.isPending || importOpening.isPending}
         onSubmit={async (input) => {
@@ -687,6 +733,7 @@ export default function InventoryMaterialsScreen() {
         taxCodeShort={taxCode.short}
         taxCodeMissing={taxCode.missing}
         showRoleRates={rolePricing}
+        showManufactureKind={isIceCream}
         showOpeningStock={stockAdjustEnabled}
         submitting={
           (editing !== null && updateResource.isPending) || importOpening.isPending
@@ -769,6 +816,7 @@ function MaterialFormModal({
   taxCodeShort = 'HSN/SAC',
   taxCodeMissing = 'Missing HSN/SAC',
   showRoleRates = false,
+  showManufactureKind = false,
   showOpeningStock = false,
   onSubmit,
   submitting,
@@ -785,6 +833,8 @@ function MaterialFormModal({
   taxCodeMissing?: string;
   /** ICE_CREAM: show distributor / customer B2B sell prices. */
   showRoleRates?: boolean;
+  /** Manufacturer vertical: Finished product vs Material. */
+  showManufactureKind?: boolean;
   /** When stock_adjustments is enabled — show Opening qty field. */
   showOpeningStock?: boolean;
   onSubmit: (input: {
@@ -819,6 +869,7 @@ function MaterialFormModal({
     }>;
     reorderPoint?: number;
     trackingMode?: 'NONE' | 'BATCH_EXPIRY';
+    manufactureItemKind?: 'FINISHED' | 'MATERIAL';
     // INVENTORY_HORIZONTAL_PLATFORM (Phase 4.1): procurement automation fields.
     preferredVendorId?: string;
     reorderQty?: number;
@@ -866,6 +917,9 @@ function MaterialFormModal({
   const [reorderPoint, setReorderPoint] = useState('');
   const [openingQty, setOpeningQty] = useState('');
   const [trackingMode, setTrackingMode] = useState<'NONE' | 'BATCH_EXPIRY'>('NONE');
+  const [manufactureItemKind, setManufactureItemKind] = useState<'FINISHED' | 'MATERIAL'>(
+    'MATERIAL',
+  );
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 4.1): procurement automation fields.
   const [preferredVendorId, setPreferredVendorId] = useState('');
   const [reorderQty, setReorderQty] = useState('');
@@ -966,6 +1020,9 @@ function MaterialFormModal({
           : '',
       );
       setTrackingMode(initial.trackingMode ?? 'NONE');
+      setManufactureItemKind(
+        initial.manufactureItemKind === 'FINISHED' ? 'FINISHED' : 'MATERIAL',
+      );
       setPreferredVendorId(initial.preferredVendorId ?? '');
       setReorderQty(initial.reorderQty != null ? String(Number(initial.reorderQty)) : '');
       setLeadTimeDays(initial.leadTimeDays != null ? String(initial.leadTimeDays) : '');
@@ -1001,6 +1058,7 @@ function MaterialFormModal({
     setReorderPoint('');
     setOpeningQty('');
     setTrackingMode('NONE');
+    setManufactureItemKind('MATERIAL');
     setPreferredVendorId('');
     setReorderQty('');
     setLeadTimeDays('');
@@ -1085,6 +1143,26 @@ function MaterialFormModal({
               </Text>
             </View>
             <Input label="Name" value={name} onChangeText={setName} placeholder="e.g. OPC 53 Cement" />
+            {showManufactureKind ? (
+              <View className="mb-3">
+                <Select
+                  label="Item kind"
+                  value={manufactureItemKind}
+                  onChange={(v) =>
+                    v && setManufactureItemKind(v as 'FINISHED' | 'MATERIAL')
+                  }
+                  options={[
+                    { title: 'Finished product', value: 'FINISHED' },
+                    { title: 'Material', value: 'MATERIAL' },
+                  ]}
+                />
+                <Text className="text-[11px] text-muted mt-1">
+                  {manufactureItemKind === 'FINISHED'
+                    ? 'Ready to sell or dispatch'
+                    : 'Used to make products'}
+                </Text>
+              </View>
+            ) : null}
             <Select
               label={multiUnitOn ? 'Base unit' : 'Unit'}
               value={unit}
@@ -1574,6 +1652,9 @@ function MaterialFormModal({
                         : {}),
                       reorderPoint: reorderPoint === '' ? undefined : Number(reorderPoint),
                       trackingMode,
+                      ...(showManufactureKind
+                        ? { manufactureItemKind }
+                        : {}),
                       preferredVendorId: preferredVendorId || undefined,
                       reorderQty: reorderQty === '' ? undefined : Number(reorderQty),
                       leadTimeDays: leadTimeDays === '' ? undefined : Number(leadTimeDays),

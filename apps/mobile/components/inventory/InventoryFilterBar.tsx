@@ -9,13 +9,16 @@ import { Input, Button } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
 
-export function InventoryFilterBar<S extends string>({
+export function InventoryFilterBar<S extends string, K extends string = string>({
   query,
   onQueryChange,
   placeholder,
   statusTabs,
   status,
   onStatusChange,
+  kindTabs,
+  kind,
+  onKindChange,
   rightSlot,
   resultCount,
   onClear,
@@ -27,6 +30,10 @@ export function InventoryFilterBar<S extends string>({
   statusTabs?: readonly SegmentedTab<S>[];
   status?: S;
   onStatusChange?: (next: S) => void;
+  /** Optional secondary segment (e.g. manufacturer Finished / Materials). */
+  kindTabs?: readonly SegmentedTab<K>[];
+  kind?: K;
+  onKindChange?: (next: K) => void;
   rightSlot?: React.ReactNode;
   resultCount?: { shown: number; total: number };
   onClear?: () => void;
@@ -34,6 +41,7 @@ export function InventoryFilterBar<S extends string>({
 }) {
   const { isPhone } = useViewport();
   const showStatus = Boolean(statusTabs?.length && status != null && onStatusChange);
+  const showKind = Boolean(kindTabs?.length && kind != null && onKindChange);
 
   const searchRow = (
     <View className="flex-row items-center gap-2">
@@ -56,6 +64,11 @@ export function InventoryFilterBar<S extends string>({
     </View>
   );
 
+  const kindRow =
+    showKind && kindTabs && kind != null && onKindChange ? (
+      <SegmentedTabsInline tabs={kindTabs} value={kind} onChange={onKindChange} className="gap-2" />
+    ) : null;
+
   const statusRow =
     showStatus && statusTabs && status != null && onStatusChange ? (
       <SegmentedTabsInline tabs={statusTabs} value={status} onChange={onStatusChange} className="gap-2" />
@@ -66,11 +79,13 @@ export function InventoryFilterBar<S extends string>({
       {isPhone ? (
         <>
           {searchRow}
+          {kindRow}
           {statusRow}
         </>
       ) : (
         <View className="flex-row flex-wrap items-center gap-3">
           <View className="flex-1 min-w-[220px]">{searchRow}</View>
+          {kindRow}
           {statusRow}
         </View>
       )}

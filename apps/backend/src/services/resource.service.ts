@@ -65,6 +65,34 @@ async function usesRolePricing(companyId: string): Promise<boolean> {
   return v === 'WHOLESALER' || v === 'MANUFACTURER';
 }
 
+async function isManufacturerCompany(companyId: string): Promise<boolean> {
+  const company = await prisma.company.findUnique({
+    where: { id: companyId },
+    select: { inventoryVertical: true },
+  });
+  return company?.inventoryVertical === 'MANUFACTURER';
+}
+
+/**
+ * Manufacturer vertical may set FINISHED/MATERIAL; other companies strip/ignore.
+ * Defaults new manufacturer items to MATERIAL when omitted.
+ */
+async function resolveManufactureItemKind(
+  companyId: string,
+  inputKind: 'FINISHED' | 'MATERIAL' | undefined,
+  opts?: { forCreate?: boolean; existing?: 'FINISHED' | 'MATERIAL' | null },
+): Promise<'FINISHED' | 'MATERIAL' | null | undefined> {
+  const manufacturer = await isManufacturerCompany(companyId);
+  if (!manufacturer) {
+    // Non-manufacturer: never persist a kind (leave null / unchanged).
+    if (opts?.forCreate) return null;
+    return undefined;
+  }
+  if (inputKind === 'FINISHED' || inputKind === 'MATERIAL') return inputKind;
+  if (opts?.forCreate) return 'MATERIAL';
+  return undefined;
+}
+
 /**
  * Wholesaler + manufacturer: distributor + customer sell prices are mandatory;
  * catalog `rate` is kept in sync with customerRate for legacy dependents.
@@ -168,10 +196,14 @@ export async function uploadResourceImage(companyId: string, input: ResourceImag
 /* ------------------------------------------------------------------ */
 
 export async function listResources(companyId: string, query: ResourceQueryInput) {
-  const { page, limit, type, search, active } = query;
+  const { page, limit, type, search, active, manufactureItemKind } = query;
   const where: Prisma.ResourceWhereInput = { companyId, isDeleted: false };
   if (type) where.type = type;
   if (active !== undefined) where.isActive = active === 'true';
+  // Kind filter only applies for manufacturer companies.
+  if (manufactureItemKind && (await isManufacturerCompany(companyId))) {
+    where.manufactureItemKind = manufactureItemKind;
+  }
   if (search) {
     where.OR = [
       { name: { contains: search, mode: 'insensitive' } },
@@ -187,7 +219,10 @@ export async function listResources(companyId: string, query: ResourceQueryInput
 
   // Skip cache for paginated inner pages > 1 or search queries.
   const cacheable = page === 1 && !search;
-  const key = cacheKeys.resourcesList(companyId, hashQuery({ type, active, page, limit }));
+  const key = cacheKeys.resourcesList(
+    companyId,
+    hashQuery({ type, active, page, limit, manufactureItemKind }),
+  );
 
   const loader = async () => {
     const [rows, total] = await Promise.all([
@@ -250,6 +285,11 @@ export async function createResource(
   }
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): BATCH_EXPIRY is Kirana-only.
   await assertTrackingModeAllowed(companyId, input.trackingMode);
+  const manufactureItemKind = await resolveManufactureItemKind(
+    companyId,
+    input.manufactureItemKind,
+    { forCreate: true },
+  );
 
   const baseUnit = normalizeUnitName(input.unit) || 'nos';
   const resource = await prisma.resource.create({
@@ -283,6 +323,7 @@ export async function createResource(
       leadTimeDays: input.leadTimeDays ?? null,
       // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): tracking mode (default NONE).
       trackingMode: input.trackingMode ?? 'NONE',
+      manufactureItemKind: manufactureItemKind ?? null,
       lastRateUpdatedAt: new Date(),
     },
   });
@@ -368,6 +409,10 @@ export async function updateResource(
   }
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): BATCH_EXPIRY is Kirana-only.
   await assertTrackingModeAllowed(companyId, input.trackingMode);
+  const nextManufactureItemKind = await resolveManufactureItemKind(
+    companyId,
+    input.manufactureItemKind,
+  );
 
   // If rate changed, archive old rate to price history (handled separately by
   // price-history endpoint; here we just update the master).
@@ -414,6 +459,7 @@ export async function updateResource(
       ...(input.leadTimeDays !== undefined && { leadTimeDays: input.leadTimeDays ?? null }),
       // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): tracking mode (Kirana-only).
       ...(input.trackingMode !== undefined && { trackingMode: input.trackingMode }),
+      ...(nextManufactureItemKind !== undefined && { manufactureItemKind: nextManufactureItemKind }),
       ...(rateChanged && { lastRateUpdatedAt: new Date() }),
     },
   });
@@ -803,11 +849,18 @@ export async function bulkUpsertResources(
   const created: string[] = [];
   const updated: string[] = [];
   const unchanged: string[] = [];
+  const manufacturer = await isManufacturerCompany(companyId);
 
   for (const row of rows) {
     const existing = await prisma.resource.findFirst({
       where: { companyId, name: row.name, type: row.type, isDeleted: false },
     });
+    const kindPatch =
+      manufacturer && row.manufactureItemKind
+        ? { manufactureItemKind: row.manufactureItemKind }
+        : manufacturer && !existing
+          ? { manufactureItemKind: 'MATERIAL' as const }
+          : {};
 
     if (existing) {
       const rateChanged = row.rate !== Number(existing.rate);
@@ -823,6 +876,7 @@ export async function bulkUpsertResources(
           brandOrSpec: row.brandOrSpec ?? existing.brandOrSpec,
           category: row.category ?? existing.category,
           imageUrl: row.imageUrl ?? existing.imageUrl,
+          ...kindPatch,
           ...(rateChanged && { lastRateUpdatedAt: new Date() }),
         },
       });
@@ -859,6 +913,7 @@ export async function bulkUpsertResources(
           brandOrSpec: row.brandOrSpec ?? null,
           category: row.category ?? null,
           imageUrl: row.imageUrl ?? null,
+          ...kindPatch,
           lastRateUpdatedAt: new Date(),
         },
       });

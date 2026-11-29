@@ -2,12 +2,13 @@
  * BuildFlow - Resource & Price History Zod validators.
  */
 import { z } from 'zod';
-import { ResourceType } from '../enums';
+import { ManufactureItemKind, ResourceType } from '../enums';
 import { dateSchema } from './common';
 import { isDateOnOrAfter, todayDateOnly } from '../utils/date';
 import { resourceUnitInputSchema } from './uom';
 
 export const resourceTypeSchema = z.nativeEnum(ResourceType);
+export const manufactureItemKindSchema = z.nativeEnum(ManufactureItemKind);
 
 /** HTTPS URLs or tenant S3 logical URLs (s3://bucket/key). */
 export const resourceImageUrlSchema = z
@@ -57,6 +58,8 @@ export const createResourceSchema = z.object({
   // Only Kirana-vertical inventory tenants may set BATCH_EXPIRY (service guard);
   // construction + other inventory default to NONE (aggregate only).
   trackingMode: z.enum(['NONE', 'BATCH_EXPIRY']).optional(),
+  /** Manufacturer vertical only: finished product vs material (service-gated). */
+  manufactureItemKind: manufactureItemKindSchema.optional(),
 });
 
 export type CreateResourceInput = z.infer<typeof createResourceSchema>;
@@ -85,6 +88,8 @@ export const resourceQuerySchema = z.object({
   type: resourceTypeSchema.optional(),
   search: z.string().optional(),
   active: z.enum(['true', 'false']).optional(),
+  /** Manufacturer vertical only; ignored for other companies. */
+  manufactureItemKind: manufactureItemKindSchema.optional(),
 });
 
 export type ResourceQueryInput = z.infer<typeof resourceQuerySchema>;

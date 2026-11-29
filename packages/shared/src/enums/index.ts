@@ -131,6 +131,13 @@ export const ResourceType = {
 } as const;
 export type ResourceType = (typeof ResourceType)[keyof typeof ResourceType];
 
+/** Manufacturer vertical only: finished good vs material/ingredient. */
+export const ManufactureItemKind = {
+  FINISHED: 'FINISHED',
+  MATERIAL: 'MATERIAL',
+} as const;
+export type ManufactureItemKind = (typeof ManufactureItemKind)[keyof typeof ManufactureItemKind];
+
 /** Used by EstimateItem and RateAnalysisComponent. */
 export const CostType = {
   MATERIAL: 'MATERIAL',

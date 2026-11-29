@@ -62,6 +62,8 @@ export interface Resource {
   distributorRate?: string | number | null;
   /** ICE_CREAM B2B: sell ₹ for customer role. */
   customerRate?: string | number | null;
+  /** Manufacturer vertical only: finished product vs material. */
+  manufactureItemKind?: 'FINISHED' | 'MATERIAL' | null;
 }
 
 export interface PriceHistoryPoint {
