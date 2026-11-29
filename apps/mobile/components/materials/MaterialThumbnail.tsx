@@ -14,22 +14,23 @@ const CATEGORY_VISUAL: Record<string, CategoryVisual> = {
   Steel: { icon: 'git-commit-outline', bg: '#E0E7FF', tint: '#1E3A5F' },
   Aggregates: { icon: 'layers-outline', bg: '#FEF3C7', tint: '#B45309' },
   Bricks: { icon: 'grid-outline', bg: '#FEE2E2', tint: '#B91C1C' },
-  // Ice cream / food FG
-  'Finished goods': { icon: 'ice-cream-outline', bg: '#FFF7ED', tint: '#C2410C' },
-  'Finished Goods': { icon: 'ice-cream-outline', bg: '#FFF7ED', tint: '#C2410C' },
+  // Finished / packaging / ingredients (any manufacturer)
+  'Finished goods': { icon: 'cube-outline', bg: '#FFF7ED', tint: '#C2410C' },
+  'Finished Goods': { icon: 'cube-outline', bg: '#FFF7ED', tint: '#C2410C' },
   Dairy: { icon: 'water-outline', bg: '#E0F2FE', tint: '#0369A1' },
   Packaging: { icon: 'cube-outline', bg: '#F1F5F9', tint: '#475569' },
   Raw: { icon: 'flask-outline', bg: '#ECFDF5', tint: '#047857' },
 };
 
 const DEFAULT_VISUAL: CategoryVisual = {
-  icon: 'construct-outline',
-  bg: '#ECFDF5',
-  tint: '#047857',
+  icon: 'cube-outline',
+  bg: '#F1F5F9',
+  tint: '#475569',
 };
 
-const DEFAULT_ICE_CREAM_VISUAL: CategoryVisual = {
-  icon: 'ice-cream-outline',
+/** @deprecated kept for callers; manufacturer is no longer ice-cream-default. */
+const DEFAULT_MANUFACTURER_VISUAL: CategoryVisual = {
+  icon: 'cube-outline',
   bg: '#FFF7ED',
   tint: '#C2410C',
 };
@@ -38,8 +39,8 @@ export function categoryVisual(
   category: string | null | undefined,
   opts?: { iceCream?: boolean },
 ): CategoryVisual {
-  if (!category) return opts?.iceCream ? DEFAULT_ICE_CREAM_VISUAL : DEFAULT_VISUAL;
-  return CATEGORY_VISUAL[category] ?? (opts?.iceCream ? DEFAULT_ICE_CREAM_VISUAL : DEFAULT_VISUAL);
+  if (!category) return opts?.iceCream ? DEFAULT_MANUFACTURER_VISUAL : DEFAULT_VISUAL;
+  return CATEGORY_VISUAL[category] ?? (opts?.iceCream ? DEFAULT_MANUFACTURER_VISUAL : DEFAULT_VISUAL);
 }
 
 export function MaterialThumbnail({
@@ -52,7 +53,7 @@ export function MaterialThumbnail({
   size?: number;
   /** Local file URI before upload (add/edit form preview). */
   localUri?: string | null;
-  /** Prefer ice-cream category placeholders when no photo. */
+  /** @deprecated Prefer category visuals; no longer forces ice-cream icons. */
   iceCream?: boolean;
 }) {
   const visual = categoryVisual(material?.category ?? null, { iceCream });

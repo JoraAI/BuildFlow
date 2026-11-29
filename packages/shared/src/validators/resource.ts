@@ -54,9 +54,8 @@ export const createResourceSchema = z.object({
   preferredVendorId: z.string().uuid().optional(),
   reorderQty: z.number().positive().optional(),
   leadTimeDays: z.number().int().positive().optional(),
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch/expiry tracking mode.
-  // Only Kirana-vertical inventory tenants may set BATCH_EXPIRY (service guard);
-  // construction + other inventory default to NONE (aggregate only).
+  // Batch/expiry tracking mode. Retailer vertical only may set BATCH_EXPIRY
+  // (service coerces others to NONE); construction + Manufacturer/Wholesaler stay NONE.
   trackingMode: z.enum(['NONE', 'BATCH_EXPIRY']).optional(),
   /** Manufacturer vertical only: finished product vs material (service-gated). */
   manufactureItemKind: manufactureItemKindSchema.optional(),

@@ -33,7 +33,7 @@ export const INVENTORY_PROFILE_VALUES: readonly InventoryBusinessProfile[] = [
  *
  * RETAILER     → product library + batch/expiry (FEFO)
  * WHOLESALER   → B2B dual prices (distributor / customer); generic IM
- * MANUFACTURER → recipes / production + buyer app (ice cream first demo)
+ * MANUFACTURER → recipes / production + buyer app (any manufactured goods)
  */
 export const InventoryVertical = {
   RETAILER: 'RETAILER',
@@ -51,13 +51,13 @@ export const INVENTORY_VERTICAL_VALUES: readonly InventoryVertical[] = [
 export const INVENTORY_VERTICAL_LABELS: Record<InventoryVertical, string> = {
   RETAILER: 'Retailer',
   WHOLESALER: 'Wholesaler',
-  MANUFACTURER: 'Manufacturer (ice cream)',
+  MANUFACTURER: 'Manufacturer',
 };
 
 export const INVENTORY_VERTICAL_HINTS: Record<InventoryVertical, string> = {
   RETAILER: 'Product library plus batch and expiry tracking',
   WHOLESALER: 'Distributor and customer sell prices; quotes, warehouses, stock',
-  MANUFACTURER: 'Recipes, production batches, and Jora Trade buyer orders',
+  MANUFACTURER: 'Recipes, production batches, finished vs material stock, and buyer orders',
 };
 
 /** Human-readable labels for the Settings profile picker. */

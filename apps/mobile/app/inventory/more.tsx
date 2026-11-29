@@ -6,7 +6,7 @@ import React from 'react';
 import { View, Text, ScrollView, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useRouter } from 'expo-router';
-import { useIceCreamVertical } from '@/hooks/useIceCreamVertical';
+import { useManufacturerVertical } from '@/hooks/useIceCreamVertical';
 import { useViewport } from '@/hooks/useViewport';
 import {
   INVENTORY_ACCENT,
@@ -35,7 +35,7 @@ const SUBTITLES: Record<string, string> = {
 export default function InventoryMoreScreen() {
   const router = useRouter();
   const { isPhone, isDesktop } = useViewport();
-  const isIceCream = useIceCreamVertical();
+  const isManufacturer = useManufacturerVertical();
   const user = useAuthStore((s) => s.user);
   const itemsLabel = getInventoryLabel(
     'item_plural',
@@ -60,7 +60,7 @@ export default function InventoryMoreScreen() {
     >
       <Text className="text-2xl font-bold text-text mb-1">More</Text>
       <Text className="text-sm text-muted mb-4">
-        {isIceCream ? 'Ice cream manufacture tools' : 'Inventory tools'}
+        {isManufacturer ? 'Manufacture tools' : 'Inventory tools'}
         {user?.companyName ? ` · ${user.companyName}` : ''}
       </Text>
       <View className="rounded-2xl border border-border bg-card overflow-hidden mb-3">

@@ -596,6 +596,12 @@ export async function confirmImport(
   const nameKey = input.mapping.name ?? '';
 
   if (input.mode === 'CATALOG') {
+    const company = await prisma.company.findUnique({
+      where: { id: companyId },
+      select: { subscriptionPlan: true, inventoryVertical: true },
+    });
+    const retailerAllowsBatch =
+      company?.subscriptionPlan === 'INVENTORY' && company?.inventoryVertical === 'RETAILER';
     const existing = await prisma.resource.findMany({
       where: { companyId, isDeleted: false },
       select: { name: true, sku: true, barcode: true, itemCode: true },
@@ -647,7 +653,9 @@ export async function confirmImport(
       const secondaryUnit = str(row[input.mapping.secondaryUnit ?? '']);
       const conversionRaw = num(row[input.mapping.conversionFactor ?? '']);
       const conversionFactor = conversionRaw > 0 ? conversionRaw : null;
-      const trackingMode = parseTrackingMode(str(row[input.mapping.trackingMode ?? '']));
+      const parsedTracking = parseTrackingMode(str(row[input.mapping.trackingMode ?? '']));
+      // Batch/expiry is Retailer-only; Manufacturer/Wholesaler/construction stay NONE.
+      const trackingMode = retailerAllowsBatch ? parsedTracking : 'NONE';
       const reorderQtyRaw = num(row[input.mapping.reorderQty ?? '']);
       const leadTimeRaw = num(row[input.mapping.leadTimeDays ?? '']);
       const createdResource = await prisma.resource.create({

@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { LoadingSkeleton, toast } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
-import { useIceCreamVertical } from '@/hooks/useIceCreamVertical';
+import { useManufacturerVertical } from '@/hooks/useIceCreamVertical';
 import { useViewport } from '@/hooks/useViewport';
 import { useInventoryDashboard } from '@/services/inventory-analytics.queries';
 import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
@@ -33,7 +33,7 @@ type QuickAction = {
 export default function InventoryHomeScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
-  const isIceCream = useIceCreamVertical();
+  const isManufacturer = useManufacturerVertical();
   const { isPhone, isDesktop } = useViewport();
   const projectId = user?.defaultProjectId ?? '';
   const { data: dashboard, isLoading, refetch } = useInventoryDashboard();
@@ -57,7 +57,7 @@ export default function InventoryHomeScreen() {
 
   const actions: QuickAction[] = [
     { key: 'sale', label: 'New Sale', icon: 'cart-outline', href: '/inventory/sales' },
-    ...(isIceCream
+    ...(isManufacturer
       ? [{ key: 'prod', label: 'Production', icon: 'nutrition-outline' as const, href: '/inventory/production' }]
       : []),
     { key: 'purchase', label: 'Add Purchase', icon: 'bag-outline', href: '/inventory/procurement' },

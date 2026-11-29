@@ -103,7 +103,7 @@ async function resolvePlayReviewCompanyId(): Promise<string> {
   if (ice) return ice.id;
 
   throw ApiError.badRequest(
-    'Play review catalog unavailable. Seed an ICE_CREAM manufacturer or set BUYER_PLAY_REVIEW_COMPANY_ID.',
+    'Play review catalog unavailable. Seed a Manufacturer tenant or set BUYER_PLAY_REVIEW_COMPANY_ID.',
   );
 }
 

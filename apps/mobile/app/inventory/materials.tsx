@@ -48,7 +48,7 @@ import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import { inventoryProcurementHref } from '@/utils/navigation-paths';
-import { useIceCreamVertical, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
+import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import { INVENTORY_ACCENT } from '@/components/navigation/InventoryTabBar';
 import { InventoryScreenList, inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
@@ -147,8 +147,8 @@ export default function InventoryMaterialsScreen() {
     'stock_adjustments',
   );
 
-  const isKirana = user?.inventoryVertical === 'RETAILER';
-  const isIceCream = useIceCreamVertical();
+  const isRetailer = user?.inventoryVertical === 'RETAILER';
+  const isManufacturer = useManufacturerVertical();
   const rolePricing = useRoleBasedPricing();
   const setB2bPublished = useSetB2bPublished();
   /** Survives stale React Query / Redis list cache after Publish B2B. */
@@ -247,12 +247,12 @@ export default function InventoryMaterialsScreen() {
         );
         const statusOk = matchesStatus(row.stockState, filters.status);
         const kindOk =
-          !isIceCream ||
+          !isManufacturer ||
           kindFilter === 'ALL' ||
           (row.resource.manufactureItemKind ?? 'MATERIAL') === kindFilter;
         return textOk && statusOk && kindOk;
       }),
-    [allRows, filters.debouncedQuery, filters.status, isIceCream, kindFilter],
+    [allRows, filters.debouncedQuery, filters.status, isManufacturer, kindFilter],
   );
 
   const onDelete = async (item: Resource) => {
@@ -293,7 +293,7 @@ export default function InventoryMaterialsScreen() {
             label={translate('inventory.materials.addItem', `Add ${itemLabel.toLowerCase()}`)}
             variant="accent"
             size="sm"
-            onPress={() => isKirana ? setSkuLibraryOpen(true) : setCreateOpen(true)}
+            onPress={() => isRetailer ? setSkuLibraryOpen(true) : setCreateOpen(true)}
           />
         </View>
       </View>
@@ -305,15 +305,15 @@ export default function InventoryMaterialsScreen() {
           'inventory.materials.searchLabel',
           `Search ${itemPluralLabel.toLowerCase()} - name, SKU, barcode, ${taxCode.short}`,
         )}
-        kindTabs={isIceCream ? MATERIAL_KIND_TABS : undefined}
-        kind={isIceCream ? kindFilter : undefined}
-        onKindChange={isIceCream ? setKindFilter : undefined}
+        kindTabs={isManufacturer ? MATERIAL_KIND_TABS : undefined}
+        kind={isManufacturer ? kindFilter : undefined}
+        onKindChange={isManufacturer ? setKindFilter : undefined}
         statusTabs={MATERIAL_STATUS_TABS}
         status={filters.status as MaterialStatus}
         onStatusChange={filters.setStatus}
         resultCount={{ shown: rows.length, total: allRows.length }}
         isFiltered={
-          filters.isFiltered || (isIceCream && kindFilter !== 'ALL')
+          filters.isFiltered || (isManufacturer && kindFilter !== 'ALL')
         }
         onClear={() => {
           filters.clearAll();
@@ -450,7 +450,6 @@ export default function InventoryMaterialsScreen() {
                     <MaterialThumbnail
                       material={row.resource}
                       size={MAT_THUMB}
-                      iceCream={isIceCream}
                     />
                   </View>
                   <View style={MAT_COL.item} className="min-w-0">
@@ -458,7 +457,7 @@ export default function InventoryMaterialsScreen() {
                       <Text className="text-sm font-semibold text-text flex-shrink" numberOfLines={1}>
                         {row.name}
                       </Text>
-                      {isIceCream ? (
+                      {isManufacturer ? (
                         <ManufactureKindChip kind={row.resource.manufactureItemKind} />
                       ) : null}
                     </View>
@@ -507,7 +506,7 @@ export default function InventoryMaterialsScreen() {
                     </Text>
                   )}
                   <View style={MAT_COL.actions} className="flex-row flex-wrap justify-end gap-2 pl-2">
-                    {isKirana ? (
+                    {isRetailer ? (
                       <Button
                         label="Receive stock"
                         size="sm"
@@ -515,7 +514,7 @@ export default function InventoryMaterialsScreen() {
                         onPress={() => setReceiving(row.resource)}
                       />
                     ) : null}
-                    {isIceCream ? (
+                    {isManufacturer ? (
                       <Button
                         label={isB2bPublished(row.resource) ? 'Unpublish' : 'Publish B2B'}
                         size="sm"
@@ -552,12 +551,12 @@ export default function InventoryMaterialsScreen() {
               <Card className="mb-2 p-4">
               <View className="flex-row items-start justify-between">
                 <View className="mr-3 mt-0.5">
-                  <MaterialThumbnail material={row.resource} size={56} iceCream={isIceCream} />
+                  <MaterialThumbnail material={row.resource} size={56} />
                 </View>
                 <View className="flex-1 mr-2">
                   <View className="flex-row items-center flex-wrap gap-1.5">
                     <Text className="text-sm font-semibold text-text">{row.name}</Text>
-                    {isIceCream ? (
+                    {isManufacturer ? (
                       <ManufactureKindChip kind={row.resource.manufactureItemKind} />
                     ) : null}
                   </View>
@@ -566,7 +565,7 @@ export default function InventoryMaterialsScreen() {
                     {row.resource.brandOrSpec ? ` · ${row.resource.brandOrSpec}` : ''}
                     {row.category ? ` · ${row.category}` : ''}
                     {row.resource.hsnSacCode ? ` · ${taxCode.short} ${row.resource.hsnSacCode}` : ''}
-                    {isIceCream && isB2bPublished(row.resource) ? ' · On B2B catalog' : ''}
+                    {isManufacturer && isB2bPublished(row.resource) ? ' · On B2B catalog' : ''}
                   </Text>
                   <Text className="text-xs text-muted mt-0.5">
                     {Number(row.stock?.balance ?? 0) > 0
@@ -622,7 +621,7 @@ export default function InventoryMaterialsScreen() {
                 </View>
               </View>
               <View className="flex-row flex-wrap gap-2 mt-3">
-                {isKirana ? (
+                {isRetailer ? (
                   <Button
                     label={translate('inventory.materials.receiveStock', 'Receive stock')}
                     size="sm"
@@ -630,7 +629,7 @@ export default function InventoryMaterialsScreen() {
                     onPress={() => setReceiving(row.resource)}
                   />
                 ) : null}
-                {isIceCream ? (
+                {isManufacturer ? (
                   <Button
                     label={isB2bPublished(row.resource) ? 'Unpublish' : 'Publish B2B'}
                     size="sm"
@@ -667,7 +666,7 @@ export default function InventoryMaterialsScreen() {
 
       {isPhone ? (
         <Pressable
-          onPress={() => (isKirana ? setSkuLibraryOpen(true) : setCreateOpen(true))}
+          onPress={() => (isRetailer ? setSkuLibraryOpen(true) : setCreateOpen(true))}
           className="absolute right-4 w-14 h-14 rounded-full items-center justify-center shadow-lg"
           style={{
             bottom: inventoryPageListPadding(true) + 8,
@@ -688,7 +687,8 @@ export default function InventoryMaterialsScreen() {
         taxCodeShort={taxCode.short}
         taxCodeMissing={taxCode.missing}
         showRoleRates={rolePricing}
-        showManufactureKind={isIceCream}
+        showManufactureKind={isManufacturer}
+        showExpiryTracking={isRetailer}
         showOpeningStock={stockAdjustEnabled}
         submitting={createResource.isPending || importOpening.isPending}
         onSubmit={async (input) => {
@@ -733,7 +733,8 @@ export default function InventoryMaterialsScreen() {
         taxCodeShort={taxCode.short}
         taxCodeMissing={taxCode.missing}
         showRoleRates={rolePricing}
-        showManufactureKind={isIceCream}
+        showManufactureKind={isManufacturer}
+        showExpiryTracking={isRetailer}
         showOpeningStock={stockAdjustEnabled}
         submitting={
           (editing !== null && updateResource.isPending) || importOpening.isPending
@@ -817,6 +818,7 @@ function MaterialFormModal({
   taxCodeMissing = 'Missing HSN/SAC',
   showRoleRates = false,
   showManufactureKind = false,
+  showExpiryTracking = false,
   showOpeningStock = false,
   onSubmit,
   submitting,
@@ -835,6 +837,8 @@ function MaterialFormModal({
   showRoleRates?: boolean;
   /** Manufacturer vertical: Finished product vs Material. */
   showManufactureKind?: boolean;
+  /** Retailer vertical only: batch/expiry tracking control. */
+  showExpiryTracking?: boolean;
   /** When stock_adjustments is enabled — show Opening qty field. */
   showOpeningStock?: boolean;
   onSubmit: (input: {
@@ -1108,7 +1112,6 @@ function MaterialFormModal({
                 material={previewMaterial}
                 localUri={localImageUri}
                 size={88}
-                iceCream={showRoleRates}
               />
               <View className="flex-row flex-wrap gap-2 justify-center">
                 <Button
@@ -1406,18 +1409,22 @@ function MaterialFormModal({
                 }
               />
             ) : null}
-            <Select
-              label="Expiry tracking"
-              value={trackingMode}
-              onChange={(v) => v && setTrackingMode(v as 'NONE' | 'BATCH_EXPIRY')}
-              options={[
-                { title: 'No batch expiry tracking', value: 'NONE' },
-                { title: 'Track batches and expiry', value: 'BATCH_EXPIRY' },
-              ]}
-            />
-            <Text className="text-[11px] text-muted -mt-3 mb-2">
-              Actual manufacture and expiry dates are recorded for each vendor receipt batch.
-            </Text>
+            {showExpiryTracking ? (
+              <>
+                <Select
+                  label="Expiry tracking"
+                  value={trackingMode}
+                  onChange={(v) => v && setTrackingMode(v as 'NONE' | 'BATCH_EXPIRY')}
+                  options={[
+                    { title: 'No batch expiry tracking', value: 'NONE' },
+                    { title: 'Track batches and expiry', value: 'BATCH_EXPIRY' },
+                  ]}
+                />
+                <Text className="text-[11px] text-muted -mt-3 mb-2">
+                  Actual manufacture and expiry dates are recorded for each vendor receipt batch.
+                </Text>
+              </>
+            ) : null}
             {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 4.1): procurement automation */}
             <Select
               label="Preferred vendor (optional)"
@@ -1651,7 +1658,7 @@ function MaterialFormModal({
                           }
                         : {}),
                       reorderPoint: reorderPoint === '' ? undefined : Number(reorderPoint),
-                      trackingMode,
+                      ...(showExpiryTracking ? { trackingMode } : {}),
                       ...(showManufactureKind
                         ? { manufactureItemKind }
                         : {}),

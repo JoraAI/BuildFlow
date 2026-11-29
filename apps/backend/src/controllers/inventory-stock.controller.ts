@@ -84,7 +84,7 @@ export async function receiveQuick(req: Request, res: Response, next: NextFuncti
 
 /**
  * INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): per-item lot list + expiry
- * buckets (Kirana-vertical only - route-level `batch_expiry` gate).
+ * buckets (Retailer-vertical only - route-level `batch_expiry` gate).
  */
 export async function batches(req: Request, res: Response, next: NextFunction) {
   try {

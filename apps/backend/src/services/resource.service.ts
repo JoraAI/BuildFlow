@@ -39,21 +39,33 @@ import { loadResourceUnits, syncResourceUnits } from './company-unit.service';
 const RESOURCE_LIST_TTL = 60 * 60;
 
 /**
- * INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch/expiry tracking is a
- * KIRANA-vertical feature (K10 / 11.2.9). Construction + non-Kirana inventory
- * tenants may not flag items BATCH_EXPIRY.
+ * Batch/expiry tracking is Retailer-vertical only.
+ * Manufacturer / Wholesaler / construction: always NONE (coerce; never 422 on edit).
  */
-async function assertTrackingModeAllowed(companyId: string, trackingMode?: string): Promise<void> {
-  if (!trackingMode || trackingMode === 'NONE') return;
+async function isRetailerInventoryCompany(companyId: string): Promise<boolean> {
   const company = await prisma.company.findUnique({
     where: { id: companyId },
     select: { subscriptionPlan: true, inventoryVertical: true },
   });
-  if (company?.subscriptionPlan !== 'INVENTORY' || company?.inventoryVertical !== 'RETAILER') {
-    throw ApiError.unprocessable(
-      'Batch/expiry tracking (BATCH_EXPIRY) is available only to Kirana-vertical inventory tenants (Settings → Shop vertical).',
-    );
+  return company?.subscriptionPlan === 'INVENTORY' && company?.inventoryVertical === 'RETAILER';
+}
+
+/** Resolve tracking mode for create/update — non-retailer always NONE. */
+async function resolveTrackingMode(
+  companyId: string,
+  inputMode: string | undefined,
+  opts?: { forCreate?: boolean },
+): Promise<'NONE' | 'BATCH_EXPIRY' | undefined> {
+  const retailer = await isRetailerInventoryCompany(companyId);
+  if (!retailer) {
+    // Manufacturer / Wholesaler / construction: never keep BATCH_EXPIRY.
+    // Create always NONE; update always writes NONE so stale flags clear on save.
+    return 'NONE';
   }
+  if (inputMode === 'BATCH_EXPIRY') return 'BATCH_EXPIRY';
+  if (inputMode === 'NONE') return 'NONE';
+  if (opts?.forCreate) return 'NONE';
+  return undefined;
 }
 
 async function usesRolePricing(companyId: string): Promise<boolean> {
@@ -283,8 +295,9 @@ export async function createResource(
     });
     if (!vendor) throw ApiError.notFound('Vendor not found');
   }
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): BATCH_EXPIRY is Kirana-only.
-  await assertTrackingModeAllowed(companyId, input.trackingMode);
+  const trackingMode = await resolveTrackingMode(companyId, input.trackingMode, {
+    forCreate: true,
+  });
   const manufactureItemKind = await resolveManufactureItemKind(
     companyId,
     input.manufactureItemKind,
@@ -321,8 +334,7 @@ export async function createResource(
       preferredVendorId: input.preferredVendorId ?? null,
       reorderQty: input.reorderQty ?? null,
       leadTimeDays: input.leadTimeDays ?? null,
-      // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): tracking mode (default NONE).
-      trackingMode: input.trackingMode ?? 'NONE',
+      trackingMode: trackingMode ?? 'NONE',
       manufactureItemKind: manufactureItemKind ?? null,
       lastRateUpdatedAt: new Date(),
     },
@@ -407,8 +419,7 @@ export async function updateResource(
     });
     if (!vendor) throw ApiError.notFound('Vendor not found');
   }
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): BATCH_EXPIRY is Kirana-only.
-  await assertTrackingModeAllowed(companyId, input.trackingMode);
+  const nextTrackingMode = await resolveTrackingMode(companyId, input.trackingMode);
   const nextManufactureItemKind = await resolveManufactureItemKind(
     companyId,
     input.manufactureItemKind,
@@ -457,8 +468,7 @@ export async function updateResource(
       ...(input.preferredVendorId !== undefined && { preferredVendorId: input.preferredVendorId ?? null }),
       ...(input.reorderQty !== undefined && { reorderQty: input.reorderQty ?? null }),
       ...(input.leadTimeDays !== undefined && { leadTimeDays: input.leadTimeDays ?? null }),
-      // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): tracking mode (Kirana-only).
-      ...(input.trackingMode !== undefined && { trackingMode: input.trackingMode }),
+      ...(nextTrackingMode !== undefined && { trackingMode: nextTrackingMode }),
       ...(nextManufactureItemKind !== undefined && { manufactureItemKind: nextManufactureItemKind }),
       ...(rateChanged && { lastRateUpdatedAt: new Date() }),
     },

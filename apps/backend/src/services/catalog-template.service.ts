@@ -157,7 +157,7 @@ export async function importCatalogItems(
     for (const selected of input.items) {
       const templateItem = selected.templateKey ? templateByKey.get(selected.templateKey) : undefined;
       if (selected.templateKey && !templateItem) {
-        throw ApiError.badRequest(`Unknown Kirana product: ${selected.templateKey}`);
+        throw ApiError.badRequest(`Unknown retailer catalog product: ${selected.templateKey}`);
       }
       if (!templateItem && !selected.custom) {
         throw ApiError.badRequest('Library product or custom item details are required.');
@@ -275,7 +275,7 @@ export async function importSelectedCatalogStock(
     for (const selected of input.items) {
       const templateItem = selected.templateKey ? templateByKey.get(selected.templateKey) : undefined;
       if (selected.templateKey && !templateItem) {
-        throw ApiError.badRequest(`Unknown Kirana SKU: ${selected.templateKey}`);
+        throw ApiError.badRequest(`Unknown retailer catalog SKU: ${selected.templateKey}`);
       }
       if (!templateItem && !selected.custom) {
         throw ApiError.badRequest('Library SKU or custom SKU details are required.');
@@ -406,7 +406,7 @@ export async function importSelectedCatalogStock(
           type: 'ADJUST',
           referenceType: templateItem ? 'SKU_LIBRARY_INTAKE' : 'CUSTOM_SKU_INTAKE',
           reason: 'OPENING_STOCK',
-          notes: templateItem ? 'Added from Kirana SKU library' : 'Custom SKU created with stock',
+          notes: templateItem ? 'Added from retailer SKU library' : 'Custom SKU created with stock',
           batchCode,
           unitCost: 0,
           inventoryValue: 0,

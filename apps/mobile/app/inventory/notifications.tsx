@@ -56,7 +56,7 @@ function deepLink(n: AppNotification): string | null {
       return ref ? `/inventory/invoices/${ref}` : '/inventory/invoices';
     case 'BILL':
       return ref ? `/inventory/bills/${ref}` : '/inventory/bills';
-    // Ice cream B2B buyer app → manufacturer SalesOrder
+    // B2B buyer app → manufacturer SalesOrder
     case 'B2B_ORDER_PLACED':
       return ref
         ? inventorySalesHref({ tab: 'orders', focus: ref })

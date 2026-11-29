@@ -487,15 +487,15 @@ describe('KIRANA_BATCH_EXPIRY (Phase 11.2) - batch / expiry / FEFO', () => {
     const summary = await authGet(retailToken, '/api/inventory/stock/expiry-summary');
     expect(summary.status).toBe(403);
 
-    // A non-Kirana RETAIL tenant cannot flag an item BATCH_EXPIRY.
+    // Non-Retailer tenants cannot keep BATCH_EXPIRY — server coerces to NONE.
     const retailResources = await authGet(retailToken, '/api/resources?limit=5');
     const someResource = retailResources.body.data?.[0];
     if (someResource?.id) {
       const upd = await authPut(retailToken, `/api/resources/${someResource.id}`, {
         trackingMode: 'BATCH_EXPIRY',
       });
-      expect(upd.status).toBe(422);
-      expect(upd.body.error?.message ?? upd.body.message).toMatch(/Kirana/i);
+      expect(upd.status).toBe(200);
+      expect(upd.body.data?.trackingMode ?? upd.body.trackingMode).toBe('NONE');
     }
   });
 

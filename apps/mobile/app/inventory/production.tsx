@@ -1,5 +1,5 @@
 /**
- * Ice cream manufacturer - Recipes & Production (reuses Inventory page chrome).
+ * Manufacturer vertical - Recipes & Production (reuses Inventory page chrome).
  */
 import React, { useMemo, useState } from 'react';
 import { View, Text, ScrollView, RefreshControl, Pressable } from 'react-native';
@@ -12,7 +12,7 @@ import {
 import { SegmentedTabs } from '@/components/inventory/SegmentedTabs';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
-import { usesIceCreamManufacturerCopy } from '@buildflow/shared';
+import { usesManufacturerFeatures } from '@buildflow/shared';
 import { useResources, type Resource } from '@/services/estimate.queries';
 import {
   useRecipes,
@@ -40,10 +40,10 @@ type DraftLine = {
   unit: string;
 };
 
-export default function IceCreamProductionScreen() {
+export default function ManufacturerProductionScreen() {
   const user = useAuthStore((s) => s.user);
   const { isPhone } = useViewport();
-  const enabled = usesIceCreamManufacturerCopy(user?.inventoryVertical);
+  const enabled = usesManufacturerFeatures(user?.inventoryVertical);
   const [tab, setTab] = useState<Tab>('recipes');
   const router = useRouter();
 
@@ -221,8 +221,8 @@ export default function IceCreamProductionScreen() {
     return (
       <View className="flex-1 bg-surface p-4">
         <EmptyState
-          title="Ice cream vertical required"
-          description="Enable Ice cream manufacturer under Settings → Shop vertical."
+          title="Manufacturer vertical required"
+          description="Enable Manufacturer under Settings → Shop vertical."
         />
       </View>
     );

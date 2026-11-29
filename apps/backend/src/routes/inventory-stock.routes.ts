@@ -44,7 +44,7 @@ inventoryStockRouter.post(
 );
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch / expiry read surfaces.
-// Gated by the `batch_expiry` flag which ALSO asserts Kirana vertical - a
+// Gated by the `batch_expiry` flag which ALSO asserts Retailer vertical - a
 // hardware RETAIL / stationery WHOLESALE tenant (no KIRANA vertical) gets 403.
 inventoryStockRouter.get(
   '/batches',

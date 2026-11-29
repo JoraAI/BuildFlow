@@ -59,13 +59,11 @@ export async function assertInventoryFeature(
       `This inventory feature is not available on your ${plan} plan yet.`,
     );
   }
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2, K10): batch/expiry surfaces
-  // are Kirana-VERTICAL-only - a RETAIL/WHOLESALE profile without the KIRANA
-  // vertical (hardware retail, stationery wholesale) must not see them.
+  // Batch/expiry surfaces are Retailer-vertical only (Manufacturer / Wholesaler excluded).
   if (flag === 'batch_expiry' && company.inventoryVertical !== 'RETAILER') {
     throw new ApiError(
       'FORBIDDEN',
-      'Batch/expiry tracking is available only to Kirana-vertical tenants (Settings → Shop vertical).',
+      'Batch/expiry tracking is available only to Retailer shop vertical (Settings → Shop vertical).',
     );
   }
   if (
