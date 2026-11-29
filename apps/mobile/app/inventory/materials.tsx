@@ -59,6 +59,11 @@ const MATERIAL_STATUS_TABS = [
   { value: 'LOW' as const, label: 'Low stock' },
   { value: 'OUT' as const, label: 'Out of stock' },
 ];
+/** Manufacturer already has kind All — stock chips omit duplicate All. */
+const MATERIAL_STATUS_FILTER_TABS = [
+  { value: 'LOW' as const, label: 'Low stock' },
+  { value: 'OUT' as const, label: 'Out of stock' },
+];
 type MaterialStatus = (typeof MATERIAL_STATUS_TABS)[number]['value'];
 
 const MATERIAL_KIND_TABS = [
@@ -308,9 +313,20 @@ export default function InventoryMaterialsScreen() {
         kindTabs={isManufacturer ? MATERIAL_KIND_TABS : undefined}
         kind={isManufacturer ? kindFilter : undefined}
         onKindChange={isManufacturer ? setKindFilter : undefined}
-        statusTabs={MATERIAL_STATUS_TABS}
+        statusTabs={isManufacturer ? MATERIAL_STATUS_FILTER_TABS : MATERIAL_STATUS_TABS}
         status={filters.status as MaterialStatus}
-        onStatusChange={filters.setStatus}
+        onStatusChange={(next) => {
+          // Manufacturer: no stock "All" chip — tap active Low/Out again to clear.
+          if (
+            isManufacturer &&
+            (next === 'LOW' || next === 'OUT') &&
+            filters.status === next
+          ) {
+            filters.setStatus('ALL');
+            return;
+          }
+          filters.setStatus(next);
+        }}
         resultCount={{ shown: rows.length, total: allRows.length }}
         isFiltered={
           filters.isFiltered || (isManufacturer && kindFilter !== 'ALL')
