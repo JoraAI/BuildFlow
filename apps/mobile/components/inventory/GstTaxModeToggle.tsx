@@ -1,6 +1,7 @@
 /**
- * GST (checked) ↔ Non-GST (unchecked) tax-mode control for IM invoice create.
- * Default is GST. When lockedNonGst, stays Non-GST and cannot be toggled.
+ * Clear GST vs Non-GST (Bill of Supply) choice for IM invoice create.
+ * Equal-width segmented control — active option is obvious (no ambiguous checkbox).
+ * Default is GST. When lockedNonGst, Non-GST stays selected and GST is disabled.
  */
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
@@ -13,9 +14,13 @@ type Props = {
   /** Force Non-GST (e.g. company has no GSTIN). */
   lockedNonGst?: boolean;
   className?: string;
-  /** Compact helper under the row. */
   showHelper?: boolean;
 };
+
+const OPTIONS: Array<{ value: InvoiceTaxModeValue; label: string; hint: string }> = [
+  { value: 'GST', label: 'GST', hint: 'Tax invoice · INV-…' },
+  { value: 'NON_GST', label: 'Non-GST', hint: 'Bill of Supply · BS-…' },
+];
 
 export function GstTaxModeToggle({
   value,
@@ -25,44 +30,53 @@ export function GstTaxModeToggle({
   showHelper = true,
 }: Props) {
   const effective: InvoiceTaxModeValue = lockedNonGst ? 'NON_GST' : value;
-  const checked = effective === 'GST';
 
   return (
     <View className={className}>
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked, disabled: lockedNonGst }}
-        accessibilityLabel={checked ? 'GST invoice' : 'Non-GST Bill of Supply'}
-        disabled={lockedNonGst}
-        onPress={() => {
-          if (lockedNonGst) return;
-          onChange(checked ? 'NON_GST' : 'GST');
-        }}
-        className={`flex-row items-center justify-between rounded-lg border border-border bg-surface px-3 py-2.5 ${
-          lockedNonGst ? 'opacity-70' : ''
+      <View
+        className={`flex-row bg-surface rounded-lg p-0.5 border border-border ${
+          lockedNonGst ? 'opacity-80' : ''
         }`}
+        accessibilityRole="tablist"
       >
-        <Text className={`text-sm font-semibold ${checked ? 'text-primary' : 'text-muted'}`}>
-          GST
-        </Text>
-        <View
-          className={`h-5 w-5 rounded border items-center justify-center mx-3 ${
-            checked ? 'bg-primary border-primary' : 'border-border bg-card'
-          }`}
-        >
-          {checked ? <Text className="text-white text-xs font-bold">✓</Text> : null}
-        </View>
-        <Text className={`text-sm font-semibold ${!checked ? 'text-primary' : 'text-muted'}`}>
-          Non-GST
-        </Text>
-      </Pressable>
+        {OPTIONS.map((opt) => {
+          const active = effective === opt.value;
+          const disabled = lockedNonGst && opt.value === 'GST';
+          return (
+            <Pressable
+              key={opt.value}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active, disabled }}
+              accessibilityLabel={`${opt.label}. ${opt.hint}`}
+              disabled={disabled}
+              onPress={() => {
+                if (disabled) return;
+                onChange(opt.value);
+              }}
+              className={`flex-1 py-2 px-2 rounded-md items-center ${
+                active ? 'bg-card border border-border' : ''
+              } ${disabled ? 'opacity-40' : ''}`}
+            >
+              <Text className={`text-sm font-semibold ${active ? 'text-primary' : 'text-muted'}`}>
+                {opt.label}
+              </Text>
+              <Text
+                className={`text-[10px] mt-0.5 text-center ${active ? 'text-primary/80' : 'text-muted'}`}
+                numberOfLines={1}
+              >
+                {opt.hint}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
       {showHelper ? (
         <Text className="text-[11px] text-muted mt-1.5">
           {lockedNonGst
-            ? 'No company GSTIN — Bill of Supply (BS-…) only.'
-            : checked
-              ? 'Checked = GST tax invoice (INV-…). Uncheck for Non-GST Bill of Supply (BS-…).'
-              : 'No tax — Bill of Supply series (BS-…).'}
+            ? 'No company GSTIN — only Non-GST (Bill of Supply) invoices.'
+            : effective === 'GST'
+              ? 'GST tax applies; number series INV-…'
+              : 'No tax on this invoice; number series BS-…'}
         </Text>
       ) : null}
     </View>
