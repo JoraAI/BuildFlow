@@ -32,6 +32,8 @@ export interface CompanyProfile {
   /** Auditor GST pack cadence (inventory-only). */
   auditorPackCadence?: 'MONTHLY' | 'QUARTERLY' | null;
   auditorPackDay?: number | null;
+  /** When true, auditor packs also include Non-GST (Bill of Supply) invoices. */
+  auditorIncludeNonGst?: boolean;
   /** Multi-unit (alternate UOM); default false. */
   multiUnitEnabled?: boolean;
 }

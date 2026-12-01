@@ -1184,6 +1184,9 @@ export async function issueStockManual(
       customerPhone: input.customerPhone,
       customerAddress: input.customerAddress,
       notes: input.notes,
+      taxMode: input.taxMode,
+      cgstRate: input.cgstRate,
+      sgstRate: input.sgstRate,
       lines: lineResults.map((r) => ({
         stockMovementId: r.movementId,
         resourceId: r.resourceId,

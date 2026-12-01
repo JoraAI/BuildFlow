@@ -422,6 +422,12 @@ async function buildPackSlices(
   const endExclusive = new Date(periodEnd);
   endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
 
+  const company = await prisma.company.findUnique({
+    where: { id: companyId },
+    select: { auditorIncludeNonGst: true },
+  });
+  const includeNonGst = Boolean(company?.auditorIncludeNonGst);
+
   const [bank, journals, invoices, bills, creditNotes, debitNotes, manualEntries] = await Promise.all([
     prisma.inventoryCashBookEntry.findMany({
       where: { companyId, entryDate: { gte: start, lt: endExclusive } },
@@ -454,6 +460,8 @@ async function buildPackSlices(
         companyId,
         invoiceDate: { gte: start, lt: endExclusive },
         status: { not: 'DRAFT' },
+        // Default: GST tax invoices only. Owner may opt Non-GST (BS) into books.
+        ...(includeNonGst ? {} : { taxMode: 'GST' as const }),
       },
       select: {
         id: true,
@@ -462,6 +470,7 @@ async function buildPackSlices(
         clientName: true,
         clientGstin: true,
         clientState: true,
+        taxMode: true,
         gstRate: true,
         total: true,
         subtotal: true,
@@ -629,6 +638,7 @@ async function buildPackSlices(
       clientName: i.clientName,
       clientGstin: i.clientGstin,
       clientState: i.clientState,
+      taxMode: (i.taxMode as 'GST' | 'NON_GST' | undefined) ?? 'GST',
       gstRate: Number(i.gstRate),
       total: Number(i.total),
       taxable: Number(i.subtotal ?? 0),
@@ -886,6 +896,7 @@ function normalizeInvoiceRow(raw: unknown): PackGstSlice['invoices'][number] {
     clientName: typeof i.clientName === 'string' ? i.clientName : String(i.clientName ?? ''),
     clientGstin,
     clientState: typeof i.clientState === 'string' ? i.clientState : i.clientState == null ? null : String(i.clientState),
+    taxMode: i.taxMode === 'NON_GST' ? ('NON_GST' as const) : ('GST' as const),
     gstRate: Number(i.gstRate ?? 0) || 0,
     total: Number(i.total ?? 0) || 0,
     taxable: Number(i.taxable ?? 0) || 0,
@@ -1156,9 +1167,11 @@ export async function exportGstHandoffPack(
     select: { gstin: true, name: true, state: true },
   });
   const packGst = normalizePackGst(detail.gst);
-  // GSTR-1 builders: sales invoices + sales credit notes only (no purchase debit notes).
+  // GSTR-1 builders: GST tax invoices only (never Bill of Supply / NON_GST),
+  // even when the owner opted Non-GST into the books slice.
+  const gstr1Invoices = packGst.invoices.filter((inv) => inv.taxMode !== 'NON_GST');
   const gstr1Gst = {
-    invoices: packGst.invoices,
+    invoices: gstr1Invoices,
     creditNotes: packGst.creditNotes.map((n) => ({
       number: n.number,
       date: n.date,

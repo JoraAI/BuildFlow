@@ -24,10 +24,44 @@ export interface GSTCalcInput {
   tdsRate: number; // e.g. 2 means 2%
   companyState: string;
   clientState?: string;
+  /** Optional CGST % override (intra-state). When set with sgstRate, used instead of gstRate/2. */
+  cgstRate?: number | null;
+  /** Optional SGST % override (intra-state). */
+  sgstRate?: number | null;
+  /** Bill of Supply / Non-GST: force all tax amounts to 0. */
+  taxMode?: 'GST' | 'NON_GST' | null;
 }
 
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/** Normalize CGST/SGST overrides; returns halves of gstRate when unset. */
+export function resolveCgstSgstRates(
+  gstRate: number,
+  cgstRate?: number | null,
+  sgstRate?: number | null,
+): { cgstRate: number; sgstRate: number; gstRate: number } {
+  const hasC = cgstRate != null && Number.isFinite(cgstRate);
+  const hasS = sgstRate != null && Number.isFinite(sgstRate);
+  if (hasC && hasS) {
+    const c = round2(Number(cgstRate));
+    const s = round2(Number(sgstRate));
+    return { cgstRate: c, sgstRate: s, gstRate: round2(c + s) };
+  }
+  if (hasC) {
+    const c = round2(Number(cgstRate));
+    const s = round2(Math.max(0, gstRate - c));
+    return { cgstRate: c, sgstRate: s, gstRate: round2(c + s) };
+  }
+  if (hasS) {
+    const s = round2(Number(sgstRate));
+    const c = round2(Math.max(0, gstRate - s));
+    return { cgstRate: c, sgstRate: s, gstRate: round2(c + s) };
+  }
+  const half = round2(gstRate / 2);
+  const other = round2(gstRate - half);
+  return { cgstRate: half, sgstRate: other, gstRate };
 }
 
 /** Line amount from qty × rate in integer paise (FIN-M1). */
@@ -51,32 +85,42 @@ export function netTotal(subtotal: number, gstAmount: number, tdsAmount: number)
 /**
  * Calculate GST breakdown for an invoice/bill.
  * If clientState is missing, defaults to inter-state (IGST).
+ * Non-GST (Bill of Supply): all tax amounts 0.
+ * Intra-state: optional cgstRate/sgstRate overrides (else gstRate / 2 each).
  */
 export function calculateGST(input: GSTCalcInput): GSTBreakdown {
-  const { subtotal, gstRate, tdsEnabled, tdsRate, companyState, clientState } = input;
+  const { subtotal, tdsEnabled, tdsRate, companyState, clientState } = input;
   const isIntraState = !!(clientState && clientState.toUpperCase() === companyState.toUpperCase());
-
-  // FIX (FIN-M1): Do money math in integer paise (cents) internally to avoid
-  // floating-point penny drift. Round only once, at the end. This ensures the
-  // sum of rounded line items reconciles to the rounded total.
   const subtotalPaise = Math.round(subtotal * 100);
+  const tdsAmountPaise = tdsEnabled ? Math.round((subtotalPaise * tdsRate) / 100) : 0;
+
+  if (input.taxMode === 'NON_GST') {
+    return {
+      subtotal: round2(subtotal),
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      gstAmount: 0,
+      tdsAmount: tdsAmountPaise / 100,
+      netPayable: (subtotalPaise - tdsAmountPaise) / 100,
+      isIntraState,
+    };
+  }
 
   let cgstPaise = 0;
   let sgstPaise = 0;
   let igstPaise = 0;
 
   if (isIntraState) {
-    // CGST + SGST = gstRate% split evenly. Compute total GST first in paise,
-    // then split - avoids rounding twice.
-    const totalGstPaise = Math.round((subtotalPaise * gstRate) / 100);
-    cgstPaise = Math.round(totalGstPaise / 2);
-    sgstPaise = totalGstPaise - cgstPaise;
+    const split = resolveCgstSgstRates(input.gstRate, input.cgstRate, input.sgstRate);
+    // Apply each half independently so unequal overrides stay accurate.
+    cgstPaise = Math.round((subtotalPaise * split.cgstRate) / 100);
+    sgstPaise = Math.round((subtotalPaise * split.sgstRate) / 100);
   } else {
-    igstPaise = Math.round((subtotalPaise * gstRate) / 100);
+    igstPaise = Math.round((subtotalPaise * input.gstRate) / 100);
   }
 
   const gstAmountPaise = cgstPaise + sgstPaise + igstPaise;
-  const tdsAmountPaise = tdsEnabled ? Math.round((subtotalPaise * tdsRate) / 100) : 0;
   const netPayablePaise = subtotalPaise + gstAmountPaise - tdsAmountPaise;
 
   return {

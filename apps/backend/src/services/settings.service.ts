@@ -271,6 +271,7 @@ export async function getCompanyProfile(companyId: string) {
       poOwnerApproveAbove: true,
       auditorPackCadence: true,
       auditorPackDay: true,
+      auditorIncludeNonGst: true,
       multiUnitEnabled: true,
     },
   });
@@ -291,6 +292,7 @@ export async function getCompanyProfile(companyId: string) {
     poOwnerApproveAbove: isInventory ? Number(company.poOwnerApproveAbove) : null,
     auditorPackCadence: isInventory ? company.auditorPackCadence : null,
     auditorPackDay: isInventory ? company.auditorPackDay : null,
+    auditorIncludeNonGst: isInventory ? Boolean(company.auditorIncludeNonGst) : false,
     multiUnitEnabled: isInventory ? Boolean(company.multiUnitEnabled) : false,
   };
 }
@@ -311,6 +313,7 @@ export interface CompanyUpdateInput {
   poOwnerApproveAbove?: number;
   auditorPackCadence?: 'MONTHLY' | 'QUARTERLY';
   auditorPackDay?: number;
+  auditorIncludeNonGst?: boolean;
   multiUnitEnabled?: boolean;
 }
 
@@ -357,6 +360,7 @@ export async function updateCompanyProfile(companyId: string, data: CompanyUpdat
     data.poOwnerApproveAbove !== undefined ||
     data.auditorPackCadence !== undefined ||
     data.auditorPackDay !== undefined ||
+    data.auditorIncludeNonGst !== undefined ||
     data.multiUnitEnabled !== undefined
   ) {
     const current = await prisma.company.findUnique({
@@ -369,6 +373,7 @@ export async function updateCompanyProfile(companyId: string, data: CompanyUpdat
       delete write.poOwnerApproveAbove;
       delete write.auditorPackCadence;
       delete write.auditorPackDay;
+      delete write.auditorIncludeNonGst;
       delete write.multiUnitEnabled;
     }
   }
@@ -390,6 +395,7 @@ export async function updateCompanyProfile(companyId: string, data: CompanyUpdat
       poOwnerApproveAbove: true,
       auditorPackCadence: true,
       auditorPackDay: true,
+      auditorIncludeNonGst: true,
       multiUnitEnabled: true,
     },
   });
@@ -408,6 +414,7 @@ export async function updateCompanyProfile(companyId: string, data: CompanyUpdat
     poOwnerApproveAbove: isInventory ? Number(company.poOwnerApproveAbove) : null,
     auditorPackCadence: isInventory ? company.auditorPackCadence : null,
     auditorPackDay: isInventory ? company.auditorPackDay : null,
+    auditorIncludeNonGst: isInventory ? Boolean(company.auditorIncludeNonGst) : false,
     multiUnitEnabled: isInventory ? Boolean(company.multiUnitEnabled) : false,
   };
 }

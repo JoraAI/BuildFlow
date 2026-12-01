@@ -24,9 +24,11 @@ export const invoiceLineItemSchema = z.object({
 });
 export type InvoiceLineItemInput = z.infer<typeof invoiceLineItemSchema>;
 
+export const invoiceTaxModeSchema = z.enum(['GST', 'NON_GST']);
+
 export const createInvoiceSchema = z.object({
   projectId: z.string().uuid(),
-  invoiceNumber: z.string().min(1).max(50),
+  invoiceNumber: z.string().min(1).max(50).optional(),
   clientName: z.string().min(1).max(200),
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.1): optional link to the party master
   // (legacy rows keep free-text clientName). Company-scoped on the backend.
@@ -41,6 +43,12 @@ export const createInvoiceSchema = z.object({
   invoiceDate: z.coerce.date(),
   dueDate: z.coerce.date(),
   gstRate: z.coerce.number().min(0).max(28).default(18),
+  /** Inventory: GST tax invoice vs Bill of Supply (separate BS- series). */
+  taxMode: invoiceTaxModeSchema.optional().default('GST'),
+  /** Optional CGST % override (intra-state). Default = gstRate / 2. */
+  cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+  /** Optional SGST % override (intra-state). Default = gstRate / 2. */
+  sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
   tdsEnabled: z.boolean().default(false),
   tdsRate: z.coerce.number().min(0).max(30).default(2),
   notes: z.string().max(2000).optional(),
@@ -66,6 +74,9 @@ export const updateInvoiceSchema = z.object({
   invoiceDate: z.coerce.date().optional(),
   dueDate: z.coerce.date().optional(),
   gstRate: z.coerce.number().min(0).max(28).optional(),
+  taxMode: invoiceTaxModeSchema.optional(),
+  cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+  sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
   tdsEnabled: z.boolean().optional(),
   tdsRate: z.coerce.number().min(0).max(30).optional(),
   notes: z.string().max(2000).optional(),

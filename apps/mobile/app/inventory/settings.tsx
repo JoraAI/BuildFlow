@@ -144,10 +144,16 @@ export default function InventorySettingsScreen() {
   const [distributorDiscountPct, setDistributorDiscountPct] = useState('20');
   const [customerDiscountPct, setCustomerDiscountPct] = useState('10');
 
+  const [auditorIncludeNonGst, setAuditorIncludeNonGst] = useState(false);
+
   useEffect(() => {
     if (company?.auditorPackCadence) setPackCadence(company.auditorPackCadence);
     if (company?.auditorPackDay != null) setPackDay(String(company.auditorPackDay));
   }, [company?.auditorPackCadence, company?.auditorPackDay]);
+
+  useEffect(() => {
+    setAuditorIncludeNonGst(Boolean(company?.auditorIncludeNonGst));
+  }, [company?.auditorIncludeNonGst]);
 
   useEffect(() => {
     if (company?.creditLimitPolicy) setCreditPolicy(company.creditLimitPolicy);
@@ -841,6 +847,53 @@ export default function InventorySettingsScreen() {
                         toast.success('Auditor pack cadence saved');
                       } catch (e) {
                         toast.error(e instanceof Error ? e.message : 'Could not save cadence');
+                      }
+                    })
+                  }
+                />
+                <View className="h-3" />
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: auditorIncludeNonGst }}
+                  onPress={() => setAuditorIncludeNonGst((v) => !v)}
+                  className="flex-row items-start gap-3 rounded-lg border border-border bg-surface px-3 py-3"
+                >
+                  <View
+                    className={`mt-0.5 h-5 w-5 rounded border items-center justify-center ${
+                      auditorIncludeNonGst ? 'bg-primary border-primary' : 'border-border bg-card'
+                    }`}
+                  >
+                    {auditorIncludeNonGst ? (
+                      <Text className="text-white text-xs font-bold">✓</Text>
+                    ) : null}
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-text">
+                      Include Non-GST (Bill of Supply) invoices in auditor packs
+                    </Text>
+                    <Text className="text-[11px] text-muted mt-0.5">
+                      Off by default — packs only list GST (INV-) invoices. GSTR-1 export stays
+                      GST-only even when this is on.
+                    </Text>
+                  </View>
+                </Pressable>
+                <View className="h-2" />
+                <Button
+                  label="Save pack inclusion"
+                  size="sm"
+                  variant="secondary"
+                  loading={updateCompany.isPending}
+                  onPress={() =>
+                    void run(async () => {
+                      try {
+                        await updateCompany.mutateAsync({ auditorIncludeNonGst });
+                        toast.success(
+                          auditorIncludeNonGst
+                            ? 'Non-GST invoices will appear in auditor packs'
+                            : 'Auditor packs stay GST-only',
+                        );
+                      } catch (e) {
+                        toast.error(e instanceof Error ? e.message : 'Could not save');
                       }
                     })
                   }

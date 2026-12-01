@@ -68,6 +68,10 @@ export const createInvoiceFromSalesOrderSchema = z.object({
   invoiceNumber: z.string().max(50).optional(),
   dueDate: z.coerce.date().optional(),
   gstRate: z.coerce.number().min(0).max(100).optional(),
+  /** Default GST; Non-GST uses Bill of Supply series. */
+  taxMode: z.enum(['GST', 'NON_GST']).optional(),
+  cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+  sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
   notes: z.string().max(2000).optional(),
 });
 export type CreateInvoiceFromSalesOrderInput = z.infer<typeof createInvoiceFromSalesOrderSchema>;

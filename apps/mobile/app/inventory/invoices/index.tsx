@@ -4,7 +4,7 @@
  * Lists client/sales invoices for the default STORE project, creates new
  * invoices, records payments, and exports the ledger to Tally.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Modal, Pressable } from 'react-native';
 import { Button, Input, Select } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
@@ -15,18 +15,24 @@ import { useCreateInvoice } from '@/services/accounting.queries';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useResources } from '@/services/estimate.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
+import { useCompany } from '@/services/settings.queries';
 import { toast, BusyOverlay, useBusy } from '@/components/ui';
 import { inventoryInvoiceDetailHref } from '@/utils/navigation';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
+import { SegmentedTrack } from '@/components/inventory/SegmentedTabs';
 import {
   LineEditor,
   emptyDraftLine,
   lineMrpIssue,
   type InvoiceDraftLine,
 } from '@/components/inventory/TransactionModals';
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
 const INVOICE_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -134,6 +140,10 @@ function NewInvoiceModal({
     invoiceDate: string;
     dueDate: string;
     discountPct?: number;
+    taxMode?: 'GST' | 'NON_GST';
+    gstRate?: number;
+    cgstRate?: number | null;
+    sgstRate?: number | null;
     lineItems: Array<{
       resourceId?: string;
       description: string;
@@ -146,6 +156,7 @@ function NewInvoiceModal({
   }) => Promise<void>;
 }) {
   const { isPhone } = useViewport();
+  const { data: company } = useCompany();
   const { data: customers } = useCustomers();
   const { data: resourceData } = useResources();
   const resources: Array<{
@@ -157,6 +168,7 @@ function NewInvoiceModal({
     units?: Array<{ unitName: string; isBase?: boolean; conversionToBase?: number }> | null;
   }> = Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
+  const hasCompanyGstin = Boolean(company?.gstin?.trim());
   const [customerId, setCustomerId] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
@@ -164,6 +176,10 @@ function NewInvoiceModal({
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
   const [discountPct, setDiscountPct] = useState('');
+  const [taxMode, setTaxMode] = useState<'GST' | 'NON_GST'>('GST');
+  const [headerGstRate, setHeaderGstRate] = useState('18');
+  const [cgstRate, setCgstRate] = useState('9');
+  const [sgstRate, setSgstRate] = useState('9');
   const [lines, setLines] = useState<InvoiceDraftLine[]>([emptyDraftLine()]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -182,10 +198,59 @@ function NewInvoiceModal({
       setInvoiceDate(new Date().toISOString().slice(0, 10));
       setDueDate(new Date().toISOString().slice(0, 10));
       setDiscountPct('');
+      setTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
+      setHeaderGstRate('18');
+      setCgstRate('9');
+      setSgstRate('9');
       setLines([emptyDraftLine()]);
       setError('');
     }
-  }, [open]);
+  }, [open, hasCompanyGstin]);
+
+  const onHeaderGstChange = (v: string) => {
+    setHeaderGstRate(v);
+    const n = Number(v);
+    if (!Number.isFinite(n)) return;
+    const half = round2(n / 2);
+    setCgstRate(String(half));
+    setSgstRate(String(round2(n - half)));
+  };
+
+  const onCgstChange = (v: string) => {
+    setCgstRate(v);
+    const c = Number(v);
+    const s = Number(sgstRate);
+    if (Number.isFinite(c) && Number.isFinite(s)) setHeaderGstRate(String(round2(c + s)));
+  };
+
+  const onSgstChange = (v: string) => {
+    setSgstRate(v);
+    const s = Number(v);
+    const c = Number(cgstRate);
+    if (Number.isFinite(c) && Number.isFinite(s)) setHeaderGstRate(String(round2(c + s)));
+  };
+
+  const totalsPreview = useMemo(() => {
+    const good = lines.filter((l) => l.resourceId && Number(l.quantity) > 0);
+    let taxable = 0;
+    for (const l of good) {
+      taxable += round2((Number(l.quantity) || 0) * (Number(l.rate) || 0));
+    }
+    const disc = Number(discountPct);
+    if (Number.isFinite(disc) && disc > 0) {
+      taxable = round2(taxable * (1 - disc / 100));
+    }
+    if (taxMode === 'NON_GST') {
+      return { taxable, cgst: 0, sgst: 0, igst: 0, grand: taxable };
+    }
+    const rate = Number(headerGstRate) || 0;
+    const cRate = Number(cgstRate);
+    const sRate = Number(sgstRate);
+    // Preview assumes intra-state (CGST+SGST); server uses client/company state.
+    const cgst = round2((taxable * (Number.isFinite(cRate) ? cRate : rate / 2)) / 100);
+    const sgst = round2((taxable * (Number.isFinite(sRate) ? sRate : rate / 2)) / 100);
+    return { taxable, cgst, sgst, igst: 0, grand: round2(taxable + cgst + sgst) };
+  }, [lines, discountPct, taxMode, headerGstRate, cgstRate, sgstRate]);
 
   const submit = async () => {
     setError('');
@@ -209,6 +274,9 @@ function NewInvoiceModal({
     setSaving(true);
     try {
       const disc = discountPct.trim() === '' ? undefined : Number(discountPct);
+      const gstN = Number(headerGstRate);
+      const cgstN = Number(cgstRate);
+      const sgstN = Number(sgstRate);
       await onSubmit({
         ...(customerId ? { customerId } : {}),
         clientName: clientName.trim(),
@@ -216,6 +284,10 @@ function NewInvoiceModal({
         clientAddress: clientAddress.trim() || undefined,
         invoiceDate,
         dueDate,
+        taxMode,
+        ...(taxMode === 'GST' && Number.isFinite(gstN) ? { gstRate: gstN } : { gstRate: 0 }),
+        ...(taxMode === 'GST' && Number.isFinite(cgstN) ? { cgstRate: cgstN } : { cgstRate: null }),
+        ...(taxMode === 'GST' && Number.isFinite(sgstN) ? { sgstRate: sgstN } : { sgstRate: null }),
         ...(disc != null && Number.isFinite(disc) && disc > 0 ? { discountPct: disc } : {}),
         lineItems: goodLines.map((l) => {
           const r = resources.find((x) => x.id === l.resourceId);
@@ -225,7 +297,7 @@ function NewInvoiceModal({
             quantity: Number(l.quantity),
             unit: l.unit || r?.unit || 'no',
             rate: Number(l.rate) || 0,
-            gstRate: Number(l.gstRate) || 0,
+            gstRate: taxMode === 'NON_GST' ? 0 : Number(l.gstRate) || 0,
             ...(r?.hsnSacCode?.trim() ? { hsnSacCode: r.hsnSacCode.trim() } : {}),
           };
         }),
@@ -300,15 +372,67 @@ function NewInvoiceModal({
             <Input label="Invoice date" value={invoiceDate} onChangeText={setInvoiceDate} />
             <Input label="Due date" value={dueDate} onChangeText={setDueDate} />
 
+            <Text className="text-xs font-semibold text-muted mb-1.5 mt-1">Tax type</Text>
+            <SegmentedTrack
+              tabs={[
+                { value: 'GST' as const, label: 'GST invoice' },
+                { value: 'NON_GST' as const, label: 'Non-GST (Bill of Supply)' },
+              ]}
+              value={taxMode}
+              onChange={(v) => {
+                if (!hasCompanyGstin && v === 'GST') {
+                  setError('Add a company GSTIN in Settings before creating GST invoices.');
+                  return;
+                }
+                setError('');
+                setTaxMode(v);
+              }}
+              className="mb-2"
+            />
+            {taxMode === 'NON_GST' ? (
+              <Text className="text-xs text-muted mb-3">
+                No tax — Bill of Supply series (BS-…). HSN optional.
+              </Text>
+            ) : (
+              <View className={`mb-3 gap-2 ${isPhone ? '' : 'flex-row'}`}>
+                <View className={isPhone ? '' : 'flex-1'}>
+                  <Input
+                    label="GST %"
+                    value={headerGstRate}
+                    onChangeText={onHeaderGstChange}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View className={isPhone ? '' : 'flex-1'}>
+                  <Input
+                    label="CGST %"
+                    value={cgstRate}
+                    onChangeText={onCgstChange}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <View className={isPhone ? '' : 'flex-1'}>
+                  <Input
+                    label="SGST %"
+                    value={sgstRate}
+                    onChangeText={onSgstChange}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              </View>
+            )}
+
             <LineEditor
               lines={lines}
               setLines={setLines}
               rateOverrides={effectiveRates}
               buyerRole={buyerRole}
               priceHint={
-                buyerRole === 'DISTRIBUTOR'
-                  ? `Selling ₹ is the distributor price for ${selectedParty?.name ?? 'this party'}.`
-                  : 'Add catalog items — HSN/SAC and GST come from the item master. Multi-unit items show a unit picker when enabled.'
+                taxMode === 'NON_GST'
+                  ? 'Add catalog items — tax is ₹0 on Bill of Supply.'
+                  : buyerRole === 'DISTRIBUTOR'
+                    ? `Selling ₹ is the distributor price for ${selectedParty?.name ?? 'this party'}.`
+                    : 'Add catalog items — HSN/SAC and GST come from the item master. Multi-unit items show a unit picker when enabled.'
               }
             />
 
@@ -319,6 +443,16 @@ function NewInvoiceModal({
               keyboardType="decimal-pad"
               placeholder="Applied after lines, before GST"
             />
+
+            <View className="mt-3 mb-1 rounded-lg border border-border bg-surface px-3 py-2">
+              <Text className="text-[11px] text-muted">
+                Taxable ₹{totalsPreview.taxable.toFixed(2)}
+                {' · '}CGST ₹{totalsPreview.cgst.toFixed(2)}
+                {' · '}SGST ₹{totalsPreview.sgst.toFixed(2)}
+                {' · '}IGST ₹{totalsPreview.igst.toFixed(2)}
+                {' · '}Total ₹{totalsPreview.grand.toFixed(2)}
+              </Text>
+            </View>
             {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
             <View className="h-4" />
             <Button label="Create invoice" onPress={submit} loading={saving} fullWidth />

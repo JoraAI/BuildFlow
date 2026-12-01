@@ -476,9 +476,15 @@ function InvoiceRow({
         className="mb-2 flex-row items-center rounded-xl border border-border bg-card px-4 py-4 active:bg-primary/5"
       >
         <View className={`${DOC_COL.number} min-w-0 pr-2`}>
-          <Text className="text-sm font-mono font-semibold text-text" numberOfLines={1}>
-            {item.invoiceNumber}
-          </Text>
+          <View className="flex-row items-center gap-1.5 flex-wrap">
+            <Text className="text-sm font-mono font-semibold text-text" numberOfLines={1}>
+              {item.invoiceNumber}
+            </Text>
+            <Badge
+              color={item.taxMode === 'NON_GST' ? 'neutral' : 'primary'}
+              label={item.taxMode === 'NON_GST' ? 'Non-GST' : 'GST'}
+            />
+          </View>
           <Text className="text-[11px] text-muted mt-0.5" numberOfLines={1}>
             Due {formatDate(item.dueDate)}
             {overdueDays > 0 ? ` · ${overdueDays}d overdue` : ''}
@@ -521,7 +527,13 @@ function InvoiceRow({
       >
         <View className="flex-row justify-between items-start mb-2">
           <View className="flex-1 mr-2">
-            <Text className="text-sm font-mono font-semibold text-text">{item.invoiceNumber}</Text>
+            <View className="flex-row items-center gap-1.5 flex-wrap">
+              <Text className="text-sm font-mono font-semibold text-text">{item.invoiceNumber}</Text>
+              <Badge
+                color={item.taxMode === 'NON_GST' ? 'neutral' : 'primary'}
+                label={item.taxMode === 'NON_GST' ? 'Non-GST' : 'GST'}
+              />
+            </View>
             <Text className="text-xs text-muted">{item.clientName}</Text>
             {(item.clientPhone || item.clientAddress) ? (
               <Text className="text-[11px] text-muted mt-0.5" numberOfLines={1}>

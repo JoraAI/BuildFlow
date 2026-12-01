@@ -69,6 +69,9 @@ export interface CheckoutSubmitInput {
   customerAddress?: string;
   notes?: string;
   allowExpired?: boolean;
+  taxMode?: 'GST' | 'NON_GST';
+  cgstRate?: number | null;
+  sgstRate?: number | null;
 }
 
 function round2(n: number): number {
@@ -124,8 +127,11 @@ export function CheckoutCart({
   const [customerAddress, setCustomerAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [allowExpired, setAllowExpired] = useState(false);
+  const [taxMode, setTaxMode] = useState<'GST' | 'NON_GST'>('GST');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasCompanyGstin = Boolean(company?.gstin?.trim());
+  const taxModeLocked = !hasCompanyGstin;
 
   const selectedParty = (customers ?? []).find((c: PartyRow) => c.id === customerId);
   // Walk-in / no party → retailer (CUSTOMER) prices; distributors opt in via party role.
@@ -206,9 +212,10 @@ export function CheckoutCart({
     setCustomerAddress('');
     setNotes('');
     setAllowExpired(false);
+    setTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialResourceId]);
+  }, [open, initialResourceId, hasCompanyGstin]);
 
   // Re-tag cart line prices when the party / role / unit rates change.
   useEffect(() => {
@@ -380,12 +387,14 @@ export function CheckoutCart({
       const price = l.unitPrice === '' ? undefined : Number(l.unitPrice);
       const lineNet = (price ?? 0) * qty;
       subtotal += lineNet;
-      const rate = Number(row?.gstRate ?? 0);
-      gst += round2((lineNet * rate) / 100);
+      if (taxMode !== 'NON_GST') {
+        const rate = Number(row?.gstRate ?? 0);
+        gst += round2((lineNet * rate) / 100);
+      }
     }
     return { subtotal: round2(subtotal), gst: round2(gst), grandTotal: round2(subtotal + gst) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lines]);
+  }, [lines, taxMode]);
 
   const submit = () => {
     setError(null);
@@ -420,8 +429,33 @@ export function CheckoutCart({
       // 11.3.5 / 11.2: FEFO is server-side; this only permits expired lots when
       // no fresh stock remains (authorized override).
       allowExpired,
+      taxMode: taxModeLocked ? 'NON_GST' : taxMode,
     });
   };
+
+  const taxModeBlock = (
+    <View className="mt-2 mb-1">
+      <Text className="text-xs font-semibold text-muted mb-1.5">Tax type</Text>
+      <SegmentedTrack
+        tabs={[
+          { value: 'GST' as const, label: 'GST' },
+          { value: 'NON_GST' as const, label: 'Non-GST (BS)' },
+        ]}
+        value={taxModeLocked ? 'NON_GST' : taxMode}
+        onChange={(v) => {
+          if (taxModeLocked) return;
+          setTaxMode(v);
+        }}
+      />
+      {taxModeLocked || taxMode === 'NON_GST' ? (
+        <Text className="text-[11px] text-muted mt-1">
+          {taxModeLocked
+            ? 'No company GSTIN — Bill of Supply (BS-…) only.'
+            : 'No tax — Bill of Supply series (BS-…).'}
+        </Text>
+      ) : null}
+    </View>
+  );
   // 11.8/M7.1: PHONE cart content - compact qty stepper + sell CellInput, no
   // tall labeled Input pairs. Used only in the phone Cart mode.
   const cart = (
@@ -527,11 +561,11 @@ export function CheckoutCart({
       )}
       <View className="rounded-xl border border-border p-3 bg-surface">
         <View className="flex-row justify-between py-0.5">
-          <Text className="text-xs text-muted">Subtotal</Text>
+          <Text className="text-xs text-muted">Taxable</Text>
           <Text className="text-xs text-text">₹{totals.subtotal.toFixed(2)}</Text>
         </View>
         <View className="flex-row justify-between py-0.5">
-          <Text className="text-xs text-muted">GST</Text>
+          <Text className="text-xs text-muted">{taxMode === 'NON_GST' ? 'Tax' : 'GST'}</Text>
           <Text className="text-xs text-text">₹{totals.gst.toFixed(2)}</Text>
         </View>
         <View className="flex-row justify-between py-1 border-t border-border mt-1">
@@ -539,6 +573,7 @@ export function CheckoutCart({
           <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
         </View>
       </View>
+      {taxModeBlock}
       <Pressable className="flex-row items-center gap-2 mt-2" onPress={() => setAllowExpired((v) => !v)}>
         <View className={`w-5 h-5 rounded border items-center justify-center ${allowExpired ? 'bg-accent border-accent' : 'border-border'}`}>
           {allowExpired ? <Text className="text-white text-xs font-bold">✓</Text> : null}
@@ -865,17 +900,18 @@ export function CheckoutCart({
                 </ScrollView>
                 <View className="border-t border-border px-4 py-3 bg-surface">
                   <View className="flex-row justify-between py-0.5">
-                    <Text className="text-xs text-muted">Subtotal</Text>
+                    <Text className="text-xs text-muted">Taxable</Text>
                     <Text className="text-xs text-text">₹{totals.subtotal.toFixed(2)}</Text>
                   </View>
                   <View className="flex-row justify-between py-0.5">
-                    <Text className="text-xs text-muted">GST</Text>
+                    <Text className="text-xs text-muted">{taxMode === 'NON_GST' ? 'Tax' : 'GST'}</Text>
                     <Text className="text-xs text-text">₹{totals.gst.toFixed(2)}</Text>
                   </View>
                   <View className="flex-row justify-between py-1 border-t border-border mt-1">
                     <Text className="text-sm font-bold text-text">Grand total</Text>
                     <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
                   </View>
+                  {taxModeBlock}
                   <View className="mt-2">{customerBlock}</View>
                   {error ? <Text className="text-sm text-danger mt-2">{error}</Text> : null}
                   {/* Sticky Charge footer */}

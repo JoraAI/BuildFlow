@@ -8,7 +8,8 @@
  * Generates human-readable, prefixed sequential numbers for entities:
  *   IND-2025-0001  (indent/requisition)
  *   BILL-2025-0001 (bill)
- *   INV-2025-0001  (invoice)
+ *   INV-2025-0001  (GST invoice)
+ *   BS-2025-0001   (Non-GST / Bill of Supply invoice)
  *   PO-2025-0001   (purchase order)
  *   GRN-2025-0001  (goods receipt note)
  *
@@ -26,6 +27,7 @@ type EntityType =
   | 'indent'
   | 'bill'
   | 'invoice'
+  | 'invoice_nongst'
   | 'po'
   | 'grn'
   | 'petty-cash'
@@ -48,6 +50,7 @@ const PREFIXES: Record<EntityType, string> = {
   indent: 'IND',
   bill: 'BILL',
   invoice: 'INV',
+  invoice_nongst: 'BS',
   po: 'PO',
   grn: 'GRN',
   'petty-cash': 'PC',
@@ -66,6 +69,11 @@ const PREFIXES: Record<EntityType, string> = {
 
 function formatNumber(prefix: string, year: number, seq: number): string {
   return `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+}
+
+/** GST invoices use INV-; Non-GST (Bill of Supply) use BS-. */
+export function invoiceCounterType(taxMode?: 'GST' | 'NON_GST' | null): EntityType {
+  return taxMode === 'NON_GST' ? 'invoice_nongst' : 'invoice';
 }
 
 /**

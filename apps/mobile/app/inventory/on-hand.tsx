@@ -260,6 +260,9 @@ export default function InventoryStockScreen() {
     customerAddress?: string;
     notes?: string;
     allowExpired?: boolean;
+    taxMode?: 'GST' | 'NON_GST';
+    cgstRate?: number | null;
+    sgstRate?: number | null;
   }) => {
     const prevBalances = new Map<string, number>();
     for (const l of input.lines) {

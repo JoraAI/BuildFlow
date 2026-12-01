@@ -125,6 +125,10 @@ export const issueStockSchema = z
     // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): authorized override to
     // sell EXPIRED lots (FEFO otherwise rejects expired-only stock).
     allowExpired: z.boolean().optional(),
+    /** Draft invoice tax mode from checkout (GST vs Bill of Supply). */
+    taxMode: z.enum(['GST', 'NON_GST']).optional(),
+    cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+    sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
   })
   .superRefine((val, ctx) => {
     // Multi-line shape is self-sufficient; legacy requires resourceId + quantity.

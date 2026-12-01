@@ -58,6 +58,10 @@ export interface Invoice {
   cgstAmount: number;
   sgstAmount: number;
   igstAmount: number;
+  /** GST tax invoice vs Bill of Supply. */
+  taxMode?: 'GST' | 'NON_GST';
+  cgstRate?: number | null;
+  sgstRate?: number | null;
   tdsRate: number;
   tdsAmount: number;
   total: number;
@@ -116,6 +120,11 @@ export interface InvoiceInput {
   dueDate: string;
   projectId: string;
   gstRate?: number;
+  taxMode?: 'GST' | 'NON_GST';
+  cgstRate?: number | null;
+  sgstRate?: number | null;
+  customerId?: string;
+  discountPct?: number;
   tdsEnabled?: boolean;
   notes?: string;
   invoiceType?: InvoiceType;

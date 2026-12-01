@@ -710,6 +710,10 @@ export interface IssueStockInput {
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): authorized override to sell
   // EXPIRED lots (FEFO otherwise rejects expired-only stock).
   allowExpired?: boolean;
+  /** GST tax invoice vs Bill of Supply for the auto draft invoice. */
+  taxMode?: 'GST' | 'NON_GST';
+  cgstRate?: number | null;
+  sgstRate?: number | null;
 }
 
 export function useIssueStock(projectId: string) {

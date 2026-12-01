@@ -144,6 +144,12 @@ enum InvoiceType {
   MILESTONE
 }
 
+/// Inventory: GST tax invoice vs Bill of Supply (non-GST) series.
+enum InvoiceTaxMode {
+  GST
+  NON_GST
+}
+
 enum ApprovalStatus {
   DRAFT
   SUBMITTED
@@ -423,6 +429,8 @@ model Company {
   /// Inventory auditor GST pack cadence (owner-configured; send stays manual).
   auditorPackCadence AuditorPackCadence @default(MONTHLY) @map("auditor_pack_cadence")
   auditorPackDay     Int                @default(5) @map("auditor_pack_day")
+  /// When true, auditor packs also include Non-GST (Bill of Supply) invoices.
+  auditorIncludeNonGst Boolean @default(false) @map("auditor_include_non_gst")
 
   /// Shop multi-unit (alternate UOM) — default off; stock ledger stays in base unit.
   multiUnitEnabled Boolean @default(false) @map("multi_unit_enabled")
@@ -1559,6 +1567,11 @@ model Invoice {
   cgstAmount    Decimal       @default(0) @map("cgst_amount") @db.Decimal(14, 2)
   sgstAmount    Decimal       @default(0) @map("sgst_amount") @db.Decimal(14, 2)
   igstAmount    Decimal       @default(0) @map("igst_amount") @db.Decimal(14, 2)
+  /// Inventory: GST tax invoice vs Bill of Supply (separate number series).
+  taxMode       InvoiceTaxMode @default(GST) @map("tax_mode")
+  /// Optional override CGST/SGST % (intra-state). Null = gstRate / 2 each.
+  cgstRate      Decimal?      @map("cgst_rate") @db.Decimal(5, 2)
+  sgstRate      Decimal?      @map("sgst_rate") @db.Decimal(5, 2)
   tdsRate       Decimal       @default(0) @map("tds_rate") @db.Decimal(5, 2)
   tdsAmount     Decimal       @default(0) @map("tds_amount") @db.Decimal(14, 2)
   total         Decimal       @default(0) @db.Decimal(14, 2)
@@ -1595,6 +1608,7 @@ model Invoice {
   @@index([companyId])
   @@index([status])
   @@index([invoiceType])
+  @@index([companyId, taxMode])
   // R2-11: The partial unique index on (project_id, ra_sequence) WHERE
   // ra_sequence IS NOT NULL is created in migration 20260730120100. It is NOT
   // declared here as a Prisma @@unique because Prisma cannot express partial
@@ -3017,7 +3031,7 @@ model InventoryCashBookCategory {
 model DocumentCounter {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @map("company_id") @db.Uuid
-  /// 'indent' | 'bill' | 'invoice' | 'po' | 'grn'
+  /// 'indent' | 'bill' | 'invoice' | 'invoice_nongst' | 'po' | 'grn' | …
   type      String
   year      Int
   lastSeq   Int      @default(0) @map("last_seq")

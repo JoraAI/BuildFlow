@@ -6,8 +6,18 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { logger } from '../config/logger';
-import { calculateGST, lineAmount, sumAmounts, round2 } from './gst.service';
-import { nextSequentialNumber, nextSequentialNumberTx } from '../lib/id-generator';
+import {
+  calculateGST,
+  lineAmount,
+  sumAmounts,
+  round2,
+  resolveCgstSgstRates,
+} from './gst.service';
+import {
+  invoiceCounterType,
+  nextSequentialNumber,
+  nextSequentialNumberTx,
+} from '../lib/id-generator';
 // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides on sales lines.
 import { resolveEffectiveRates } from './price-list.service';
 import type {
@@ -37,18 +47,58 @@ function calculateGstAcrossLines(opts: {
   tdsRate: number;
   companyState: string;
   clientState?: string | null;
-}): ReturnType<typeof calculateGST> & { effectiveGstRate: number } {
-  const lineSum = opts.lines.reduce((s, l) => s + l.amount, 0);
-  if (opts.lines.length === 0 || lineSum <= 0) {
+  taxMode?: 'GST' | 'NON_GST' | null;
+  cgstRate?: number | null;
+  sgstRate?: number | null;
+}): ReturnType<typeof calculateGST> & {
+  effectiveGstRate: number;
+  cgstRate: number | null;
+  sgstRate: number | null;
+} {
+  const taxMode = opts.taxMode === 'NON_GST' ? 'NON_GST' : 'GST';
+  if (taxMode === 'NON_GST') {
     const g = calculateGST({
       subtotal: opts.taxable,
-      gstRate: opts.headerGstRate,
+      gstRate: 0,
       tdsEnabled: opts.tdsEnabled,
       tdsRate: opts.tdsRate,
       companyState: opts.companyState,
       clientState: opts.clientState ?? undefined,
+      taxMode: 'NON_GST',
     });
-    return { ...g, effectiveGstRate: opts.headerGstRate };
+    return { ...g, effectiveGstRate: 0, cgstRate: null, sgstRate: null };
+  }
+
+  const lineSum = opts.lines.reduce((s, l) => s + l.amount, 0);
+  const headerSplit = resolveCgstSgstRates(opts.headerGstRate, opts.cgstRate, opts.sgstRate);
+  const useHeaderSplit =
+    opts.cgstRate != null ||
+    opts.sgstRate != null ||
+    opts.lines.every(
+      (l) =>
+        l.gstRate == null ||
+        !Number.isFinite(Number(l.gstRate)) ||
+        Number(l.gstRate) === opts.headerGstRate,
+    );
+
+  if (opts.lines.length === 0 || lineSum <= 0 || useHeaderSplit) {
+    const g = calculateGST({
+      subtotal: opts.taxable,
+      gstRate: headerSplit.gstRate,
+      tdsEnabled: opts.tdsEnabled,
+      tdsRate: opts.tdsRate,
+      companyState: opts.companyState,
+      clientState: opts.clientState ?? undefined,
+      cgstRate: headerSplit.cgstRate,
+      sgstRate: headerSplit.sgstRate,
+      taxMode: 'GST',
+    });
+    return {
+      ...g,
+      effectiveGstRate: headerSplit.gstRate,
+      cgstRate: g.isIntraState ? headerSplit.cgstRate : null,
+      sgstRate: g.isIntraState ? headerSplit.sgstRate : null,
+    };
   }
 
   const scale = opts.taxable / lineSum;
@@ -71,6 +121,7 @@ function calculateGstAcrossLines(opts: {
       tdsRate: 0,
       companyState: opts.companyState,
       clientState: opts.clientState ?? undefined,
+      taxMode: 'GST',
     });
     cgstAmount = round2(cgstAmount + g.cgstAmount);
     sgstAmount = round2(sgstAmount + g.sgstAmount);
@@ -88,7 +139,9 @@ function calculateGstAcrossLines(opts: {
     tdsRate: 0,
     companyState: opts.companyState,
     clientState: opts.clientState ?? undefined,
+    taxMode: 'GST',
   });
+  const split = resolveCgstSgstRates(effectiveGstRate);
 
   return {
     subtotal: round2(opts.taxable),
@@ -100,6 +153,8 @@ function calculateGstAcrossLines(opts: {
     netPayable,
     isIntraState: sample.isIntraState,
     effectiveGstRate,
+    cgstRate: sample.isIntraState ? split.cgstRate : null,
+    sgstRate: sample.isIntraState ? split.sgstRate : null,
   };
 }
 
@@ -383,6 +438,9 @@ function serialize(inv: {
   cgstAmount: Decimal;
   sgstAmount: Decimal;
   igstAmount: Decimal;
+  taxMode?: string | null;
+  cgstRate?: Decimal | null;
+  sgstRate?: Decimal | null;
   tdsRate: Decimal;
   tdsAmount: Decimal;
   total: Decimal;
@@ -446,6 +504,9 @@ function serialize(inv: {
     cgstAmount: toNum(inv.cgstAmount),
     sgstAmount: toNum(inv.sgstAmount),
     igstAmount: toNum(inv.igstAmount),
+    taxMode: (inv.taxMode as 'GST' | 'NON_GST' | undefined) ?? 'GST',
+    cgstRate: inv.cgstRate == null ? null : toNum(inv.cgstRate),
+    sgstRate: inv.sgstRate == null ? null : toNum(inv.sgstRate),
     tdsRate: toNum(inv.tdsRate),
     tdsAmount: toNum(inv.tdsAmount),
     total: toNum(inv.total),
@@ -702,22 +763,34 @@ export async function createInvoice(
     // portion), not the cumulative total. Prior bills already had their retention deducted.
     const retentionAmount = round2((currentCertifiedTotal * retentionPct) / 100);
 
+    const taxMode = input.taxMode === 'NON_GST' ? 'NON_GST' : 'GST';
+    const lineGstRates =
+      taxMode === 'NON_GST'
+        ? lineAmounts.map((li) => ({ ...li, gstRate: 0 }))
+        : lineAmounts;
+
     // C2: header GST = sum of per-line GST (mixed rates), not a single header rate.
     const gst = calculateGstAcrossLines({
-      lines: lineAmounts.map((li) => ({ amount: li.amount, gstRate: li.gstRate })),
+      lines: lineGstRates.map((li) => ({ amount: li.amount, gstRate: li.gstRate })),
       taxable: currentCertifiedTotal,
-      headerGstRate: input.gstRate,
+      headerGstRate: taxMode === 'NON_GST' ? 0 : input.gstRate,
       tdsEnabled: input.tdsEnabled,
       tdsRate: input.tdsRate,
       companyState,
       clientState: input.clientState,
+      taxMode,
+      cgstRate: taxMode === 'NON_GST' ? null : input.cgstRate,
+      sgstRate: taxMode === 'NON_GST' ? null : input.sgstRate,
     });
 
     const totalAfterRetention = round2(gst.netPayable - retentionAmount);
 
     // FIX (R2-13): Use the tx-bound counter so the invoice number increment
     // participates in the same transaction as the invoice create.
-    const invoiceNumber = input.invoiceNumber || await nextSequentialNumberTx(tx, companyId, 'invoice');
+    // GST → INV-; Non-GST (Bill of Supply) → BS-.
+    const invoiceNumber =
+      input.invoiceNumber ||
+      (await nextSequentialNumberTx(tx, companyId, invoiceCounterType(taxMode)));
 
     return tx.invoice.create({
       data: {
@@ -749,18 +822,21 @@ export async function createInvoice(
         subtotal,
         discountPct: sheetDiscount.discountPct,
         discountAmount: sheetDiscount.discountAmount,
+        taxMode,
         gstRate: gst.effectiveGstRate,
         gstAmount: gst.gstAmount,
         cgstAmount: gst.cgstAmount,
         sgstAmount: gst.sgstAmount,
         igstAmount: gst.igstAmount,
+        cgstRate: gst.cgstRate,
+        sgstRate: gst.sgstRate,
         tdsRate: input.tdsEnabled ? input.tdsRate : 0,
         tdsAmount: gst.tdsAmount,
         total: totalAfterRetention,
         paidAmount: 0,
         notes: input.notes,
         lineItems: {
-          create: lineAmounts.map((li) => ({
+          create: lineGstRates.map((li) => ({
             boqItemId: li.boqItemId,
             // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.4): optional catalog link.
             resourceId: li.resourceId,
@@ -975,14 +1051,37 @@ export async function updateInvoice(
     }));
   }
 
+  const taxMode =
+    input.taxMode === 'NON_GST' || input.taxMode === 'GST'
+      ? input.taxMode
+      : ((inv as { taxMode?: string }).taxMode === 'NON_GST' ? 'NON_GST' : 'GST');
+  const cgstRateIn =
+    input.cgstRate !== undefined
+      ? input.cgstRate
+      : (inv as { cgstRate?: Decimal | null }).cgstRate == null
+        ? null
+        : Number((inv as { cgstRate?: Decimal | null }).cgstRate);
+  const sgstRateIn =
+    input.sgstRate !== undefined
+      ? input.sgstRate
+      : (inv as { sgstRate?: Decimal | null }).sgstRate == null
+        ? null
+        : Number((inv as { sgstRate?: Decimal | null }).sgstRate);
+
   const gst = calculateGstAcrossLines({
-    lines: gstLines,
+    lines:
+      taxMode === 'NON_GST'
+        ? gstLines.map((l) => ({ ...l, gstRate: 0 }))
+        : gstLines,
     taxable: currentCertifiedTotal,
-    headerGstRate: gstRate,
+    headerGstRate: taxMode === 'NON_GST' ? 0 : gstRate,
     tdsEnabled,
     tdsRate,
     companyState,
     clientState,
+    taxMode,
+    cgstRate: taxMode === 'NON_GST' ? null : cgstRateIn,
+    sgstRate: taxMode === 'NON_GST' ? null : sgstRateIn,
   });
 
   // FIX (NR-5): Recompute retention for ALL invoice types, not just
@@ -1008,7 +1107,10 @@ export async function updateInvoice(
       clientPhone: input.clientPhone ?? null,
       invoiceDate: input.invoiceDate,
       dueDate: input.dueDate,
+      taxMode,
       gstRate: gst.effectiveGstRate,
+      cgstRate: gst.cgstRate,
+      sgstRate: gst.sgstRate,
       tdsRate: tdsEnabled ? tdsRate : 0,
       subtotal,
       discountPct: sheetDiscount.discountPct,
@@ -1093,6 +1195,10 @@ export async function createDraftInvoiceFromStockIssue(opts: {
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.5): optional party-master link.
   customerId?: string | null;
   notes?: string | null;
+  /** GST tax invoice vs Bill of Supply. Default GST when company has GSTIN. */
+  taxMode?: 'GST' | 'NON_GST' | null;
+  cgstRate?: number | null;
+  sgstRate?: number | null;
 }) {
   const company = await prisma.company.findFirst({
     where: { id: opts.companyId },
@@ -1131,6 +1237,21 @@ export async function createDraftInvoiceFromStockIssue(opts: {
   );
 
   const hasGst = !!company.gstin;
+  const taxMode: 'GST' | 'NON_GST' =
+    opts.taxMode === 'NON_GST' || opts.taxMode === 'GST'
+      ? opts.taxMode
+      : hasGst
+        ? 'GST'
+        : 'NON_GST';
+  const headerSplit =
+    taxMode === 'GST'
+      ? resolveCgstSgstRates(
+          // Prefer first resource rate as default header; overrides still apply.
+          Number(resourceById.get(opts.lines[0]!.resourceId)?.gstRate) || 18,
+          opts.cgstRate,
+          opts.sgstRate,
+        )
+      : { cgstRate: 0, sgstRate: 0, gstRate: 0 };
   const lineItemsData: Array<{
     description: string;
     quantity: number;
@@ -1156,7 +1277,8 @@ export async function createDraftInvoiceFromStockIssue(opts: {
       line.unitPrice != null && Number.isFinite(line.unitPrice)
         ? Number(line.unitPrice)
         : (customerRateById.get(line.resourceId) ?? Number(resource.rate)) || 0;
-    const lineGstRate = hasGst ? (Number(resource.gstRate) || 18) : 0;
+    const lineGstRate =
+      taxMode === 'NON_GST' ? 0 : hasGst ? (Number(resource.gstRate) || 18) : 0;
     const amount = lineAmount(line.quantity, rate);
     const gst = calculateGST({
       subtotal: amount,
@@ -1165,6 +1287,9 @@ export async function createDraftInvoiceFromStockIssue(opts: {
       tdsRate: 0,
       companyState: company.state,
       clientState: company.state,
+      taxMode,
+      cgstRate: taxMode === 'GST' ? headerSplit.cgstRate : null,
+      sgstRate: taxMode === 'GST' ? headerSplit.sgstRate : null,
     });
 
     subtotal += amount;
@@ -1187,7 +1312,10 @@ export async function createDraftInvoiceFromStockIssue(opts: {
   }
 
   const total = subtotal + gstAmount;
-  const invoiceNumber = await nextSequentialNumber(opts.companyId, 'invoice');
+  const invoiceNumber = await nextSequentialNumber(
+    opts.companyId,
+    invoiceCounterType(taxMode),
+  );
   const today = new Date();
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.5): optional party-master link on the
   // issue path - the draft invoice records customerId and copies party contact.
@@ -1225,12 +1353,15 @@ export async function createDraftInvoiceFromStockIssue(opts: {
       dueDate: today,
       status: 'DRAFT',
       invoiceType: 'STANDARD',
+      taxMode,
       subtotal: round2(subtotal),
-      gstRate: lineItemsData[0]?.gstRate ?? 0,
+      gstRate: taxMode === 'NON_GST' ? 0 : (lineItemsData[0]?.gstRate ?? 0),
       gstAmount: round2(gstAmount),
       cgstAmount: round2(cgstAmount),
       sgstAmount: round2(sgstAmount),
       igstAmount: round2(igstAmount),
+      cgstRate: taxMode === 'GST' ? headerSplit.cgstRate : null,
+      sgstRate: taxMode === 'GST' ? headerSplit.sgstRate : null,
       tdsRate: 0,
       tdsAmount: 0,
       total: round2(total),

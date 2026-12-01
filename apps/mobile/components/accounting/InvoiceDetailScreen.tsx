@@ -191,9 +191,40 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
             danger
           />
         ) : null}
-        {invoice.cgstAmount > 0 && <Row label="CGST" value={formatINR(invoice.cgstAmount)} muted />}
-        {invoice.sgstAmount > 0 && <Row label="SGST" value={formatINR(invoice.sgstAmount)} muted />}
-        {invoice.igstAmount > 0 && <Row label="IGST" value={formatINR(invoice.igstAmount)} muted />}
+        {invoice.taxMode === 'NON_GST' ? (
+          <Row label="Tax (Bill of Supply)" value={formatINR(0)} muted />
+        ) : null}
+        {invoice.cgstAmount > 0 && (
+          <Row
+            label={
+              invoice.cgstRate != null && Number(invoice.cgstRate) > 0
+                ? `CGST (${invoice.cgstRate}%)`
+                : 'CGST'
+            }
+            value={formatINR(invoice.cgstAmount)}
+            muted
+          />
+        )}
+        {invoice.sgstAmount > 0 && (
+          <Row
+            label={
+              invoice.sgstRate != null && Number(invoice.sgstRate) > 0
+                ? `SGST (${invoice.sgstRate}%)`
+                : 'SGST'
+            }
+            value={formatINR(invoice.sgstAmount)}
+            muted
+          />
+        )}
+        {invoice.igstAmount > 0 && (
+          <Row
+            label={
+              invoice.gstRate > 0 ? `IGST (${invoice.gstRate}%)` : 'IGST'
+            }
+            value={formatINR(invoice.igstAmount)}
+            muted
+          />
+        )}
         {invoice.tdsAmount > 0 && (
           <Row label={`TDS (${invoice.tdsRate}%)`} value={`- ${formatINR(invoice.tdsAmount)}`} danger />
         )}
@@ -329,9 +360,15 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
       <Card>
         <View className="flex-row justify-between items-start mb-3">
           <View className="flex-1 mr-2">
-            <Text className={`font-bold text-text font-mono ${isDesktop ? 'text-2xl' : 'text-xl'}`}>
-              {invoice.invoiceNumber}
-            </Text>
+            <View className="flex-row items-center gap-2 flex-wrap">
+              <Text className={`font-bold text-text font-mono ${isDesktop ? 'text-2xl' : 'text-xl'}`}>
+                {invoice.invoiceNumber}
+              </Text>
+              <Badge
+                color={invoice.taxMode === 'NON_GST' ? 'neutral' : 'primary'}
+                label={invoice.taxMode === 'NON_GST' ? 'Non-GST' : 'GST'}
+              />
+            </View>
             <Text className="text-sm text-muted mt-1">{invoice.clientName}</Text>
             {invoice.clientPhone ? (
               <Text className="text-xs text-muted">Phone: {invoice.clientPhone}</Text>
