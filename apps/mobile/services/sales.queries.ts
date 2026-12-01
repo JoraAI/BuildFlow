@@ -189,7 +189,15 @@ export function useInvoiceFromSalesOrder() {
       input,
     }: {
       id: string;
-      input?: { invoiceNumber?: string; dueDate?: string; gstRate?: number; notes?: string };
+      input?: {
+        invoiceNumber?: string;
+        dueDate?: string;
+        gstRate?: number;
+        taxMode?: 'GST' | 'NON_GST';
+        cgstRate?: number | null;
+        sgstRate?: number | null;
+        notes?: string;
+      };
     }) =>
       apiFetch<{ id: string; invoiceNumber: string; salesOrderId?: string | null; creditLimitWarning?: string }>(
         `/inventory/transactions/sales-orders/${id}/invoice`,

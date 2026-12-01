@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { View, Text } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { View, Text, Modal, Pressable, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
@@ -15,6 +15,8 @@ import {
 import {
   NewSalesOrderModal, NewChallanModal, SalesReturnModal, PurchaseReturnModal, DispatchChallanSheet, ChallanReturnModal,
 } from '@/components/inventory/TransactionModals';
+import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
+import { useCompany } from '@/services/settings.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
@@ -34,6 +36,16 @@ import {
   InventoryScreenList,
   InventoryScrollChrome,
 } from '@/components/inventory/InventoryScreenList';
+
+type SoInvoiceConfirm = {
+  salesOrderId: string;
+  customerName: string;
+  label: string;
+  /** When set, deliver this challan before creating the invoice. */
+  deliverChallanId?: string;
+  /** Delivery focus id for post-nav (challan id). */
+  focusDeliveryId?: string;
+};
 
 type Tab = 'orders' | 'deliveries' | 'returns' | 'notes' | 'cash';
 
@@ -150,8 +162,12 @@ export default function InventorySalesScreen() {
   const [salesReturnOpen, setSalesReturnOpen] = useState(false);
   const [purchaseReturnOpen, setPurchaseReturnOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [soInvoiceConfirm, setSoInvoiceConfirm] = useState<SoInvoiceConfirm | null>(null);
+  const [soInvoiceTaxMode, setSoInvoiceTaxMode] = useState<InvoiceTaxModeValue>('GST');
   const toggleExpanded = (id: string) => setExpandedId((cur) => (cur === id ? null : id));
   const approveSalesReturn = useApproveSalesReturn();
+  const { data: company } = useCompany();
+  const hasCompanyGstin = Boolean(company?.gstin?.trim());
 
   const orders = useSalesOrders();
   const challans = useDeliveryChallans();
@@ -170,6 +186,52 @@ export default function InventorySalesScreen() {
   const challanReturn = useChallanReturn();
   const createSalesReturn = useCreateSalesReturn();
   const createPurchaseReturn = useCreatePurchaseReturn();
+
+  useEffect(() => {
+    if (soInvoiceConfirm) {
+      setSoInvoiceTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
+    }
+  }, [soInvoiceConfirm, hasCompanyGstin]);
+
+  const confirmSoInvoice = () => {
+    if (!soInvoiceConfirm) return;
+    const pending = soInvoiceConfirm;
+    const taxMode: InvoiceTaxModeValue = hasCompanyGstin ? soInvoiceTaxMode : 'NON_GST';
+    void run(async () => {
+      if (pending.deliverChallanId) {
+        await challanTransition.mutateAsync({ id: pending.deliverChallanId, action: 'deliver' });
+      }
+      const r = await invoiceFromSO.mutateAsync({
+        id: pending.salesOrderId,
+        input: { taxMode },
+      });
+      toast.success(
+        pending.deliverChallanId
+          ? `Delivered · Invoice ${r.invoiceNumber} created`
+          : `Invoice ${r.invoiceNumber} created`,
+      );
+      if (r.creditLimitWarning) toast.warning(r.creditLimitWarning);
+      setSoInvoiceConfirm(null);
+      if (pending.focusDeliveryId) {
+        router.push(
+          (r.id
+            ? inventoryInvoiceDetailHref(
+                r.id,
+                inventorySalesHref({ tab: 'deliveries', focus: pending.focusDeliveryId }),
+              )
+            : inventoryInvoicesHref({ q: pending.customerName })) as never,
+        );
+      } else {
+        const orderList = (orders.data ?? []) as SalesOrder[];
+        const order = orderList.find((o) => o.id === pending.salesOrderId);
+        router.push(
+          (order
+            ? invoiceHrefFromSalesOrder(r.id, order)
+            : inventoryInvoicesHref({ q: pending.customerName })) as never,
+        );
+      }
+    });
+  };
 
   const headerAction = () => {
     if (tab === 'orders') setSoOpen(true);
@@ -225,12 +287,19 @@ export default function InventorySalesScreen() {
               })} />
             ) : null}
             {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
-              <Button label="Invoice" size="sm" variant="accent" disabled={busy} onPress={() => void run(async () => {
-                const r = await invoiceFromSO.mutateAsync({ id: item.id });
-                toast.success(`Invoice ${r.invoiceNumber} created`);
-                if (r.creditLimitWarning) toast.warning(r.creditLimitWarning);
-                router.push(invoiceHrefFromSalesOrder(r.id, item) as never);
-              })} />
+              <Button
+                label="Invoice"
+                size="sm"
+                variant="accent"
+                disabled={busy}
+                onPress={() =>
+                  setSoInvoiceConfirm({
+                    salesOrderId: item.id,
+                    customerName: item.customerName,
+                    label: item.soNumber,
+                  })
+                }
+              />
             ) : null}
             {item.status === 'INVOICED' ? (
               <Button
@@ -285,12 +354,19 @@ export default function InventorySalesScreen() {
             })} />
           ) : null}
           {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
-            <Button label="Invoice delivered qty" size="sm" variant="accent" disabled={busy} onPress={() => void run(async () => {
-              const r = await invoiceFromSO.mutateAsync({ id: item.id });
-              toast.success(`Invoice ${r.invoiceNumber} created`);
-              if (r.creditLimitWarning) toast.warning(r.creditLimitWarning);
-              router.push(invoiceHrefFromSalesOrder(r.id, item) as never);
-            })} />
+            <Button
+              label="Invoice delivered qty"
+              size="sm"
+              variant="accent"
+              disabled={busy}
+              onPress={() =>
+                setSoInvoiceConfirm({
+                  salesOrderId: item.id,
+                  customerName: item.customerName,
+                  label: item.soNumber,
+                })
+              }
+            />
           ) : null}
           {item.status === 'INVOICED' ? (
             <Button
@@ -351,16 +427,21 @@ export default function InventorySalesScreen() {
                   toast.success('Delivered');
                 })} />
                 {item.salesOrder ? (
-                  <Button label="Deliver & Invoice" size="sm" variant="accent" disabled={busy} onPress={() => void run(async () => {
-                    await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                    const r = await invoiceFromSO.mutateAsync({ id: item.salesOrder!.id });
-                    toast.success(`Delivered · Invoice ${r.invoiceNumber} created`);
-                    router.push(
-                      (r.id
-                        ? inventoryInvoiceDetailHref(r.id, inventorySalesHref({ tab: 'deliveries', focus: item.id }))
-                        : inventoryInvoicesHref({ q: item.customerName })) as never,
-                    );
-                  })} />
+                  <Button
+                    label="Deliver & Invoice"
+                    size="sm"
+                    variant="accent"
+                    disabled={busy}
+                    onPress={() =>
+                      setSoInvoiceConfirm({
+                        salesOrderId: item.salesOrder!.id,
+                        customerName: item.customerName,
+                        label: item.dcNumber,
+                        deliverChallanId: item.id,
+                        focusDeliveryId: item.id,
+                      })
+                    }
+                  />
                 ) : null}
               </>
             ) : null}
@@ -396,16 +477,21 @@ export default function InventorySalesScreen() {
                 toast.success('Delivered');
               })} />
               {item.salesOrder ? (
-                <Button label="Deliver & Invoice" size="sm" variant="accent" disabled={busy} onPress={() => void run(async () => {
-                  await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                  const r = await invoiceFromSO.mutateAsync({ id: item.salesOrder!.id });
-                  toast.success(`Delivered · Invoice ${r.invoiceNumber} created`);
-                  router.push(
-                    (r.id
-                      ? inventoryInvoiceDetailHref(r.id, inventorySalesHref({ tab: 'deliveries', focus: item.id }))
-                      : inventoryInvoicesHref({ q: item.customerName })) as never,
-                  );
-                })} />
+                <Button
+                  label="Deliver & Invoice"
+                  size="sm"
+                  variant="accent"
+                  disabled={busy}
+                  onPress={() =>
+                    setSoInvoiceConfirm({
+                      salesOrderId: item.salesOrder!.id,
+                      customerName: item.customerName,
+                      label: item.dcNumber,
+                      deliverChallanId: item.id,
+                      focusDeliveryId: item.id,
+                    })
+                  }
+                />
               ) : null}
             </>
           ) : null}
@@ -927,6 +1013,70 @@ export default function InventorySalesScreen() {
           }}
         />
       ) : null}
+
+      <Modal
+        visible={!!soInvoiceConfirm}
+        transparent
+        animationType={isPhone ? 'slide' : 'fade'}
+        onRequestClose={() => (busy ? undefined : setSoInvoiceConfirm(null))}
+      >
+        <Pressable
+          className={`flex-1 bg-black/40 ${isPhone ? 'justify-end' : 'items-center justify-center p-4'}`}
+          onPress={() => (busy ? undefined : setSoInvoiceConfirm(null))}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            className={`bg-card w-full overflow-hidden ${
+              isPhone ? 'rounded-t-2xl' : 'rounded-2xl max-w-md'
+            }`}
+          >
+            <View className="px-5 pt-4 pb-3 border-b border-border flex-row items-center justify-between">
+              <Text className="text-base font-bold text-text">
+                {soInvoiceConfirm?.deliverChallanId ? 'Deliver & create invoice' : 'Create invoice'}
+              </Text>
+              <Pressable onPress={() => (busy ? undefined : setSoInvoiceConfirm(null))} className="p-1">
+                <Text className="text-muted text-xl">×</Text>
+              </Pressable>
+            </View>
+            <ScrollView className="px-5 py-4" keyboardShouldPersistTaps="handled">
+              <Text className="text-sm text-muted mb-3">
+                {soInvoiceConfirm
+                  ? `${soInvoiceConfirm.label} · ${soInvoiceConfirm.customerName}`
+                  : ''}
+              </Text>
+              <Text className="text-xs font-semibold text-muted mb-1.5">Tax type</Text>
+              <GstTaxModeToggle
+                value={soInvoiceTaxMode}
+                lockedNonGst={!hasCompanyGstin}
+                onChange={setSoInvoiceTaxMode}
+                className="mb-4"
+              />
+              <View className="flex-row gap-2 mb-2">
+                <View className="flex-1">
+                  <Button
+                    label="Cancel"
+                    variant="ghost"
+                    disabled={busy}
+                    onPress={() => setSoInvoiceConfirm(null)}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Button
+                    label={
+                      soInvoiceConfirm?.deliverChallanId ? 'Deliver & invoice' : 'Create invoice'
+                    }
+                    variant="accent"
+                    loading={busy}
+                    disabled={busy}
+                    onPress={confirmSoInvoice}
+                  />
+                </View>
+              </View>
+              {isPhone ? <View className="h-4" /> : null}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }

@@ -22,6 +22,7 @@ import { useViewport } from '@/hooks/useViewport';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 import { BarcodeScannerOverlay } from '@/components/inventory/BarcodeScannerOverlay';
 import { SegmentedTrack } from '@/components/inventory/SegmentedTabs';
+import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
 import { useCompany } from '@/services/settings.queries';
@@ -436,24 +437,11 @@ export function CheckoutCart({
   const taxModeBlock = (
     <View className="mt-2 mb-1">
       <Text className="text-xs font-semibold text-muted mb-1.5">Tax type</Text>
-      <SegmentedTrack
-        tabs={[
-          { value: 'GST' as const, label: 'GST' },
-          { value: 'NON_GST' as const, label: 'Non-GST (BS)' },
-        ]}
-        value={taxModeLocked ? 'NON_GST' : taxMode}
-        onChange={(v) => {
-          if (taxModeLocked) return;
-          setTaxMode(v);
-        }}
+      <GstTaxModeToggle
+        value={taxMode}
+        lockedNonGst={taxModeLocked}
+        onChange={setTaxMode}
       />
-      {taxModeLocked || taxMode === 'NON_GST' ? (
-        <Text className="text-[11px] text-muted mt-1">
-          {taxModeLocked
-            ? 'No company GSTIN — Bill of Supply (BS-…) only.'
-            : 'No tax — Bill of Supply series (BS-…).'}
-        </Text>
-      ) : null}
     </View>
   );
   // 11.8/M7.1: PHONE cart content - compact qty stepper + sell CellInput, no

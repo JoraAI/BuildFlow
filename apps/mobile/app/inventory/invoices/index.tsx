@@ -22,7 +22,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
-import { SegmentedTrack } from '@/components/inventory/SegmentedTabs';
+import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import {
   LineEditor,
   emptyDraftLine,
@@ -277,6 +277,7 @@ function NewInvoiceModal({
       const gstN = Number(headerGstRate);
       const cgstN = Number(cgstRate);
       const sgstN = Number(sgstRate);
+      const effectiveTaxMode: 'GST' | 'NON_GST' = hasCompanyGstin ? taxMode : 'NON_GST';
       await onSubmit({
         ...(customerId ? { customerId } : {}),
         clientName: clientName.trim(),
@@ -284,10 +285,10 @@ function NewInvoiceModal({
         clientAddress: clientAddress.trim() || undefined,
         invoiceDate,
         dueDate,
-        taxMode,
-        ...(taxMode === 'GST' && Number.isFinite(gstN) ? { gstRate: gstN } : { gstRate: 0 }),
-        ...(taxMode === 'GST' && Number.isFinite(cgstN) ? { cgstRate: cgstN } : { cgstRate: null }),
-        ...(taxMode === 'GST' && Number.isFinite(sgstN) ? { sgstRate: sgstN } : { sgstRate: null }),
+        taxMode: effectiveTaxMode,
+        ...(effectiveTaxMode === 'GST' && Number.isFinite(gstN) ? { gstRate: gstN } : { gstRate: 0 }),
+        ...(effectiveTaxMode === 'GST' && Number.isFinite(cgstN) ? { cgstRate: cgstN } : { cgstRate: null }),
+        ...(effectiveTaxMode === 'GST' && Number.isFinite(sgstN) ? { sgstRate: sgstN } : { sgstRate: null }),
         ...(disc != null && Number.isFinite(disc) && disc > 0 ? { discountPct: disc } : {}),
         lineItems: goodLines.map((l) => {
           const r = resources.find((x) => x.id === l.resourceId);
@@ -297,7 +298,7 @@ function NewInvoiceModal({
             quantity: Number(l.quantity),
             unit: l.unit || r?.unit || 'no',
             rate: Number(l.rate) || 0,
-            gstRate: taxMode === 'NON_GST' ? 0 : Number(l.gstRate) || 0,
+            gstRate: effectiveTaxMode === 'NON_GST' ? 0 : Number(l.gstRate) || 0,
             ...(r?.hsnSacCode?.trim() ? { hsnSacCode: r.hsnSacCode.trim() } : {}),
           };
         }),
@@ -373,27 +374,16 @@ function NewInvoiceModal({
             <Input label="Due date" value={dueDate} onChangeText={setDueDate} />
 
             <Text className="text-xs font-semibold text-muted mb-1.5 mt-1">Tax type</Text>
-            <SegmentedTrack
-              tabs={[
-                { value: 'GST' as const, label: 'GST invoice' },
-                { value: 'NON_GST' as const, label: 'Non-GST (Bill of Supply)' },
-              ]}
+            <GstTaxModeToggle
               value={taxMode}
+              lockedNonGst={!hasCompanyGstin}
               onChange={(v) => {
-                if (!hasCompanyGstin && v === 'GST') {
-                  setError('Add a company GSTIN in Settings before creating GST invoices.');
-                  return;
-                }
                 setError('');
                 setTaxMode(v);
               }}
               className="mb-2"
             />
-            {taxMode === 'NON_GST' ? (
-              <Text className="text-xs text-muted mb-3">
-                No tax — Bill of Supply series (BS-…). HSN optional.
-              </Text>
-            ) : (
+            {taxMode === 'GST' && hasCompanyGstin ? (
               <View className={`mb-3 gap-2 ${isPhone ? '' : 'flex-row'}`}>
                 <View className={isPhone ? '' : 'flex-1'}>
                   <Input
@@ -420,6 +410,8 @@ function NewInvoiceModal({
                   />
                 </View>
               </View>
+            ) : (
+              <View className="mb-2" />
             )}
 
             <LineEditor
