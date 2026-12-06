@@ -69,6 +69,7 @@ export default function InventoryInvoicesScreen() {
             label="Export to Tally"
             variant="secondary"
             size="sm"
+            className={isPhone ? 'flex-grow' : undefined}
             onPress={() => {
               if (projectId) void downloadTallyXml(projectId);
             }}
@@ -77,6 +78,7 @@ export default function InventoryInvoicesScreen() {
             label="Download outstanding"
             variant="secondary"
             size="sm"
+            className={isPhone ? 'flex-grow' : undefined}
             onPress={() =>
               void downloadOutstandingXlsx('receivable', {
                 status: filters.status,
@@ -84,7 +86,13 @@ export default function InventoryInvoicesScreen() {
               })
             }
           />
-          <Button label="New invoice" variant="accent" size="sm" onPress={() => setCreateOpen(true)} />
+          <Button
+            label="New invoice"
+            variant="accent"
+            size="sm"
+            className={isPhone ? 'flex-grow' : undefined}
+            onPress={() => setCreateOpen(true)}
+          />
         </View>
       </View>
 

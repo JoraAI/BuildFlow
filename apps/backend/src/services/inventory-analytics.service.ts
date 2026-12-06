@@ -461,6 +461,7 @@ export interface ProfitLossReport {
   expenses: number;
   expensesByCategory: Record<string, number>;
   estimatedProfit: number;
+  invoiceCount: number;
 }
 
 export async function getProfitLossReport(
@@ -477,6 +478,167 @@ export async function getProfitLossReport(
   const from = opts?.from ?? to.slice(0, 8) + '01'; // month start default
   const { buildPackPeriodPnL } = await import('./auditor-books.service');
   return buildPackPeriodPnL(companyId, from, to);
+}
+
+export type IncomeExpenseBucket = 'day' | 'week' | 'month';
+
+export interface IncomeExpenseSeriesPoint {
+  key: string;
+  label: string;
+  income: number;
+  expenses: number;
+}
+
+export interface IncomeExpenseSeriesReport {
+  from: string;
+  to: string;
+  bucket: IncomeExpenseBucket;
+  points: IncomeExpenseSeriesPoint[];
+}
+
+function ymd(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return ymd(d);
+}
+
+function monthKey(iso: string): string {
+  return iso.slice(0, 7);
+}
+
+/** Monday-start ISO week key (YYYY-Www) for stable bucketing. */
+function weekKey(iso: string): string {
+  const d = new Date(`${iso}T12:00:00.000Z`);
+  const day = d.getUTCDay() || 7; // Sun=7
+  d.setUTCDate(d.getUTCDate() - day + 1);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.floor((d.getTime() - yearStart.getTime()) / 604800000) + 1;
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+function bucketKey(iso: string, bucket: IncomeExpenseBucket): string {
+  if (bucket === 'day') return iso;
+  if (bucket === 'week') return weekKey(iso);
+  return monthKey(iso);
+}
+
+function bucketLabel(key: string, bucket: IncomeExpenseBucket): string {
+  if (bucket === 'day') {
+    const [, m, d] = key.split('-');
+    return `${Number(d)}/${Number(m)}`;
+  }
+  if (bucket === 'week') {
+    const w = key.split('-W')[1] ?? key;
+    return `W${w}`;
+  }
+  const [y, m] = key.split('-');
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${months[Number(m) - 1] ?? m} ${y?.slice(2) ?? ''}`;
+}
+
+function enumerateBucketKeys(from: string, to: string, bucket: IncomeExpenseBucket): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  if (bucket === 'month') {
+    let y = Number(from.slice(0, 4));
+    let m = Number(from.slice(5, 7));
+    const endY = Number(to.slice(0, 4));
+    const endM = Number(to.slice(5, 7));
+    while (y < endY || (y === endY && m <= endM)) {
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      keys.push(key);
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+      if (keys.length > 48) break;
+    }
+    return keys;
+  }
+  let cur = from;
+  while (cur <= to) {
+    const k = bucketKey(cur, bucket);
+    if (!seen.has(k)) {
+      seen.add(k);
+      keys.push(k);
+    }
+    cur = addDays(cur, 1);
+    if (keys.length > 400) break;
+  }
+  const endKey = bucketKey(to, bucket);
+  if (!seen.has(endKey)) keys.push(endKey);
+  return keys;
+}
+
+/**
+ * Income vs expense time series for IM dashboard charts.
+ * Income = invoice subtotals − credit notes (by date); expenses = cash-book EXPENSE.
+ */
+export async function getIncomeExpenseSeries(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts?: { from?: string; to?: string; bucket?: IncomeExpenseBucket },
+): Promise<IncomeExpenseSeriesReport> {
+  await resolveDefaultProject(companyId, userId, role);
+  const to = opts?.to ?? istToday();
+  const from = opts?.from ?? `${to.slice(0, 8)}01`;
+  const bucket: IncomeExpenseBucket =
+    opts?.bucket === 'day' || opts?.bucket === 'week' || opts?.bucket === 'month'
+      ? opts.bucket
+      : 'month';
+
+  const start = new Date(`${from}T00:00:00.000Z`);
+  const end = new Date(`${to}T23:59:59.999Z`);
+
+  const [invoices, creditNotes, expenseEntries] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { companyId, invoiceDate: { gte: start, lte: end }, status: { not: 'DRAFT' } },
+      select: { invoiceDate: true, subtotal: true },
+    }),
+    prisma.creditNote.findMany({
+      where: { companyId, status: 'ISSUED', creditDate: { gte: start, lte: end } },
+      select: { creditDate: true, subtotal: true },
+    }),
+    prisma.inventoryCashBookEntry.findMany({
+      where: { companyId, entryType: 'EXPENSE', entryDate: { gte: start, lte: end } },
+      select: { entryDate: true, amount: true },
+    }),
+  ]);
+
+  const incomeMap = new Map<string, number>();
+  const expenseMap = new Map<string, number>();
+
+  for (const i of invoices) {
+    const iso = i.invoiceDate.toISOString().slice(0, 10);
+    const k = bucketKey(iso, bucket);
+    incomeMap.set(k, (incomeMap.get(k) ?? 0) + Number(i.subtotal));
+  }
+  for (const c of creditNotes) {
+    const iso = c.creditDate.toISOString().slice(0, 10);
+    const k = bucketKey(iso, bucket);
+    incomeMap.set(k, (incomeMap.get(k) ?? 0) - Number(c.subtotal));
+  }
+  for (const e of expenseEntries) {
+    const iso = e.entryDate.toISOString().slice(0, 10);
+    const k = bucketKey(iso, bucket);
+    expenseMap.set(k, (expenseMap.get(k) ?? 0) + Number(e.amount));
+  }
+
+  const keys = enumerateBucketKeys(from, to, bucket);
+  const points: IncomeExpenseSeriesPoint[] = keys.map((key) => ({
+    key,
+    label: bucketLabel(key, bucket),
+    income: round2(Math.max(0, incomeMap.get(key) ?? 0)),
+    expenses: round2(expenseMap.get(key) ?? 0),
+  }));
+
+  return { from, to, bucket, points };
 }
 
 /** Build an Excel workbook buffer for a named analytics report. */
@@ -504,6 +666,7 @@ export async function buildAnalyticsExcel(
     sheet.addRow(['Gross margin', pnl.grossMargin]);
     sheet.addRow(['Expenses', pnl.expenses]);
     sheet.addRow(['Estimated profit', pnl.estimatedProfit]);
+    sheet.addRow(['Orders (invoices)', pnl.invoiceCount]);
     sheet.addRow([]);
     sheet.addRow(['Category', 'Amount']);
     for (const [cat, amt] of Object.entries(pnl.expensesByCategory)) {

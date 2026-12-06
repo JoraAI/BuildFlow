@@ -18,6 +18,7 @@ import { formatINR } from '@/utils/format';
 import { INVENTORY_ACCENT, INVENTORY_ACCENT_SOFT } from '@/components/navigation/InventoryTabBar';
 import { CompanyLogo } from '@/components/ui/Avatar';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
+import { IncomeExpenseSection } from '@/components/inventory/IncomeExpenseSection';
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -110,7 +111,7 @@ export default function InventoryHomeScreen() {
           ))}
         </View>
       ) : (
-        <View className="flex-row flex-wrap gap-3 mb-5">
+        <View className="flex-row flex-wrap gap-3 mb-4">
           <KpiCard
             width={kpiWidth}
             label="Sales"
@@ -140,6 +141,8 @@ export default function InventoryHomeScreen() {
           />
         </View>
       )}
+
+      <IncomeExpenseSection />
 
       <Text className="text-sm font-bold text-text mb-2">Quick actions</Text>
       <View className="flex-row flex-wrap gap-2 mb-5">

@@ -33,7 +33,7 @@ import {
 } from '@/services/inventory-analytics.queries';
 import { formatINR, formatINRCompact, formatDate } from '@/utils/format';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
-import { SegmentedTabs } from '@/components/inventory/SegmentedTabs';
+import { SegmentedTabs, SegmentedTabsInline } from '@/components/inventory/SegmentedTabs';
 import { InventoryHubCard } from '@/components/inventory/InventoryHubCard';
 import {
   INVENTORY_REPORT_LINKS,
@@ -42,6 +42,7 @@ import {
   type InventoryReportView,
 } from '@/components/inventory/inventory-report-links';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
+import { DonutChart } from '@/components/charts/DonutChart';
 
 type Tab = 'health' | 'warehouse' | 'margin' | 'purchase' | 'pnl';
 
@@ -53,13 +54,44 @@ const TABS = [
   { value: 'pnl' as const, label: 'P&L' },
 ];
 
-function monthStartISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+function istTodayISO() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+function addDaysISO(iso: string, days: number): string {
+  const d = new Date(`${iso}T12:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
+
+type PnlPreset = 'today' | 'week' | 'month' | 'year';
+const PNL_PRESETS: Array<{ value: PnlPreset; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
+];
+
+function pnlRange(preset: PnlPreset): { from: string; to: string } {
+  const to = istTodayISO();
+  if (preset === 'today') return { from: to, to };
+  if (preset === 'week') return { from: addDaysISO(to, -6), to };
+  if (preset === 'month') return { from: `${to.slice(0, 8)}01`, to };
+  return { from: `${to.slice(0, 4)}-01-01`, to };
+}
+
+const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  RENT: 'Rent',
+  SALARY: 'Salaries & wages',
+  UTILITIES: 'Electricity & utilities',
+  FUEL: 'Fuel',
+  PACKAGING: 'Packaging',
+  MAINTENANCE: 'Maintenance',
+  MARKETING: 'Marketing',
+  TRANSPORT: 'Transport & delivery',
+  RAW_MATERIAL: 'Raw materials',
+  MISC: 'Misc',
+  OTHER: 'Others',
+};
 
 const CLASSIFICATION_BADGE: Record<
   StockHealthRow['classification'],
@@ -110,9 +142,20 @@ export default function InventoryReportsScreen() {
   const warehouseValue = useWarehouseValueReport();
   const margin = useMarginReport();
   const purchase = usePurchaseHistoryReport();
-  const [pnlFrom] = useState(monthStartISO());
-  const [pnlTo] = useState(todayISO());
+  const [pnlPreset, setPnlPreset] = useState<PnlPreset>('month');
+  const { from: pnlFrom, to: pnlTo } = useMemo(() => pnlRange(pnlPreset), [pnlPreset]);
   const pnl = useProfitLossReport(pnlFrom, pnlTo, tab === 'pnl');
+  const pnlDonut = useMemo(
+    () =>
+      Object.entries(pnl.data?.expensesByCategory ?? {})
+        .map(([key, value]) => ({
+          key,
+          label: EXPENSE_CATEGORY_LABELS[key] ?? key.replace(/_/g, ' '),
+          value: Number(value) || 0,
+        }))
+        .sort((a, b) => b.value - a.value),
+    [pnl.data?.expensesByCategory],
+  );
 
   const warehouseTotal = useMemo(
     () => (warehouseValue.data ?? []).reduce((s: number, r: WarehouseValueRow) => s + Number(r.value), 0),
@@ -406,70 +449,84 @@ export default function InventoryReportsScreen() {
         ) : null}
 
         {tab === 'pnl' ? (
-          pnl.isLoading ? (
-            <LoadingSkeleton className="rounded-xl h-24" />
-          ) : !pnl.data ? (
-            <EmptyState title="No P&L data" description="Sales, stock issues, and cash expenses feed this estimate." />
-          ) : (
-            <>
-              <Card className="p-4 gap-2">
-                <Text className="text-xs text-muted">
-                  {pnl.data.from} → {pnl.data.to}
-                </Text>
-                <View className="flex-row justify-between">
-                  <Text className="text-sm text-muted">Sales</Text>
-                  <Text className="text-sm font-bold text-text">{formatINR(pnl.data.sales)}</Text>
-                </View>
-                <View className="flex-row justify-between">
-                  <Text className="text-sm text-muted">COGS</Text>
-                  <Text className="text-sm font-bold text-text">{formatINR(pnl.data.cogs)}</Text>
-                </View>
-                <View className="flex-row justify-between">
-                  <Text className="text-sm text-muted">Gross margin</Text>
-                  <Text className="text-sm font-bold text-text">{formatINR(pnl.data.grossMargin)}</Text>
-                </View>
-                <View className="flex-row justify-between">
-                  <Text className="text-sm text-muted">Expenses</Text>
-                  <Text className="text-sm font-bold text-danger">{formatINR(pnl.data.expenses)}</Text>
-                </View>
-                <View className="flex-row justify-between pt-2 border-t border-border/60">
-                  <Text className="text-sm font-semibold text-text">Estimated profit</Text>
-                  <Text
-                    className={`text-lg font-bold ${
-                      pnl.data.estimatedProfit >= 0 ? 'text-success' : 'text-danger'
-                    }`}
-                  >
-                    {formatINR(pnl.data.estimatedProfit)}
-                  </Text>
-                </View>
-              </Card>
-              {Object.keys(pnl.data.expensesByCategory).length > 0 ? (
+          <>
+            <View className="flex-row items-center justify-between flex-wrap gap-2">
+              <Text className="text-xs text-muted">
+                {pnlFrom} → {pnlTo}
+                {pnl.data?.invoiceCount != null ? ` · ${pnl.data.invoiceCount} orders` : ''}
+              </Text>
+              <SegmentedTabsInline tabs={PNL_PRESETS} value={pnlPreset} onChange={setPnlPreset} />
+            </View>
+            {pnl.isLoading ? (
+              <LoadingSkeleton className="rounded-xl h-24" />
+            ) : !pnl.data ? (
+              <EmptyState
+                title="No P&L data"
+                description="Sales, stock issues, and cash expenses feed this estimate."
+              />
+            ) : (
+              <>
+                <Card className="p-4 gap-2">
+                  <View className="flex-row justify-between">
+                    <Text className="text-sm text-muted">Sales</Text>
+                    <Text className="text-sm font-bold text-text">{formatINR(pnl.data.sales)}</Text>
+                  </View>
+                  <View className="flex-row justify-between">
+                    <Text className="text-sm text-muted">COGS</Text>
+                    <Text className="text-sm font-bold text-text">{formatINR(pnl.data.cogs)}</Text>
+                  </View>
+                  <View className="flex-row justify-between">
+                    <Text className="text-sm text-muted">Gross margin</Text>
+                    <Text className="text-sm font-bold text-text">{formatINR(pnl.data.grossMargin)}</Text>
+                  </View>
+                  <View className="flex-row justify-between">
+                    <Text className="text-sm text-muted">Expenses</Text>
+                    <Text className="text-sm font-bold text-danger">{formatINR(pnl.data.expenses)}</Text>
+                  </View>
+                  <View className="flex-row justify-between pt-2 border-t border-border/60">
+                    <Text className="text-sm font-semibold text-text">Estimated profit</Text>
+                    <Text
+                      className={`text-lg font-bold ${
+                        pnl.data.estimatedProfit >= 0 ? 'text-success' : 'text-danger'
+                      }`}
+                    >
+                      {formatINR(pnl.data.estimatedProfit)}
+                    </Text>
+                  </View>
+                </Card>
                 <Card className="p-4">
                   <Text className="text-sm font-bold text-text mb-2">Expenses by category</Text>
-                  {Object.entries(pnl.data.expensesByCategory).map(([cat, amt]) => (
-                    <View key={cat} className="flex-row justify-between py-1">
-                      <Text className="text-xs text-muted">{cat.replace(/_/g, ' ')}</Text>
-                      <Text className="text-sm font-semibold text-text">{formatINR(Number(amt))}</Text>
+                  <DonutChart data={pnlDonut} size={isPhone ? 140 : 160} />
+                  {pnlDonut.length > 0 ? (
+                    <View className="mt-3 pt-2 border-t border-border/60">
+                      {pnlDonut.map((row) => (
+                        <View key={row.key} className="flex-row justify-between py-1">
+                          <Text className="text-xs text-muted flex-1 mr-2" numberOfLines={1}>
+                            {row.label}
+                          </Text>
+                          <Text className="text-sm font-semibold text-text">{formatINR(row.value)}</Text>
+                        </View>
+                      ))}
                     </View>
-                  ))}
+                  ) : null}
                 </Card>
-              ) : null}
-              <View className={`flex-row flex-wrap gap-2`}>
-                <Button
-                  label={excelBusy === 'pnl' ? 'Preparing…' : 'Download P&L Excel'}
-                  variant="accent"
-                  disabled={excelBusy != null}
-                  onPress={() => void exportExcel('pnl', { from: pnlFrom, to: pnlTo })}
-                />
-                <Button
-                  label={excelBusy === 'expenses' ? 'Preparing…' : 'Download expenses Excel'}
-                  variant="secondary"
-                  disabled={excelBusy != null}
-                  onPress={() => void exportExcel('expenses', { from: pnlFrom, to: pnlTo })}
-                />
-              </View>
-            </>
-          )
+                <View className="flex-row flex-wrap gap-2">
+                  <Button
+                    label={excelBusy === 'pnl' ? 'Preparing…' : 'Download P&L Excel'}
+                    variant="accent"
+                    disabled={excelBusy != null}
+                    onPress={() => void exportExcel('pnl', { from: pnlFrom, to: pnlTo })}
+                  />
+                  <Button
+                    label={excelBusy === 'expenses' ? 'Preparing…' : 'Download expenses Excel'}
+                    variant="secondary"
+                    disabled={excelBusy != null}
+                    onPress={() => void exportExcel('expenses', { from: pnlFrom, to: pnlTo })}
+                  />
+                </View>
+              </>
+            )}
+          </>
         ) : null}
       </ScrollView>
         </>

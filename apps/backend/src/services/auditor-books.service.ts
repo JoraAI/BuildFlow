@@ -158,6 +158,8 @@ export type PackPeriodPnL = {
   expenses: number;
   expensesByCategory: Record<string, number>;
   estimatedProfit: number;
+  /** Non-draft invoices in the period (Orders KPI). */
+  invoiceCount: number;
 };
 
 /** Sales stock OUT types (excludes transfers / purchase returns / adjustments). */
@@ -237,7 +239,17 @@ export async function buildPackPeriodPnL(
   const grossMargin = round2(sales - cogs);
   const estimatedProfit = round2(grossMargin - expenses);
 
-  return { from, to, sales, cogs, grossMargin, expenses, expensesByCategory, estimatedProfit };
+  return {
+    from,
+    to,
+    sales,
+    cogs,
+    grossMargin,
+    expenses,
+    expensesByCategory,
+    estimatedProfit,
+    invoiceCount: invoices.length,
+  };
 }
 
 export type PackBalanceSheet = {

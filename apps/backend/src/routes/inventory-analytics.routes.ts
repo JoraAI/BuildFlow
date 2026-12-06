@@ -26,6 +26,7 @@ inventoryAnalyticsRouter.get('/reports/warehouse', analyticsController.getWareho
 inventoryAnalyticsRouter.get('/reports/margin', analyticsController.getMargin);
 inventoryAnalyticsRouter.get('/reports/purchase-history', analyticsController.getPurchaseHistory);
 
-// Estimated P&L + Excel export pack.
+// Estimated P&L + income/expense series + Excel export pack.
 inventoryAnalyticsRouter.get('/reports/profit-loss', analyticsController.getProfitLoss);
+inventoryAnalyticsRouter.get('/reports/income-expense-series', analyticsController.getIncomeExpenseSeries);
 inventoryAnalyticsRouter.get('/export/excel', analyticsController.exportExcel);

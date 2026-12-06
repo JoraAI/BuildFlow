@@ -22,6 +22,8 @@ export const inventoryAnalyticsKeys = {
   purchaseHistory: ['inventory', 'analytics', 'purchase-history'] as const,
   profitLoss: (from: string, to: string) =>
     ['inventory', 'analytics', 'profit-loss', from, to] as const,
+  incomeExpenseSeries: (from: string, to: string, bucket: string) =>
+    ['inventory', 'analytics', 'income-expense-series', from, to, bucket] as const,
 };
 
 export interface InventoryDashboard {
@@ -125,6 +127,23 @@ export interface ProfitLossReport {
   expenses: number;
   expensesByCategory: Record<string, number>;
   estimatedProfit: number;
+  invoiceCount: number;
+}
+
+export type IncomeExpenseBucket = 'day' | 'week' | 'month';
+
+export interface IncomeExpenseSeriesPoint {
+  key: string;
+  label: string;
+  income: number;
+  expenses: number;
+}
+
+export interface IncomeExpenseSeriesReport {
+  from: string;
+  to: string;
+  bucket: IncomeExpenseBucket;
+  points: IncomeExpenseSeriesPoint[];
 }
 
 export function useProfitLossReport(from: string, to: string, enabled = true) {
@@ -134,6 +153,24 @@ export function useProfitLossReport(from: string, to: string, enabled = true) {
     queryFn: () => {
       const params = new URLSearchParams({ from, to });
       return apiFetch<ProfitLossReport>(`/inventory/analytics/reports/profit-loss?${params}`);
+    },
+  });
+}
+
+export function useIncomeExpenseSeries(
+  from: string,
+  to: string,
+  bucket: IncomeExpenseBucket,
+  enabled = true,
+) {
+  return useQuery<IncomeExpenseSeriesReport>({
+    queryKey: inventoryAnalyticsKeys.incomeExpenseSeries(from, to, bucket),
+    enabled: enabled && !!from && !!to,
+    queryFn: () => {
+      const params = new URLSearchParams({ from, to, bucket });
+      return apiFetch<IncomeExpenseSeriesReport>(
+        `/inventory/analytics/reports/income-expense-series?${params}`,
+      );
     },
   });
 }

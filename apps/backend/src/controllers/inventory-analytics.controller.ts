@@ -75,6 +75,26 @@ export async function getProfitLoss(req: Request, res: Response, next: NextFunct
   }
 }
 
+export async function getIncomeExpenseSeries(req: Request, res: Response, next: NextFunction) {
+  try {
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const bucketRaw = typeof req.query.bucket === 'string' ? req.query.bucket : undefined;
+    const bucket =
+      bucketRaw === 'day' || bucketRaw === 'week' || bucketRaw === 'month' ? bucketRaw : undefined;
+    ok(
+      res,
+      await analyticsService.getIncomeExpenseSeries(req.user!.companyId, req.user!.id, req.user!.role, {
+        from,
+        to,
+        bucket,
+      }),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function exportExcel(req: Request, res: Response, next: NextFunction) {
   try {
     const reportRaw = typeof req.query.report === 'string' ? req.query.report : 'pnl';
