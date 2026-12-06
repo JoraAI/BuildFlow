@@ -15,7 +15,7 @@
  *     issue response. It NEVER chooses lot quantities.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView } from 'react-native';
+import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Input, Select, Badge, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
@@ -108,6 +108,7 @@ export function CheckoutCart({
   onSubmit: (input: CheckoutSubmitInput) => Promise<void>;
 }) {
   const { isPhone } = useViewport();
+  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const keyboardOpen = useKeyboardOpen();
   const { data: customers } = useCustomers();
@@ -1005,7 +1006,7 @@ export function CheckoutCart({
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase text-right">Line ₹</Text>
                   <Text className="w-16 text-[11px] font-bold text-muted uppercase text-right">Remove</Text>
                 </View>
-                <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+                <ScrollView className="flex-1 min-h-[96px]" keyboardShouldPersistTaps="handled">
                   {lines.length === 0 ? (
                     <Text className="text-sm text-muted py-10 text-center">Cart is empty - tap items to add.</Text>
                   ) : (
@@ -1070,7 +1071,7 @@ export function CheckoutCart({
                     })
                   )}
                 </ScrollView>
-                <View className="border-t border-border px-4 py-3 bg-surface">
+                <View className="border-t border-border px-4 py-3 bg-surface shrink-0">
                   <View className="flex-row justify-between py-0.5">
                     <Text className="text-xs text-muted">Taxable</Text>
                     <Text className="text-xs text-text">₹{totals.subtotal.toFixed(2)}</Text>
@@ -1083,8 +1084,13 @@ export function CheckoutCart({
                     <Text className="text-sm font-bold text-text">Grand total</Text>
                     <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
                   </View>
-                  {/* Tax, delivery and customer scroll so the Charge button stays visible. */}
-                  <ScrollView style={{ maxHeight: '48%' }} keyboardShouldPersistTaps="handled">
+                  {/* Tax, delivery and customer scroll so the Charge button stays visible.
+                      Numeric cap: a % maxHeight is ignored inside this auto-height footer. */}
+                  <ScrollView
+                    style={{ maxHeight: Math.round(windowHeight * (deliverLater ? 0.5 : 0.4)), flexGrow: 0 }}
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator
+                  >
                     {taxModeBlock}
                     {deliveryBlock}
                     <View className="mt-2">{customerBlock}</View>
