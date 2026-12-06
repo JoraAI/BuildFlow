@@ -1168,7 +1168,11 @@ export async function rescheduleSalesOrder(
   }
   const date = parseDateOnlyToDate(deliveryDate);
   await prisma.$transaction(async (tx) => {
-    await tx.salesOrder.update({ where: { id }, data: { expectedDelivery: date } });
+    // New date gets its own "due in 2 days" reminder.
+    await tx.salesOrder.update({
+      where: { id },
+      data: { expectedDelivery: date, deliveryReminderSentAt: null },
+    });
     if (so.notes?.includes(SCHEDULED_SALE_MARKER)) {
       await tx.invoice.updateMany({
         where: { companyId, salesOrderId: id },

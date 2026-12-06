@@ -772,7 +772,10 @@ export default function InventorySalesScreen() {
   );
 
   const { listRef, focusedClassName } = useFocusedRow<{ id: string }>({
-    focusId: filters.focusId,
+    // On the Schedule tab `focus` is a delivery DATE (not a row id). Row focus
+    // auto-clears the param after ~2.5s, which used to drop the date and send the
+    // calendar back to today.
+    focusId: tab === 'schedule' ? null : filters.focusId,
     data: dataForTab,
     clearFocus: filters.clearFocus,
   });

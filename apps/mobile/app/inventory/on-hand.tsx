@@ -233,11 +233,12 @@ export default function InventoryStockScreen() {
     };
   }, [summary]);
 
-  /** Any material with on-hand stock is issuable. */
-  const hasIssuableStock = useMemo(
-    () => (summary ?? []).some((r: StockSummaryRow) => Number(r.balance) > 0),
-    [summary],
-  );
+  /**
+   * Checkout stays available when any item is known, even at zero stock:
+   * "Delivery will be later" orders can be scheduled without current stock
+   * (immediate sales still only offer in-stock items inside the cart).
+   */
+  const hasIssuableStock = useMemo(() => (summary ?? []).length > 0, [summary]);
 
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 0): profile-based wording.
   const labelMode = getInventoryLabelMode(user?.inventoryProfile ?? null);

@@ -1823,6 +1823,8 @@ model SalesOrder {
   carrier        String?
   trackingRef    String?           @map("tracking_ref")
   shippedAt      DateTime?         @map("shipped_at")
+  /// Set once the "delivery due in 2 days" reminder was sent; cleared on reschedule.
+  deliveryReminderSentAt DateTime? @map("delivery_reminder_sent_at")
   subtotal       Decimal           @default(0) @db.Decimal(14, 2)
   gstAmount      Decimal           @default(0) @map("gst_amount") @db.Decimal(14, 2)
   total          Decimal           @default(0) @db.Decimal(14, 2)

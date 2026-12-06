@@ -61,6 +61,9 @@ function deepLink(n: AppNotification): string | null {
       return ref
         ? inventorySalesHref({ tab: 'orders', focus: ref })
         : inventorySalesHref({ tab: 'orders' });
+    // referenceId is the delivery date (YYYY-MM-DD) → open Schedule on that day.
+    case 'SCHEDULED_DELIVERY_REMINDER':
+      return inventorySalesHref({ tab: 'schedule', focus: ref ?? undefined });
     case 'TRIAL_ENDING':
     case 'TRIAL_EXPIRED':
       return '/inventory/settings';

@@ -97,6 +97,11 @@ export function DeliveryScheduleView({
     if (focusDate && /^\d{4}-\d{2}-\d{2}$/.test(focusDate)) {
       setSelected(focusDate);
       setMode('day');
+      // Also move the calendar to that month so the day (and its orders) load.
+      const [y, m] = focusDate.split('-').map(Number);
+      setView((prev) =>
+        prev.year === y && prev.monthIndex === m! - 1 ? prev : { year: y!, monthIndex: m! - 1 },
+      );
     }
   }, [focusDate]);
 

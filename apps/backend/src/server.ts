@@ -11,6 +11,7 @@ import { startNotificationWorker } from './jobs/notification.worker';
 import { startInvoiceOverdueCron } from './jobs/invoice-overdue.cron';
 import { startReportScheduleCron } from './jobs/report-schedule.cron';
 import { startAuditLogRetentionCron } from './jobs/audit-log-retention.cron';
+import { startDeliveryReminderCron } from './jobs/delivery-reminder.cron';
 
 const server = app.listen(env.PORT, () => {
   logger.info(`🚀 BuildFlow API listening on http://localhost:${env.PORT}`, {
@@ -22,6 +23,7 @@ const server = app.listen(env.PORT, () => {
   startInvoiceOverdueCron();
   startReportScheduleCron();
   startAuditLogRetentionCron();
+  startDeliveryReminderCron();
 });
 
 let shuttingDown = false;

@@ -15,7 +15,7 @@
  *     issue response. It NEVER chooses lot quantities.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView, useWindowDimensions } from 'react-native';
+import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Input, Select, Badge, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
@@ -108,7 +108,6 @@ export function CheckoutCart({
   onSubmit: (input: CheckoutSubmitInput) => Promise<void>;
 }) {
   const { isPhone } = useViewport();
-  const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const keyboardOpen = useKeyboardOpen();
   const { data: customers } = useCustomers();
@@ -120,7 +119,35 @@ export function CheckoutCart({
     for (const r of resourceData?.data ?? []) map.set(r.id, r);
     return map;
   }, [resourceData?.data]);
-  const rowFor = (resourceId: string) => rows.find((r) => r.resourceId === resourceId);
+  // Stock summary only lists items that have a balance or movement. For
+  // "deliver later" orders we also need items that were never stocked, so add
+  // zero-balance rows for the rest of the active material catalog.
+  const allRows = useMemo<StockSummaryRow[]>(() => {
+    const have = new Set(rows.map((r) => r.resourceId));
+    const extra: StockSummaryRow[] = [];
+    for (const r of resourceData?.data ?? []) {
+      if (have.has(r.id) || r.type !== 'MATERIAL' || r.isActive === false) continue;
+      extra.push({
+        resourceId: r.id,
+        name: r.name,
+        unit: r.unit,
+        catalogRate: Number(r.rate) || 0,
+        mrp: r.mrp == null ? null : Number(r.mrp),
+        costPrice: r.costPrice == null ? null : Number(r.costPrice),
+        sku: r.sku ?? null,
+        itemCode: r.itemCode ?? null,
+        barcode: r.barcode ?? null,
+        reorderPoint: r.reorderPoint == null ? 0 : Number(r.reorderPoint),
+        received: 0,
+        issued: 0,
+        balance: 0,
+        gstRate: Number(r.gstRate) || 0,
+        trackingMode: r.trackingMode ?? 'NONE',
+      });
+    }
+    return extra.length > 0 ? [...rows, ...extra] : rows;
+  }, [rows, resourceData?.data]);
+  const rowFor = (resourceId: string) => allRows.find((r) => r.resourceId === resourceId);
   const catalogFor = (resourceId: string) => resourcesById.get(resourceId);
 
   const [lines, setLines] = useState<CartLine[]>([]);
@@ -263,7 +290,12 @@ export function CheckoutCart({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose]);
 
-  const issuable = useMemo(() => rows.filter((r) => Number(r.balance) > 0), [rows]);
+  // Immediate sales only offer in-stock items; "deliver later" orders may include
+  // out-of-stock items because stock only has to exist on delivery day.
+  const issuable = useMemo(
+    () => (deliverLater ? allRows : rows.filter((r) => Number(r.balance) > 0)),
+    [deliverLater, allRows, rows],
+  );
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.4): do NOT truncate the
   // catalog at 60 rows - render all filtered issuable items (search still
   // filters by name). FlatList virtualization elsewhere covers very large
@@ -303,7 +335,7 @@ export function CheckoutCart({
         const next = (Number(existing.quantity) || 0) + 1;
         const unit = existing.unit || row?.unit || '';
         const stockNeed = toBaseQty(next, factorFor(resourceId, unit));
-        if (row && stockNeed > balance + 1e-9) {
+        if (row && !deliverLater && stockNeed > balance + 1e-9) {
           toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
           return;
         }
@@ -313,12 +345,12 @@ export function CheckoutCart({
         return;
       }
     }
-    if (row && balance <= 0) {
+    if (row && !deliverLater && balance <= 0) {
       toast.error(`${row.name} is out of stock`);
       return;
     }
     const unit = catalogFor(resourceId)?.unit || row?.unit || '';
-    if (row && cartBaseNeedFor(resourceId, { unit, qty: 1 }) > balance + 1e-9) {
+    if (row && !deliverLater && cartBaseNeedFor(resourceId, { unit, qty: 1 }) > balance + 1e-9) {
       toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
       return;
     }
@@ -394,7 +426,9 @@ export function CheckoutCart({
     const stockNeed = multiUnitOn
       ? cartBaseNeedFor(l.resourceId)
       : toBaseQty(qty, factorFor(l.resourceId, unit));
-    if (stockNeed > balance + 1e-9) {
+    // Scheduled ("deliver later") orders may exceed current stock: stock only has
+    // to exist on delivery day (see stockNote for the soft warning).
+    if (!deliverLater && stockNeed > balance + 1e-9) {
       return stockNeed !== qty
         ? `Only ${balance} ${row.unit} in stock (need ${stockNeed} ${row.unit}).`
         : `Only ${balance} ${row.unit} in stock.`;
@@ -413,6 +447,25 @@ export function CheckoutCart({
     }
     return null;
   };
+  /** Soft warning (never blocks) for scheduled orders that exceed current stock. */
+  const stockNote = (l: CartLine): string | null => {
+    if (!deliverLater) return null;
+    const row = rowFor(l.resourceId);
+    const qty = Number(l.quantity);
+    if (!row || !Number.isFinite(qty) || qty <= 0) return null;
+    const unit = l.unit || row.unit;
+    const balance = Number(row.balance);
+    const stockNeed = multiUnitOn
+      ? cartBaseNeedFor(l.resourceId)
+      : toBaseQty(qty, factorFor(l.resourceId, unit));
+    if (stockNeed <= balance + 1e-9) return null;
+    const short = round2(stockNeed - Math.max(0, balance));
+    return `Only ${Math.max(0, balance)} ${row.unit} in stock now (short by ${short}). Stock must be available by ${deliveryDate}.`;
+  };
+  const shortLineCount = deliverLater
+    ? new Set(lines.filter((l) => stockNote(l) != null).map((l) => l.resourceId)).size
+    : 0;
+
   const blockingLines = lines
     .map((l) => {
       const problem = lineIssue(l);
@@ -650,7 +703,14 @@ export function CheckoutCart({
           </View>
           <Text className="text-[11px] text-muted mt-1.5">
             An invoice dated {deliveryDate} is created now. Stock is deducted when you mark the order delivered.
+            You will get a reminder 2 days before the delivery date.
           </Text>
+          {shortLineCount > 0 ? (
+            <Text className="text-[11px] text-warning mt-1.5">
+              {shortLineCount} item{shortLineCount === 1 ? ' is' : 's are'} not fully in stock right now. You can still
+              schedule; make sure stock is in before {deliveryDate}.
+            </Text>
+          ) : null}
           {committedWarnings.map((w) => (
             <Text key={w} className="text-[11px] text-warning mt-1.5">
               {w}
@@ -760,6 +820,9 @@ export function CheckoutCart({
               ) : null}
               {lowStock ? <Badge color="warning" label={`Low stock: ${row.balance} ${row.unit}`} /> : null}
               {issue ? <Text className="text-[11px] text-danger mt-1">{issue}</Text> : null}
+              {!issue && stockNote(l) ? (
+                <Text className="text-[11px] text-warning mt-1">{stockNote(l)}</Text>
+              ) : null}
             </View>
           );
         })
@@ -780,7 +843,8 @@ export function CheckoutCart({
       </View>
       {taxModeBlock}
       {deliveryBlock}
-      {deliverLater ? <View className="mt-1">{customerBlock}</View> : null}
+      {/* Customer fields scroll with the cart so the pinned button stays reachable. */}
+      <View className="mt-1">{customerBlock}</View>
       <Pressable className="flex-row items-center gap-2 mt-2" onPress={() => setAllowExpired((v) => !v)}>
         <View className={`w-5 h-5 rounded border items-center justify-center ${allowExpired ? 'bg-accent border-accent' : 'border-border'}`}>
           {allowExpired ? <Text className="text-white text-xs font-bold">✓</Text> : null}
@@ -934,7 +998,6 @@ export function CheckoutCart({
                     className="px-4 border-t border-border bg-surface"
                     style={{ paddingBottom: Math.max(insets.bottom, keyboardOpen ? 20 : 8) }}
                   >
-                    {!deliverLater ? <View className="pt-2">{customerBlock}</View> : null}
                     {error ? <Text className="text-sm text-danger mt-1">{error}</Text> : null}
                     <View className="pt-3 pb-2">{checkoutButton}</View>
                   </View>
@@ -994,8 +1057,8 @@ export function CheckoutCart({
                 </ScrollView>
               </View>
               {/* 11.6.2: right cart TABLE (Item · Qty · Selling ₹ · GST% · Line ₹ · Remove). */}
-              <View className="flex-1">
-                <View className="flex-row items-center px-4 py-2 bg-surface border-b border-border">
+              <View className="flex-1 min-h-0">
+                <View className="flex-row items-center px-4 py-2 bg-surface border-b border-border shrink-0">
                   <Text className="flex-[1.6] text-[11px] font-bold text-muted uppercase">Item</Text>
                   {multiUnitOn ? (
                     <Text className="w-[96px] text-[11px] font-bold text-muted uppercase">Unit</Text>
@@ -1006,7 +1069,7 @@ export function CheckoutCart({
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase text-right">Line ₹</Text>
                   <Text className="w-16 text-[11px] font-bold text-muted uppercase text-right">Remove</Text>
                 </View>
-                <ScrollView className="flex-1 min-h-[96px]" keyboardShouldPersistTaps="handled">
+                <ScrollView className="flex-1 min-h-0" keyboardShouldPersistTaps="handled">
                   {lines.length === 0 ? (
                     <Text className="text-sm text-muted py-10 text-center">Cart is empty - tap items to add.</Text>
                   ) : (
@@ -1065,39 +1128,37 @@ export function CheckoutCart({
                           </View>
                           {issue ? (
                             <Text className="text-[11px] text-danger mt-1">{issue}</Text>
+                          ) : stockNote(l) ? (
+                            <Text className="text-[11px] text-warning mt-1">{stockNote(l)}</Text>
                           ) : null}
                         </View>
                       );
                     })
                   )}
-                </ScrollView>
-                <View className="border-t border-border px-4 py-3 bg-surface shrink-0">
-                  <View className="flex-row justify-between py-0.5">
-                    <Text className="text-xs text-muted">Taxable</Text>
-                    <Text className="text-xs text-text">₹{totals.subtotal.toFixed(2)}</Text>
-                  </View>
-                  <View className="flex-row justify-between py-0.5">
-                    <Text className="text-xs text-muted">{taxMode === 'NON_GST' ? 'Tax' : 'GST'}</Text>
-                    <Text className="text-xs text-text">₹{totals.gst.toFixed(2)}</Text>
-                  </View>
-                  <View className="flex-row justify-between py-1 border-t border-border mt-1">
-                    <Text className="text-sm font-bold text-text">Grand total</Text>
-                    <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
-                  </View>
-                  {/* Tax, delivery and customer scroll so the Charge button stays visible.
-                      Numeric cap: a % maxHeight is ignored inside this auto-height footer. */}
-                  <ScrollView
-                    style={{ maxHeight: Math.round(windowHeight * (deliverLater ? 0.5 : 0.4)), flexGrow: 0 }}
-                    keyboardShouldPersistTaps="handled"
-                    showsVerticalScrollIndicator
-                  >
+                  {/* Totals, tax, delivery and customer live in the SAME scroll as the
+                      lines, so growing customer fields never push the button away. */}
+                  <View className="border-t border-border px-4 py-3 bg-surface">
+                    <View className="flex-row justify-between py-0.5">
+                      <Text className="text-xs text-muted">Taxable</Text>
+                      <Text className="text-xs text-text">₹{totals.subtotal.toFixed(2)}</Text>
+                    </View>
+                    <View className="flex-row justify-between py-0.5">
+                      <Text className="text-xs text-muted">{taxMode === 'NON_GST' ? 'Tax' : 'GST'}</Text>
+                      <Text className="text-xs text-text">₹{totals.gst.toFixed(2)}</Text>
+                    </View>
+                    <View className="flex-row justify-between py-1 border-t border-border mt-1">
+                      <Text className="text-sm font-bold text-text">Grand total</Text>
+                      <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
+                    </View>
                     {taxModeBlock}
                     {deliveryBlock}
                     <View className="mt-2">{customerBlock}</View>
-                  </ScrollView>
-                  {error ? <Text className="text-sm text-danger mt-2">{error}</Text> : null}
-                  {/* Sticky Charge footer */}
-                  <View className="border-t border-border pt-3 mt-3">{checkoutButton}</View>
+                  </View>
+                </ScrollView>
+                {/* Sticky Charge / Schedule footer: always on screen. */}
+                <View className="border-t border-border px-4 pt-3 pb-3 bg-surface shrink-0">
+                  {error ? <Text className="text-sm text-danger mb-2">{error}</Text> : null}
+                  {checkoutButton}
                 </View>
               </View>
             </View>
