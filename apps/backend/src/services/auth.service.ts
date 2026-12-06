@@ -338,6 +338,8 @@ export async function registerCompany(
   return {
     user: publicUser,
     needsOtp: true,
+    destination: otpDestination,
+    phone: ownerPhone ?? null,
     otp: {
       destinationMasked: otp.destinationMasked,
       expiresInSec: otp.expiresInSec,

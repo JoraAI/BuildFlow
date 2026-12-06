@@ -21,6 +21,7 @@ import {
   useRecordBillPayment,
   usePayBill,
   type Bill,
+  type BillLineItem,
 } from '@/services/accounting.queries';
 import { formatINR, formatDate } from '@/utils/format';
 import { downloadReportPdf, reportPaths } from '@/services/report-download';
@@ -179,7 +180,7 @@ export function BillDetailScreen({
       <Card>
         <Text className="text-sm font-bold text-text mb-2">Line items</Text>
         <View className="gap-2">
-          {bill.lines.map((li, idx) => (
+          {bill.lines.map((li: BillLineItem, idx: number) => (
             <View
               key={`${li.resourceId ?? li.description}-${idx}`}
               className="border-b border-border/60 pb-2 last:border-b-0 last:pb-0"

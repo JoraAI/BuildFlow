@@ -775,7 +775,8 @@ export default function InventoryMaterialsScreen() {
                 await applyOpeningStock(
                   editing.id,
                   openingQty,
-                  rest.costPrice ?? editing.costPrice ?? null,
+                  rest.costPrice ??
+                    (editing.costPrice != null ? Number(editing.costPrice) : null),
                 );
               }
               toast.success(`${itemLabel} updated`);
@@ -1739,6 +1740,10 @@ function QuickVendorReceiptModal({
     return [{ title: item.unit, value: item.unit }];
   })();
   const showUnitPicker = multiUnitOn && unitOptions.length > 1;
+  const selectedFactor = (() => {
+    const u = (item?.units ?? []).find((x) => x.unitName === (unit || item?.unit));
+    return u ? Number(u.conversionToBase) || 1 : 1;
+  })();
 
   useEffect(() => {
     if (!item) return;

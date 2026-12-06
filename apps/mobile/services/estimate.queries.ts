@@ -6,6 +6,7 @@ import { apiFetch, apiDownload, apiFetchList, type ApiListMeta } from '@/lib/api
 import { invalidateConvertToBoqImpact } from '@/lib/project-query-invalidation';
 import type { CreateResourceInput, UpdateResourceInput } from '@buildflow/shared';
 import * as Sharing from 'expo-sharing';
+import * as FileSystem from 'expo-file-system';
 import { Alert } from 'react-native';
 import { itemImageUploadBody, normalizeItemImageType, type ItemImageType } from '@/utils/item-image-upload';
 
@@ -327,7 +328,6 @@ async function readItemImage(uri: string, hintedType?: string): Promise<{ conten
   const ext = uri.split('?')[0]?.split('.').pop()?.toLowerCase();
   const fromExt =
     ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'heic' || ext === 'heif' ? 'image/heic' : hintedType;
-  const FileSystem = await import('expo-file-system');
   const dataBase64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
   return { contentType: normalizeItemImageType(fromExt), dataBase64 };
 }

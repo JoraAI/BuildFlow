@@ -12,6 +12,7 @@ import {
   useProfitLossReport,
   useIncomeExpenseSeries,
   type IncomeExpenseBucket,
+  type IncomeExpenseSeriesPoint,
 } from '@/services/inventory-analytics.queries';
 import { useViewport } from '@/hooks/useViewport';
 import { formatINR } from '@/utils/format';
@@ -142,7 +143,7 @@ export function IncomeExpenseSection() {
 
   const barData = useMemo(
     () =>
-      (series.data?.points ?? []).map((p) => ({
+      (series.data?.points ?? []).map((p: IncomeExpenseSeriesPoint) => ({
         label: p.label,
         a: p.income,
         b: p.expenses,

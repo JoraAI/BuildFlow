@@ -17,9 +17,9 @@ describe('Role-based access (integration)', () => {
     pendingBillId = pending?.id ?? null;
   });
 
-  it('accountant cannot approve bills (403)', async () => {
+  it('supervisor cannot approve bills (403)', async () => {
     if (!pendingBillId) return;
-    const token = await loginAs('accounts@reddyconst.com');
+    const token = await loginAs('site@reddyconst.com');
     const res = await authPost(token, `/api/bills/${pendingBillId}/approve`);
     expect(res.status).toBe(403);
   });

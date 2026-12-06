@@ -20,6 +20,7 @@ jest.mock('../../lib/prisma', () => ({
         defaultProjectId: '00000000-0000-4000-8000-000000000001',
       }),
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue({ subscriptionPlan: 'INVENTORY', inventoryVertical: 'RETAILER' }),
       findFirstOrThrow: jest.fn().mockResolvedValue({ gstin: '36ABCDE1234F1Z5' }),
     },
     project: {

@@ -134,7 +134,7 @@ export default function InventoryPartiesScreen() {
 
   const onRegenerateInvite = (inviteId: string) =>
     void (async () => {
-      let data: { code: string; expiresAt: string } | null = null;
+      let data = null as { code: string; expiresAt: string } | null;
       try {
         // Mutate under busy; show Alert/Share after overlay clears — Alert under
         // BusyOverlay never resolves and leaves the screen stuck.
