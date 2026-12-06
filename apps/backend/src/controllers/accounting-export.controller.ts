@@ -34,16 +34,17 @@ export async function exportQuickBooks(req: Request, res: Response, next: NextFu
   } catch (e) { next(e); }
 }
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
 export async function exportOutstandingReceivable(req: Request, res: Response, next: NextFunction) {
   try {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
-    const body = await svc.exportOutstandingReceivableXlsx(req.user!.companyId, { status, q });
-    res.setHeader('Content-Type', XLSX_MIME);
-    res.setHeader('Content-Disposition', 'attachment; filename="outstanding-receivable.xlsx"');
-    res.send(body);
+    const { buffer, filename } = await svc.exportOutstandingReceivablePdf(req.user!.companyId, {
+      status,
+      q,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch (e) {
     next(e);
   }
@@ -53,10 +54,13 @@ export async function exportOutstandingPayable(req: Request, res: Response, next
   try {
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
-    const body = await svc.exportOutstandingPayableXlsx(req.user!.companyId, { status, q });
-    res.setHeader('Content-Type', XLSX_MIME);
-    res.setHeader('Content-Disposition', 'attachment; filename="outstanding-payable.xlsx"');
-    res.send(body);
+    const { buffer, filename } = await svc.exportOutstandingPayablePdf(req.user!.companyId, {
+      status,
+      q,
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch (e) {
     next(e);
   }

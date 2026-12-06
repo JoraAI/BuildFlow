@@ -9,5 +9,5 @@ accountingExportRouter.get('/journal-csv', EXPORT_ROLE, ctrl.exportJournal);
 accountingExportRouter.get('/sales-register-csv', EXPORT_ROLE, ctrl.exportSales);
 accountingExportRouter.get('/purchase-register-csv', EXPORT_ROLE, ctrl.exportPurchase);
 accountingExportRouter.get('/quickbooks-csv', EXPORT_ROLE, ctrl.exportQuickBooks);
-accountingExportRouter.get('/outstanding-receivable.xlsx', EXPORT_ROLE, ctrl.exportOutstandingReceivable);
-accountingExportRouter.get('/outstanding-payable.xlsx', EXPORT_ROLE, ctrl.exportOutstandingPayable);
+accountingExportRouter.get('/outstanding-receivable.pdf', EXPORT_ROLE, ctrl.exportOutstandingReceivable);
+accountingExportRouter.get('/outstanding-payable.pdf', EXPORT_ROLE, ctrl.exportOutstandingPayable);

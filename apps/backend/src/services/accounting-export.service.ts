@@ -5,11 +5,30 @@
  *  1. CSV general ledger (journal entries)
  *  2. CSV sales register (invoices)
  *  3. CSV purchase register (bills)
- *  4. Excel workbook with multiple sheets (via exceljs)
+ *  4. Outstanding AR/AP PDFs (unpaid + partially paid, with line items)
  *  5. QuickBooks-compatible journal entry CSV
  */
+import PDFDocument from 'pdfkit';
 import { Prisma, type InvoiceStatus, type BillStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
+import { extractBillSnapshotLines } from './bill.service';
+import { loadCompanyForPdf } from './pdf-report.service';
+import {
+  PDF_MARGIN,
+  PDF_PAGE_W,
+  PDF_CONTENT_W,
+  PDF_NAVY,
+  PDF_MUTED,
+  PDF_BORDER,
+  PDF_AMBER,
+  formatINR,
+  formatPDFDate,
+  ensureSpace,
+  drawTableHeader,
+  drawTableRow,
+  drawSummaryLine,
+  drawSectionHeading,
+} from './pdf-layout';
 
 function csvEscape(s: string | number | null | undefined): string {
   let str = String(s ?? '');
@@ -83,27 +102,120 @@ function matchesQuery(haystacks: Array<string | null | undefined>, q: string): b
   return haystacks.some((h) => (h ?? '').toLowerCase().includes(needle));
 }
 
-type BillSnapshotLine = {
-  description?: string;
-  quantity?: number;
-  unit?: string;
-  rate?: number;
-  amount?: number;
-  gstRate?: number;
-};
-
-function billSnapshotLines(snapshot: unknown): BillSnapshotLine[] {
-  if (!snapshot || typeof snapshot !== 'object') return [];
-  const lines = (snapshot as { lines?: unknown }).lines;
-  if (!Array.isArray(lines)) return [];
-  return lines.filter((l): l is BillSnapshotLine => !!l && typeof l === 'object');
+function endPdfBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    doc.end();
+  });
 }
 
-/** Outstanding customer invoices (unpaid + partially paid) as Excel with Total pending. */
-export async function exportOutstandingReceivableXlsx(
+function drawOutstandingHeader(
+  doc: PDFKit.PDFDocument,
+  title: string,
+  companyName: string,
+) {
+  doc.rect(0, 0, PDF_PAGE_W, 6).fill(PDF_AMBER);
+  doc
+    .fillColor(PDF_NAVY)
+    .fontSize(16)
+    .font('Helvetica-Bold')
+    .text(companyName || 'BuildFlow', PDF_MARGIN, 20, { width: PDF_CONTENT_W });
+  doc
+    .fillColor(PDF_NAVY)
+    .fontSize(13)
+    .font('Helvetica-Bold')
+    .text(title, PDF_MARGIN, 44, { width: PDF_CONTENT_W });
+  doc
+    .strokeColor(PDF_BORDER)
+    .lineWidth(1)
+    .moveTo(PDF_MARGIN, 64)
+    .lineTo(PDF_PAGE_W - PDF_MARGIN, 64)
+    .stroke();
+  doc.y = 74;
+}
+
+function drawOutstandingFooter(doc: PDFKit.PDFDocument, companyName: string) {
+  const pages = doc.bufferedPageRange();
+  for (let i = 0; i < pages.count; i++) {
+    doc.switchToPage(pages.start + i);
+    const origBottom = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    const y = doc.page.height - 24;
+    doc
+      .strokeColor(PDF_BORDER)
+      .lineWidth(0.5)
+      .moveTo(PDF_MARGIN, y - 5)
+      .lineTo(PDF_PAGE_W - PDF_MARGIN, y - 5)
+      .stroke();
+    doc
+      .fillColor(PDF_MUTED)
+      .fontSize(7.5)
+      .font('Helvetica')
+      .text(companyName || 'BuildFlow', PDF_MARGIN, y, {
+        width: PDF_CONTENT_W - 140,
+        lineBreak: false,
+      });
+    doc.text(`Page ${i + 1} of ${pages.count}`, PDF_PAGE_W - PDF_MARGIN - 120, y, {
+      width: 120,
+      align: 'right',
+      lineBreak: false,
+    });
+    doc.page.margins.bottom = origBottom;
+  }
+}
+
+type OutstandingLine = {
+  description: string;
+  quantity: number | string;
+  unit: string;
+  rate: number | string;
+  amount: number | string;
+};
+
+const ITEM_WIDTHS = [220, 55, 50, 70, 80];
+
+function drawDocItems(
+  doc: PDFKit.PDFDocument,
+  lines: OutstandingLine[],
+): void {
+  if (lines.length === 0) {
+    doc.y = ensureSpace(doc, 16);
+    doc
+      .font('Helvetica')
+      .fontSize(8)
+      .fillColor(PDF_MUTED)
+      .text('No line items on this document.', PDF_MARGIN, doc.y);
+    doc.moveDown(0.4);
+    return;
+  }
+  let y = ensureSpace(doc, 40);
+  y = drawTableHeader(doc, ['Item', 'Qty', 'Unit', 'Rate', 'Amount'], ITEM_WIDTHS, y);
+  lines.forEach((li, idx) => {
+    const qty =
+      typeof li.quantity === 'number' ? String(li.quantity) : String(li.quantity || '');
+    const rate =
+      typeof li.rate === 'number' ? formatINR(li.rate) : String(li.rate || '');
+    const amount =
+      typeof li.amount === 'number' ? formatINR(li.amount) : String(li.amount || '');
+    y = drawTableRow(
+      doc,
+      [li.description || 'Item', qty, li.unit || '', rate, amount],
+      ITEM_WIDTHS,
+      y,
+      idx % 2 === 1,
+    );
+  });
+  doc.y = y + 6;
+}
+
+/** Outstanding customer invoices (unpaid + partially paid) as PDF with items. */
+export async function exportOutstandingReceivablePdf(
   companyId: string,
   opts: { status?: string; q?: string } = {},
-): Promise<Buffer> {
+): Promise<{ buffer: Buffer; filename: string }> {
   const where: Prisma.InvoiceWhereInput = { companyId };
   if (opts.status && opts.status !== 'ALL') {
     where.status = opts.status as InvoiceStatus;
@@ -111,22 +223,24 @@ export async function exportOutstandingReceivableXlsx(
     where.status = { not: 'DRAFT' };
   }
 
-  const invoices = await prisma.invoice.findMany({
-    where,
-    orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
-    include: {
-      lineItems: {
-        select: {
-          description: true,
-          quantity: true,
-          unit: true,
-          rate: true,
-          amount: true,
-          gstRate: true,
+  const [invoices, company] = await Promise.all([
+    prisma.invoice.findMany({
+      where,
+      orderBy: [{ invoiceDate: 'asc' }, { invoiceNumber: 'asc' }],
+      include: {
+        lineItems: {
+          select: {
+            description: true,
+            quantity: true,
+            unit: true,
+            rate: true,
+            amount: true,
+          },
         },
       },
-    },
-  });
+    }),
+    loadCompanyForPdf(companyId),
+  ]);
 
   const rows = invoices
     .map((i) => {
@@ -147,94 +261,90 @@ export async function exportOutstandingReceivableXlsx(
   const totalInvoiced = round2(rows.reduce((s, r) => s + r.total, 0));
   const totalPaid = round2(rows.reduce((s, r) => s + r.paid, 0));
 
-  const ExcelJS = (await import('exceljs')).default;
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'BuildFlow';
+  const doc = new PDFDocument({
+    size: 'A4',
+    bufferPages: true,
+    margins: { top: PDF_MARGIN, bottom: PDF_MARGIN, left: PDF_MARGIN, right: PDF_MARGIN },
+  });
+  drawOutstandingHeader(doc, 'Outstanding receivables', company.name);
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .fillColor(PDF_MUTED)
+    .text(
+      `Unpaid & partially paid · Generated ${new Date().toLocaleString('en-IN')}`,
+      PDF_MARGIN,
+      doc.y,
+    );
+  doc.moveDown(0.8);
 
-  const summary = wb.addWorksheet('Summary');
-  summary.addRow(['Outstanding receivables (customers)']);
-  summary.addRow(['Generated at', new Date().toISOString()]);
-  summary.addRow(['Documents', rows.length]);
-  summary.addRow(['Total invoiced', totalInvoiced]);
-  summary.addRow(['Total paid', totalPaid]);
-  summary.addRow(['Total pending', totalPending]);
-  summary.getRow(1).font = { bold: true };
-  summary.getRow(6).font = { bold: true };
+  drawSummaryLine(doc, 'Documents', String(rows.length));
+  drawSummaryLine(doc, 'Total invoiced', formatINR(totalInvoiced));
+  drawSummaryLine(doc, 'Total paid', formatINR(totalPaid));
+  drawSummaryLine(doc, 'Total pending', formatINR(totalPending), true);
+  doc.moveDown(0.6);
 
-  const docs = wb.addWorksheet('Documents');
-  docs.addRow([
-    'Invoice No',
-    'Date',
-    'Due',
-    'Client',
-    'Phone',
-    'Status',
-    'Tax mode',
-    'Subtotal',
-    'GST',
-    'Total',
-    'Paid',
-    'Balance',
-  ]);
-  docs.getRow(1).font = { bold: true };
+  if (rows.length === 0) {
+    doc
+      .font('Helvetica')
+      .fontSize(10)
+      .fillColor(PDF_MUTED)
+      .text('No outstanding customer invoices for this filter.', PDF_MARGIN, doc.y);
+  }
+
   for (const { i, total, paid, balance } of rows) {
-    docs.addRow([
-      i.invoiceNumber,
-      i.invoiceDate.toISOString().slice(0, 10),
-      i.dueDate.toISOString().slice(0, 10),
-      i.clientName,
-      i.clientPhone ?? '',
-      i.status,
-      (i as { taxMode?: string }).taxMode ?? 'GST',
-      Number(i.subtotal),
-      Number(i.gstAmount),
-      total,
-      paid,
-      balance,
-    ]);
-  }
-  docs.addRow([]);
-  const totalRow = docs.addRow(['', '', '', '', '', '', '', '', '', '', 'Total pending', totalPending]);
-  totalRow.font = { bold: true };
-
-  const lines = wb.addWorksheet('Lines');
-  lines.addRow([
-    'Invoice No',
-    'Client',
-    'Item',
-    'Qty',
-    'Unit',
-    'Rate',
-    'GST %',
-    'Line amount',
-    'Doc balance',
-  ]);
-  lines.getRow(1).font = { bold: true };
-  for (const { i, balance } of rows) {
-    for (const li of i.lineItems) {
-      lines.addRow([
-        i.invoiceNumber,
-        i.clientName,
-        li.description,
-        Number(li.quantity),
-        li.unit,
-        Number(li.rate),
-        Number(li.gstRate),
-        Number(li.amount),
-        balance,
-      ]);
-    }
+    drawSectionHeading(doc, `${i.invoiceNumber} · ${i.clientName}`);
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(PDF_MUTED)
+      .text(
+        [
+          `Date ${formatPDFDate(i.invoiceDate)}`,
+          `Due ${formatPDFDate(i.dueDate)}`,
+          i.status,
+          (i as { taxMode?: string }).taxMode === 'NON_GST' ? 'Non-GST' : 'GST',
+        ].join(' · '),
+        PDF_MARGIN,
+        doc.y,
+        { width: PDF_CONTENT_W },
+      );
+    doc.moveDown(0.35);
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor('#0F172A')
+      .text(
+        `Total ${formatINR(total)} · Paid ${formatINR(paid)} · Balance ${formatINR(balance)}`,
+        PDF_MARGIN,
+        doc.y,
+        { width: PDF_CONTENT_W },
+      );
+    doc.moveDown(0.45);
+    drawDocItems(
+      doc,
+      i.lineItems.map((li) => ({
+        description: li.description,
+        quantity: Number(li.quantity),
+        unit: li.unit,
+        rate: Number(li.rate),
+        amount: Number(li.amount),
+      })),
+    );
   }
 
-  const buf = await wb.xlsx.writeBuffer();
-  return Buffer.from(buf);
+  drawOutstandingFooter(doc, company.name);
+  return {
+    buffer: await endPdfBuffer(doc),
+    filename: 'outstanding-receivable.pdf',
+  };
 }
 
-/** Outstanding vendor bills (unpaid + partially paid) as Excel with Total pending. */
-export async function exportOutstandingPayableXlsx(
+/** Outstanding vendor bills (unpaid + partially paid) as PDF with items. */
+export async function exportOutstandingPayablePdf(
   companyId: string,
   opts: { status?: string; q?: string } = {},
-): Promise<Buffer> {
+): Promise<{ buffer: Buffer; filename: string }> {
   const where: Prisma.BillWhereInput = { companyId };
   if (opts.status && opts.status !== 'ALL') {
     where.status = opts.status as BillStatus;
@@ -242,17 +352,20 @@ export async function exportOutstandingPayableXlsx(
     where.status = { notIn: ['DRAFT', 'REJECTED'] };
   }
 
-  const bills = await prisma.bill.findMany({
-    where,
-    orderBy: [{ billDate: 'asc' }, { billNumber: 'asc' }],
-  });
+  const [bills, company] = await Promise.all([
+    prisma.bill.findMany({
+      where,
+      orderBy: [{ billDate: 'asc' }, { billNumber: 'asc' }],
+    }),
+    loadCompanyForPdf(companyId),
+  ]);
 
   const rows = bills
     .map((b) => {
       const total = Number(b.total);
       const paid = Number(b.paidAmount);
       const balance = round2(total - paid);
-      return { b, total, paid, balance, lines: billSnapshotLines(b.billSnapshot) };
+      return { b, total, paid, balance, lines: extractBillSnapshotLines(b.billSnapshot) };
     })
     .filter(({ b, balance }) => {
       if (balance <= OUTSTANDING_EPS) return false;
@@ -263,85 +376,85 @@ export async function exportOutstandingPayableXlsx(
   const totalBilled = round2(rows.reduce((s, r) => s + r.total, 0));
   const totalPaid = round2(rows.reduce((s, r) => s + r.paid, 0));
 
-  const ExcelJS = (await import('exceljs')).default;
-  const wb = new ExcelJS.Workbook();
-  wb.creator = 'BuildFlow';
+  const doc = new PDFDocument({
+    size: 'A4',
+    bufferPages: true,
+    margins: { top: PDF_MARGIN, bottom: PDF_MARGIN, left: PDF_MARGIN, right: PDF_MARGIN },
+  });
+  drawOutstandingHeader(doc, 'Outstanding payables', company.name);
+  doc
+    .font('Helvetica')
+    .fontSize(9)
+    .fillColor(PDF_MUTED)
+    .text(
+      `Unpaid & partially paid · Generated ${new Date().toLocaleString('en-IN')}`,
+      PDF_MARGIN,
+      doc.y,
+    );
+  doc.moveDown(0.8);
 
-  const summary = wb.addWorksheet('Summary');
-  summary.addRow(['Outstanding payables (vendors)']);
-  summary.addRow(['Generated at', new Date().toISOString()]);
-  summary.addRow(['Documents', rows.length]);
-  summary.addRow(['Total billed', totalBilled]);
-  summary.addRow(['Total paid', totalPaid]);
-  summary.addRow(['Total pending', totalPending]);
-  summary.getRow(1).font = { bold: true };
-  summary.getRow(6).font = { bold: true };
+  drawSummaryLine(doc, 'Documents', String(rows.length));
+  drawSummaryLine(doc, 'Total billed', formatINR(totalBilled));
+  drawSummaryLine(doc, 'Total paid', formatINR(totalPaid));
+  drawSummaryLine(doc, 'Total pending', formatINR(totalPending), true);
+  doc.moveDown(0.6);
 
-  const docs = wb.addWorksheet('Documents');
-  docs.addRow([
-    'Bill No',
-    'Date',
-    'Due',
-    'Vendor',
-    'Status',
-    'Category',
-    'Subtotal',
-    'GST',
-    'Total',
-    'Paid',
-    'Balance',
-  ]);
-  docs.getRow(1).font = { bold: true };
-  for (const { b, total, paid, balance } of rows) {
-    docs.addRow([
-      b.billNumber,
-      b.billDate.toISOString().slice(0, 10),
-      b.dueDate ? b.dueDate.toISOString().slice(0, 10) : '',
-      b.vendorName,
-      b.status,
-      b.category,
-      Number(b.subtotal),
-      Number(b.gstAmount),
-      total,
-      paid,
-      balance,
-    ]);
-  }
-  docs.addRow([]);
-  const totalRow = docs.addRow(['', '', '', '', '', '', '', '', '', 'Total pending', totalPending]);
-  totalRow.font = { bold: true };
-
-  const lines = wb.addWorksheet('Lines');
-  lines.addRow([
-    'Bill No',
-    'Vendor',
-    'Item',
-    'Qty',
-    'Unit',
-    'Rate',
-    'GST %',
-    'Line amount',
-    'Doc balance',
-  ]);
-  lines.getRow(1).font = { bold: true };
-  for (const { b, balance, lines: snapLines } of rows) {
-    for (const li of snapLines) {
-      lines.addRow([
-        b.billNumber,
-        b.vendorName,
-        li.description ?? '',
-        li.quantity ?? '',
-        li.unit ?? '',
-        li.rate ?? '',
-        li.gstRate ?? '',
-        li.amount ?? '',
-        balance,
-      ]);
-    }
+  if (rows.length === 0) {
+    doc
+      .font('Helvetica')
+      .fontSize(10)
+      .fillColor(PDF_MUTED)
+      .text('No outstanding vendor bills for this filter.', PDF_MARGIN, doc.y);
   }
 
-  const buf = await wb.xlsx.writeBuffer();
-  return Buffer.from(buf);
+  for (const { b, total, paid, balance, lines } of rows) {
+    drawSectionHeading(doc, `${b.billNumber} · ${b.vendorName}`);
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(PDF_MUTED)
+      .text(
+        [
+          `Date ${formatPDFDate(b.billDate)}`,
+          b.dueDate ? `Due ${formatPDFDate(b.dueDate)}` : null,
+          b.status,
+          b.category,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        PDF_MARGIN,
+        doc.y,
+        { width: PDF_CONTENT_W },
+      );
+    doc.moveDown(0.35);
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor('#0F172A')
+      .text(
+        `Total ${formatINR(total)} · Paid ${formatINR(paid)} · Balance ${formatINR(balance)}`,
+        PDF_MARGIN,
+        doc.y,
+        { width: PDF_CONTENT_W },
+      );
+    doc.moveDown(0.45);
+    drawDocItems(
+      doc,
+      lines.map((li) => ({
+        description: li.description,
+        quantity: li.quantity,
+        unit: li.unit,
+        rate: li.rate,
+        amount: li.amount,
+      })),
+    );
+  }
+
+  drawOutstandingFooter(doc, company.name);
+  return {
+    buffer: await endPdfBuffer(doc),
+    filename: 'outstanding-payable.pdf',
+  };
 }
 
 export async function exportQuickBooksJournalCSV(companyId: string, opts: { projectId?: string; fromDate?: string; toDate?: string }): Promise<string> {

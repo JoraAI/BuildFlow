@@ -10,7 +10,7 @@ import { Button, Input, Select } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectInvoicesList } from '@/components/accounting/InvoiceBillLists';
-import { downloadOutstandingXlsx, downloadTallyXml } from '@/services/report-download';
+import { downloadOutstandingPdf, downloadTallyXml } from '@/services/report-download';
 import { useCreateInvoice } from '@/services/accounting.queries';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useResources } from '@/services/estimate.queries';
@@ -80,7 +80,7 @@ export default function InventoryInvoicesScreen() {
             size="sm"
             className={isPhone ? 'flex-grow' : undefined}
             onPress={() =>
-              void downloadOutstandingXlsx('receivable', {
+              void downloadOutstandingPdf('receivable', {
                 status: filters.status,
                 q: filters.debouncedQuery,
               })

@@ -76,10 +76,8 @@ export async function downloadTallyXml(projectId: string): Promise<void> {
   }
 }
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
-/** Outstanding AR/AP Excel (unpaid + partial) with Summary Total pending. */
-export async function downloadOutstandingXlsx(
+/** Outstanding AR/AP PDF (unpaid + partial) with dates, items, and Total pending. */
+export async function downloadOutstandingPdf(
   kind: 'receivable' | 'payable',
   opts?: { status?: string; q?: string },
 ): Promise<void> {
@@ -89,24 +87,21 @@ export async function downloadOutstandingXlsx(
   const qs = params.toString();
   const path =
     kind === 'receivable'
-      ? `/export/outstanding-receivable.xlsx${qs ? `?${qs}` : ''}`
-      : `/export/outstanding-payable.xlsx${qs ? `?${qs}` : ''}`;
+      ? `/export/outstanding-receivable.pdf${qs ? `?${qs}` : ''}`
+      : `/export/outstanding-payable.pdf${qs ? `?${qs}` : ''}`;
   const filename =
-    kind === 'receivable' ? 'outstanding-receivable.xlsx' : 'outstanding-payable.xlsx';
-  toast.info('Preparing outstanding Excel…');
+    kind === 'receivable' ? 'outstanding-receivable.pdf' : 'outstanding-payable.pdf';
+  toast.info('Preparing outstanding PDF…');
   try {
-    const uri = await apiDownload(path, filename, XLSX_MIME);
+    const uri = await apiDownload(path, filename, 'application/pdf');
     if (uri && (await Sharing.isAvailableAsync())) {
       try {
-        await Sharing.shareAsync(uri, {
-          mimeType: XLSX_MIME,
-          UTI: 'org.openxmlformats.spreadsheetml.sheet',
-        });
-        toast.success('Outstanding file ready (see Summary for Total pending)');
+        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+        toast.success('Outstanding PDF ready (Total pending on first page)');
       } catch (shareErr) {
         const msg = shareErr instanceof Error ? shareErr.message : '';
         if (/cancel|dismiss/i.test(msg)) {
-          toast.success('Outstanding Excel saved on this device');
+          toast.success('Outstanding PDF saved on this device');
           return;
         }
         throw shareErr;
@@ -115,8 +110,8 @@ export async function downloadOutstandingXlsx(
     }
     toast.success(
       Platform.OS === 'web'
-        ? 'Outstanding download started (Summary has Total pending)'
-        : 'Outstanding Excel saved (Summary has Total pending)',
+        ? 'Outstanding PDF download started'
+        : 'Outstanding PDF saved on this device',
     );
   } catch (e) {
     toast.error(e instanceof Error ? e.message : 'Could not download outstanding');
