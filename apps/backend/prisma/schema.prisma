@@ -1756,6 +1756,7 @@ model SalesOrder {
 
   @@index([companyId])
   @@index([companyId, source])
+  @@index([companyId, expectedDelivery])
   @@unique([companyId, soNumber])
   @@map("sales_orders")
 }

@@ -19,6 +19,7 @@ import { INVENTORY_ACCENT, INVENTORY_ACCENT_SOFT } from '@/components/navigation
 import { CompanyLogo } from '@/components/ui/Avatar';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { IncomeExpenseSection } from '@/components/inventory/IncomeExpenseSection';
+import { UpcomingDeliveriesSection } from '@/components/inventory/UpcomingDeliveriesSection';
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -141,6 +142,8 @@ export default function InventoryHomeScreen() {
           />
         </View>
       )}
+
+      <UpcomingDeliveriesSection />
 
       <IncomeExpenseSection />
 

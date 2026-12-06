@@ -31,6 +31,7 @@ import {
 } from '@/utils/navigation-paths';
 import { downloadReportPdf } from '@/services/report-download';
 import { CashBookPanel } from '@/components/inventory/CashBookPanel';
+import { DeliveryScheduleView } from '@/components/inventory/DeliverySchedule';
 import { DocumentLines, ExpandHint, PartyLabel, type PreviewLine } from '@/components/inventory/DocumentLinePreview';
 import {
   InventoryScreenList,
@@ -47,17 +48,20 @@ type SoInvoiceConfirm = {
   focusDeliveryId?: string;
 };
 
-type Tab = 'orders' | 'deliveries' | 'returns' | 'notes' | 'cash';
+type Tab = 'orders' | 'schedule' | 'deliveries' | 'returns' | 'notes' | 'cash';
+/** Tabs rendered by the shared filtered list (schedule + cash have their own panels). */
+type ListTab = Exclude<Tab, 'cash' | 'schedule'>;
 
 const BASE_TABS: readonly SegmentedTab<Tab>[] = [
   { value: 'orders', label: 'Sales orders' },
+  { value: 'schedule', label: 'Schedule' },
   { value: 'deliveries', label: 'Deliveries' },
   { value: 'returns', label: 'Returns' },
   { value: 'notes', label: 'Credit/Debit notes' },
 ];
 
 /** Status chips per tab - values match the row `status` field for each list. */
-const STATUS_TABS: Record<Exclude<Tab, 'cash'>, readonly SegmentedTab<string>[]> = {
+const STATUS_TABS: Record<ListTab, readonly SegmentedTab<string>[]> = {
   orders: [
     { value: 'ALL', label: 'All' },
     { value: 'DRAFT', label: 'Draft' },
@@ -114,7 +118,7 @@ function returnSourceHref(item: SalesReturn | PurchaseReturn): string {
     : inventoryBillsHref({ q: purchase.vendorName });
 }
 
-const SEARCH_PLACEHOLDER: Record<Exclude<Tab, 'cash'>, string> = {
+const SEARCH_PLACEHOLDER: Record<ListTab, string> = {
   orders: 'Search SO #, customer, notes…',
   deliveries: 'Search challan #, customer, SO #…',
   returns: 'Search return #, party, reason…',
@@ -146,6 +150,7 @@ export default function InventorySalesScreen() {
     // Shorter labels so phone pills wrap cleanly without horizontal scroll.
     return [
       { value: 'orders' as const, label: 'Orders' },
+      { value: 'schedule' as const, label: 'Schedule' },
       { value: 'deliveries' as const, label: 'Deliveries' },
       { value: 'returns' as const, label: 'Returns' },
       { value: 'notes' as const, label: 'Notes' },
@@ -740,7 +745,7 @@ export default function InventorySalesScreen() {
     (tab === 'notes' && (creditNotes.isLoading || debitNotes.isLoading));
 
   const allDataForTab: any[] =
-    tab === 'cash'
+    tab === 'cash' || tab === 'schedule'
       ? []
       : tab === 'orders'
         ? (orders.data ?? [])
@@ -806,7 +811,17 @@ export default function InventorySalesScreen() {
     <View className="flex-1 min-h-0 bg-surface">
       <BusyOverlay visible={busy} title={translate('inventory.page.sales', 'Sales')} />
 
-      {tab === 'cash' ? (
+      {tab === 'schedule' ? (
+        <View className="flex-1 min-h-0">
+          <InventoryScrollChrome slot="sticky">
+            {pageChrome}
+          </InventoryScrollChrome>
+          <DeliveryScheduleView
+            focusDate={filters.focusId}
+            leadingChrome={<InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>}
+          />
+        </View>
+      ) : tab === 'cash' ? (
         <View className="flex-1 min-h-0">
           <InventoryScrollChrome slot="sticky">
             {pageChrome}
@@ -839,8 +854,8 @@ export default function InventorySalesScreen() {
               <InventoryFilterBar
                 query={filters.query}
                 onQueryChange={filters.setQuery}
-                placeholder={SEARCH_PLACEHOLDER[tab as Exclude<Tab, 'cash'>]}
-                statusTabs={STATUS_TABS[tab as Exclude<Tab, 'cash'>]}
+                placeholder={SEARCH_PLACEHOLDER[tab as ListTab]}
+                statusTabs={STATUS_TABS[tab as ListTab]}
                 status={filters.status}
                 onStatusChange={filters.setStatus}
                 resultCount={{ shown: dataForTab.length, total: allDataForTab.length }}

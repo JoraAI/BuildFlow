@@ -25,6 +25,9 @@ import { SegmentedTrack } from '@/components/inventory/SegmentedTabs';
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
+import { useCommittedQuantities } from '@/services/sales.queries';
+import { DateField } from '@/components/ui/DateField';
+import { todayDateOnly } from '@/utils/date-field';
 import { useCompany } from '@/services/settings.queries';
 import { useResources, type Resource } from '@/services/estimate.queries';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
@@ -73,6 +76,13 @@ export interface CheckoutSubmitInput {
   taxMode?: 'GST' | 'NON_GST';
   cgstRate?: number | null;
   sgstRate?: number | null;
+  /** Set when "Delivery will be later" is checked: schedule instead of issuing stock now. */
+  delivery?: {
+    /** YYYY-MM-DD, today or later. */
+    date: string;
+    advanceAmount?: number;
+    advanceMethod?: 'CASH' | 'UPI' | 'BANK';
+  };
 }
 
 function round2(n: number): number {
@@ -130,6 +140,12 @@ export function CheckoutCart({
   const [allowExpired, setAllowExpired] = useState(false);
   const [taxMode, setTaxMode] = useState<'GST' | 'NON_GST'>('GST');
   const [scannerOpen, setScannerOpen] = useState(false);
+  // Scheduled delivery ("sell now, deliver later"): stock stays until delivery day.
+  const [deliverLater, setDeliverLater] = useState(false);
+  const [deliveryDate, setDeliveryDate] = useState(todayDateOnly());
+  const [advance, setAdvance] = useState('');
+  const [advanceMethod, setAdvanceMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
+  const { data: committedData } = useCommittedQuantities(open && deliverLater);
   const [error, setError] = useState<string | null>(null);
   const hasCompanyGstin = Boolean(company?.gstin?.trim());
   const taxModeLocked = !hasCompanyGstin;
@@ -214,6 +230,10 @@ export function CheckoutCart({
     setNotes('');
     setAllowExpired(false);
     setTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
+    setDeliverLater(false);
+    setDeliveryDate(todayDateOnly());
+    setAdvance('');
+    setAdvanceMethod('CASH');
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialResourceId, hasCompanyGstin]);
@@ -422,11 +442,55 @@ export function CheckoutCart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lines, taxMode]);
 
+  const advanceNum = advance.trim() === '' ? 0 : Number(advance);
+  const advanceInvalid =
+    deliverLater && (!Number.isFinite(advanceNum) || advanceNum < 0 || advanceNum > totals.grandTotal + 0.005);
+  const balanceDue = round2(Math.max(0, totals.grandTotal - (Number.isFinite(advanceNum) ? advanceNum : 0)));
+
+  /** Soft warning only: stock already promised to other scheduled orders. */
+  const committedWarnings = useMemo(() => {
+    if (!deliverLater || !committedData) return [] as string[];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const l of lines) {
+      if (seen.has(l.resourceId)) continue;
+      seen.add(l.resourceId);
+      const row = rowFor(l.resourceId);
+      if (!row) continue;
+      const committed = Number(committedData.committed[l.resourceId] ?? 0);
+      if (committed <= 0) continue;
+      const need = cartBaseNeedFor(l.resourceId);
+      const free = Number(row.balance) - committed;
+      if (need > free + 1e-9) {
+        out.push(
+          `${row.name}: ${committed} ${row.unit} already promised to other orders - only ${Math.max(0, round2(free))} ${row.unit} free, this order needs ${need}.`,
+        );
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deliverLater, committedData, lines]);
+
   const submit = () => {
     setError(null);
     if (lines.length === 0) {
       setError('Add at least one item to the cart.');
       return;
+    }
+    if (deliverLater) {
+      if (!deliveryDate || deliveryDate < todayDateOnly()) {
+        setError('Pick a delivery date from today onwards.');
+        return;
+      }
+      if (!customerId && !customerName.trim() && !customerPhone.trim()) {
+        setCustomerOpen(true);
+        setError('Add the customer name or phone for a scheduled delivery.');
+        return;
+      }
+      if (advanceInvalid) {
+        setError(`Advance must be between 0 and ₹${totals.grandTotal.toFixed(2)}.`);
+        return;
+      }
     }
     const payload: Array<{ resourceId: string; quantity: number; unit?: string; unitPrice?: number }> = [];
     for (const l of lines) {
@@ -456,6 +520,14 @@ export function CheckoutCart({
       // no fresh stock remains (authorized override).
       allowExpired,
       taxMode: taxModeLocked ? 'NON_GST' : taxMode,
+      ...(deliverLater
+        ? {
+            delivery: {
+              date: deliveryDate,
+              ...(advanceNum > 0 ? { advanceAmount: round2(advanceNum), advanceMethod } : {}),
+            },
+          }
+        : {}),
     });
   };
 
@@ -469,6 +541,125 @@ export function CheckoutCart({
       />
     </View>
   );
+  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): collapsed behind an
+  // "Add customer" toggle - cash sales never see the extra fields.
+  const customerBlock = (
+    <>
+      <Pressable
+        className="flex-row items-center justify-between py-2.5"
+        onPress={() => setCustomerOpen((v) => !v)}
+        accessibilityRole="button"
+      >
+        <Text className="text-sm font-semibold text-text">
+          {customerOpen ? 'Customer' : 'Add customer (optional)'}
+        </Text>
+        <Text className="text-lg text-muted">{customerOpen ? '−' : '+'}</Text>
+      </Pressable>
+      {customerOpen ? (
+        <>
+          <Select
+            label="Customer (optional - cash sale if blank)"
+            value={customerId || undefined}
+            options={(customers ?? []).map((c: { id: string; name: string }) => ({ title: c.name, value: c.id }))}
+            onChange={(v) => {
+              setCustomerId(v ?? '');
+              const c = (customers ?? []).find(
+                (x: { id: string; name: string; phone?: string | null; billingAddress?: string | null }) => x.id === v,
+              );
+              if (c) {
+                if (!customerName) setCustomerName(c.name);
+                if (!customerPhone && c.phone) setCustomerPhone(c.phone);
+                if (!customerAddress && c.billingAddress) setCustomerAddress(c.billingAddress);
+              }
+            }}
+            placeholder="Cash sale (no customer)"
+          />
+          <Input label="Customer name" value={customerName} onChangeText={setCustomerName} placeholder="Walk-in customer" />
+          <Input label="Phone" value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad" placeholder="+91 …" />
+          <Input label="Address" value={customerAddress} onChangeText={setCustomerAddress} placeholder="Billing address" />
+          <Input label="Notes" value={notes} onChangeText={setNotes} placeholder="e.g. counter sale" />
+        </>
+      ) : null}
+    </>
+  );
+
+  const deliveryBlock = (
+    <View className="mt-2 mb-1 rounded-xl border border-border p-3 bg-card">
+      <Pressable
+        className="flex-row items-center gap-2"
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: deliverLater }}
+        accessibilityLabel="Delivery will be later"
+        disabled={submitting}
+        onPress={() => {
+          const next = !deliverLater;
+          setDeliverLater(next);
+          if (next) setCustomerOpen(true);
+        }}
+      >
+        <View
+          className={`w-5 h-5 rounded border items-center justify-center ${
+            deliverLater ? 'bg-accent border-accent' : 'border-border'
+          }`}
+        >
+          {deliverLater ? <Text className="text-white text-xs font-bold">✓</Text> : null}
+        </View>
+        <View className="flex-1">
+          <Text className="text-sm font-semibold text-text">Delivery will be later</Text>
+          <Text className="text-[11px] text-muted">
+            Stock leaves on delivery day, not now.
+          </Text>
+        </View>
+      </Pressable>
+      {deliverLater ? (
+        <View className="mt-3">
+          <DateField
+            label="Delivery date"
+            value={deliveryDate}
+            onChange={setDeliveryDate}
+            minimumDate={todayDateOnly()}
+            fullWidth
+            compact
+            disabled={submitting}
+          />
+          <View className="mt-3">
+            <Input
+              label="Advance received (optional)"
+              value={advance}
+              onChangeText={(t) => setAdvance(t.replace(/[^0-9.]/g, ''))}
+              keyboardType="decimal-pad"
+              placeholder="0"
+              error={advanceInvalid ? `Between 0 and ₹${totals.grandTotal.toFixed(2)}` : undefined}
+            />
+          </View>
+          {advanceNum > 0 ? (
+            <SegmentedTrack
+              tabs={[
+                { value: 'CASH' as const, label: 'Cash' },
+                { value: 'UPI' as const, label: 'UPI' },
+                { value: 'BANK' as const, label: 'Bank' },
+              ]}
+              value={advanceMethod}
+              onChange={setAdvanceMethod}
+            />
+          ) : null}
+          <View className="flex-row justify-between mt-3">
+            <Text className="text-xs text-muted">Balance due on delivery</Text>
+            <Text className="text-xs font-bold text-text">₹{balanceDue.toFixed(2)}</Text>
+          </View>
+          <Text className="text-[11px] text-muted mt-1.5">
+            An invoice dated {deliveryDate} is created now. Stock is deducted when you mark the order delivered.
+          </Text>
+          {committedWarnings.map((w) => (
+            <Text key={w} className="text-[11px] text-warning mt-1.5">
+              {w}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+
   // 11.8/M7.1: PHONE cart content - compact qty stepper + sell CellInput, no
   // tall labeled Input pairs. Used only in the phone Cart mode.
   const cart = (
@@ -587,6 +778,8 @@ export function CheckoutCart({
         </View>
       </View>
       {taxModeBlock}
+      {deliveryBlock}
+      {deliverLater ? <View className="mt-1">{customerBlock}</View> : null}
       <Pressable className="flex-row items-center gap-2 mt-2" onPress={() => setAllowExpired((v) => !v)}>
         <View className={`w-5 h-5 rounded border items-center justify-center ${allowExpired ? 'bg-accent border-accent' : 'border-border'}`}>
           {allowExpired ? <Text className="text-white text-xs font-bold">✓</Text> : null}
@@ -594,48 +787,6 @@ export function CheckoutCart({
         <Text className="text-xs text-muted flex-1">Include expired lots (only if no fresh stock)</Text>
       </Pressable>
     </View>
-  );
-
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): collapsed behind an
-  // "Add customer" toggle - cash sales never see the extra fields.
-  const customerBlock = (
-    <>
-      <Pressable
-        className="flex-row items-center justify-between py-2.5"
-        onPress={() => setCustomerOpen((v) => !v)}
-        accessibilityRole="button"
-      >
-        <Text className="text-sm font-semibold text-text">
-          {customerOpen ? 'Customer' : 'Add customer (optional)'}
-        </Text>
-        <Text className="text-lg text-muted">{customerOpen ? '−' : '+'}</Text>
-      </Pressable>
-      {customerOpen ? (
-        <>
-          <Select
-            label="Customer (optional - cash sale if blank)"
-            value={customerId || undefined}
-            options={(customers ?? []).map((c: { id: string; name: string }) => ({ title: c.name, value: c.id }))}
-            onChange={(v) => {
-              setCustomerId(v ?? '');
-              const c = (customers ?? []).find(
-                (x: { id: string; name: string; phone?: string | null; billingAddress?: string | null }) => x.id === v,
-              );
-              if (c) {
-                if (!customerName) setCustomerName(c.name);
-                if (!customerPhone && c.phone) setCustomerPhone(c.phone);
-                if (!customerAddress && c.billingAddress) setCustomerAddress(c.billingAddress);
-              }
-            }}
-            placeholder="Cash sale (no customer)"
-          />
-          <Input label="Customer name" value={customerName} onChangeText={setCustomerName} placeholder="Walk-in customer" />
-          <Input label="Phone" value={customerPhone} onChangeText={setCustomerPhone} keyboardType="phone-pad" placeholder="+91 …" />
-          <Input label="Address" value={customerAddress} onChangeText={setCustomerAddress} placeholder="Billing address" />
-          <Input label="Notes" value={notes} onChangeText={setNotes} placeholder="e.g. counter sale" />
-        </>
-      ) : null}
-    </>
   );
 
   const checkoutButton = (
@@ -648,12 +799,20 @@ export function CheckoutCart({
         </Text>
       ) : null}
       <Button
-        label={submitting ? 'Completing sale…' : 'Charge & issue stock'}
-        accessibilityLabel="Charge and issue stock"
+        label={
+          submitting
+            ? deliverLater
+              ? 'Scheduling…'
+              : 'Completing sale…'
+            : deliverLater
+              ? 'Schedule order'
+              : 'Charge & issue stock'
+        }
+        accessibilityLabel={deliverLater ? 'Schedule order for later delivery' : 'Charge and issue stock'}
         variant="accent"
         fullWidth
         loading={submitting}
-        disabled={submitting || lines.length === 0 || blockingIssues > 0}
+        disabled={submitting || lines.length === 0 || blockingIssues > 0 || advanceInvalid}
         onPress={submit}
       />
     </>
@@ -774,7 +933,7 @@ export function CheckoutCart({
                     className="px-4 border-t border-border bg-surface"
                     style={{ paddingBottom: Math.max(insets.bottom, keyboardOpen ? 20 : 8) }}
                   >
-                    <View className="pt-2">{customerBlock}</View>
+                    {!deliverLater ? <View className="pt-2">{customerBlock}</View> : null}
                     {error ? <Text className="text-sm text-danger mt-1">{error}</Text> : null}
                     <View className="pt-3 pb-2">{checkoutButton}</View>
                   </View>
@@ -924,8 +1083,12 @@ export function CheckoutCart({
                     <Text className="text-sm font-bold text-text">Grand total</Text>
                     <Text className="text-sm font-bold text-primary">₹{totals.grandTotal.toFixed(2)}</Text>
                   </View>
-                  {taxModeBlock}
-                  <View className="mt-2">{customerBlock}</View>
+                  {/* Tax, delivery and customer scroll so the Charge button stays visible. */}
+                  <ScrollView style={{ maxHeight: '48%' }} keyboardShouldPersistTaps="handled">
+                    {taxModeBlock}
+                    {deliveryBlock}
+                    <View className="mt-2">{customerBlock}</View>
+                  </ScrollView>
                   {error ? <Text className="text-sm text-danger mt-2">{error}</Text> : null}
                   {/* Sticky Charge footer */}
                   <View className="border-t border-border pt-3 mt-3">{checkoutButton}</View>

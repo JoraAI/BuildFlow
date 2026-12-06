@@ -410,3 +410,149 @@ export function useIssueDebitNote() {
   });
 }
 
+
+/* ── Scheduled deliveries (checkout "delivery later") ──────────────── */
+
+export interface ScheduledOrderLine {
+  id: string;
+  resourceId: string;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  gstRate: number;
+  deliveredQty: number;
+}
+
+export interface ScheduledOrder {
+  id: string;
+  soNumber: string;
+  customerName: string;
+  customerPhone: string | null;
+  customerAddress: string | null;
+  status: 'DRAFT' | 'CONFIRMED' | 'DELIVERED' | 'INVOICED' | 'CANCELLED';
+  source: string;
+  /** YYYY-MM-DD */
+  expectedDelivery: string | null;
+  orderDate: string;
+  notes: string | null;
+  isScheduledSale: boolean;
+  subtotal: number;
+  gstAmount: number;
+  total: number;
+  isOverdue: boolean;
+  lines: ScheduledOrderLine[];
+  invoice: {
+    id: string;
+    invoiceNumber: string;
+    status: 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE';
+    taxMode: 'GST' | 'NON_GST';
+    total: number;
+    paidAmount: number;
+    balance: number;
+  } | null;
+}
+
+export interface CreateScheduledSaleInput {
+  lines: Array<{ resourceId: string; quantity: number; unit?: string; unitPrice?: number }>;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  notes?: string;
+  taxMode?: 'GST' | 'NON_GST';
+  cgstRate?: number | null;
+  sgstRate?: number | null;
+  /** YYYY-MM-DD (today or later). */
+  deliveryDate: string;
+  advanceAmount?: number;
+  advanceMethod?: 'CASH' | 'UPI' | 'BANK';
+}
+
+export type ScheduledSaleResult = ScheduledOrder & { advancePaid: number; balanceDue: number };
+
+const scheduleKeys = {
+  range: (from: string, to: string) => ['transactions', 'schedule', 'range', from, to] as const,
+  upcoming: (limit: number) => ['transactions', 'schedule', 'upcoming', limit] as const,
+  committed: ['transactions', 'schedule', 'committed'] as const,
+};
+
+function invalidateAfterDeliveryChange(qc: ReturnType<typeof useQueryClient>) {
+  invalidateTransactions(qc);
+  void qc.invalidateQueries({ queryKey: ['procurement', 'stock'] });
+  void qc.invalidateQueries({ queryKey: ['inventory', 'stock'] });
+  void qc.invalidateQueries({ queryKey: ['inventory', 'analytics'] });
+}
+
+export function useScheduledOrders(from: string, to: string, enabled = true) {
+  return useQuery({
+    queryKey: scheduleKeys.range(from, to),
+    queryFn: () =>
+      apiFetch<{ today: string; orders: ScheduledOrder[] }>(
+        `/inventory/transactions/sales-orders/schedule?from=${from}&to=${to}`,
+      ),
+    enabled,
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+export function useUpcomingDeliveries(limit = 30) {
+  return useQuery({
+    queryKey: scheduleKeys.upcoming(limit),
+    queryFn: () =>
+      apiFetch<{ today: string; totalCount: number; overdueCount: number; orders: ScheduledOrder[] }>(
+        `/inventory/transactions/sales-orders/schedule/upcoming?limit=${limit}`,
+      ),
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+/** Base-unit quantity already promised to confirmed (undelivered) orders, per item. */
+export function useCommittedQuantities(enabled = true) {
+  return useQuery({
+    queryKey: scheduleKeys.committed,
+    queryFn: () =>
+      apiFetch<{ committed: Record<string, number> }>(
+        '/inventory/transactions/sales-orders/schedule/committed',
+      ),
+    enabled,
+    staleTime: 15_000,
+  });
+}
+
+export function useCreateScheduledSale() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateScheduledSaleInput) =>
+      apiFetch<ScheduledSaleResult>('/inventory/transactions/sales-orders/scheduled', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => invalidateAfterDeliveryChange(qc),
+  });
+}
+
+export function useFulfillScheduledOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, locationId }: { id: string; locationId?: string }) =>
+      apiFetch<{ salesOrderId: string; challanId: string; invoiceId: string | null }>(
+        `/inventory/transactions/sales-orders/${id}/fulfill`,
+        { method: 'POST', body: JSON.stringify(locationId ? { locationId } : {}) },
+      ),
+    onSuccess: () => invalidateAfterDeliveryChange(qc),
+  });
+}
+
+export function useRescheduleSalesOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, deliveryDate }: { id: string; deliveryDate: string }) =>
+      apiFetch<ScheduledOrder>(`/inventory/transactions/sales-orders/${id}/delivery-date`, {
+        method: 'PATCH',
+        body: JSON.stringify({ deliveryDate }),
+      }),
+    onSuccess: () => invalidateAfterDeliveryChange(qc),
+  });
+}

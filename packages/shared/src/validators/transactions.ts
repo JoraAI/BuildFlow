@@ -31,6 +31,59 @@ export type CreateSalesOrderInput = z.infer<typeof createSalesOrderSchema>;
 
 export const salesOrderActionSchema = z.object({ action: z.enum(['confirm', 'cancel']) });
 
+const dateOnlyString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)), 'Invalid date');
+
+/**
+ * Checkout with "delivery later": records a CONFIRMED sales order + invoice for a
+ * future (or same-day) delivery. Stock is NOT deducted until delivery.
+ */
+export const createScheduledSaleSchema = z
+  .object({
+    lines: z
+      .array(
+        z.object({
+          resourceId: z.string().uuid(),
+          quantity: z.coerce.number().positive(),
+          unit: z.string().min(1).max(20).optional(),
+          unitPrice: z.coerce.number().nonnegative().optional(),
+        }),
+      )
+      .min(1),
+    customerId: z.string().uuid().optional(),
+    customerName: z.string().max(200).optional(),
+    customerPhone: z.string().max(20).optional(),
+    customerAddress: z.string().max(500).optional(),
+    notes: z.string().max(2000).optional(),
+    taxMode: z.enum(['GST', 'NON_GST']).optional(),
+    cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+    sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+    /** YYYY-MM-DD, today (IST) or later. Validated again server-side. */
+    deliveryDate: dateOnlyString,
+    advanceAmount: z.coerce.number().nonnegative().optional(),
+    advanceMethod: z.enum(['CASH', 'UPI', 'BANK']).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.customerId && !val.customerName?.trim() && !val.customerPhone?.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['customerName'],
+        message: 'Customer name or phone is required for a scheduled delivery',
+      });
+    }
+  });
+export type CreateScheduledSaleInput = z.infer<typeof createScheduledSaleSchema>;
+
+export const rescheduleSalesOrderSchema = z.object({ deliveryDate: dateOnlyString });
+export type RescheduleSalesOrderInput = z.infer<typeof rescheduleSalesOrderSchema>;
+
+export const salesOrderScheduleQuerySchema = z.object({
+  from: dateOnlyString,
+  to: dateOnlyString,
+});
+
 export const createDeliveryChallanSchema = z.object({
   salesOrderId: z.string().uuid(),
   locationId: z.string().uuid().optional(),

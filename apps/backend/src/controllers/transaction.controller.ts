@@ -36,6 +36,58 @@ export async function updateSalesOrderStatus(req: Request, res: Response, next: 
     next(err);
   }
 }
+export async function createScheduledSale(req: Request, res: Response, next: NextFunction) {
+  try {
+    created(res, await salesOrderService.createScheduledSale(req.user!.companyId, req.user!.id, req.user!.role, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+export async function listScheduledOrders(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { from, to } = req.query as { from: string; to: string };
+    ok(res, await salesOrderService.listScheduledOrders(req.user!.companyId, req.user!.id, req.user!.role, { from, to }));
+  } catch (err) {
+    next(err);
+  }
+}
+export async function getUpcomingDeliveries(req: Request, res: Response, next: NextFunction) {
+  try {
+    const limit = Number((req.query as { limit?: string }).limit) || 30;
+    ok(res, await salesOrderService.getUpcomingDeliveries(req.user!.companyId, req.user!.id, req.user!.role, limit));
+  } catch (err) {
+    next(err);
+  }
+}
+export async function getCommittedQuantities(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(res, await salesOrderService.getCommittedQuantities(req.user!.companyId, req.user!.id, req.user!.role));
+  } catch (err) {
+    next(err);
+  }
+}
+export async function fulfillScheduledOrder(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await salesOrderService.fulfillScheduledOrder(req.user!.companyId, req.user!.id, req.user!.role, req.params.id, {
+        locationId: typeof req.body?.locationId === 'string' ? req.body.locationId : undefined,
+      }),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+export async function rescheduleSalesOrder(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await salesOrderService.rescheduleSalesOrder(req.user!.companyId, req.user!.id, req.user!.role, req.params.id, req.body.deliveryDate),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
 export async function createInvoiceFromSalesOrder(req: Request, res: Response, next: NextFunction) {
   try {
     ok(

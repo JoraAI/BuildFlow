@@ -7,6 +7,7 @@
  * existing invoice service for multi-line GST). Stock is moved OUT on dispatch.
  * The Issue → draft Invoice shortcut stays unchanged for small shops.
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { logger } from '../config/logger';
@@ -16,6 +17,8 @@ import { getDefaultProjectId } from './module-gate.service';
 import { getOrCreateProjectStockLocation } from './procurement.service';
 import {
   createInvoice,
+  sendInvoice,
+  recordPayment,
   backfillStockIssueSalesOrders,
   recalculateDraftInvoiceTotals,
 } from './invoice.service';
@@ -25,10 +28,16 @@ import { allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import type {
   CreateSalesOrderInput,
+  CreateScheduledSaleInput,
   CreateDeliveryChallanInput,
   CreateInvoiceFromSalesOrderInput,
   RecordChallanReturnInput,
+  Role,
 } from '@buildflow/shared';
+import { todayDateOnly, parseDateOnlyToDate, dateOnlyFromDate } from '@buildflow/shared';
+
+/** Marker stored in SalesOrder.notes for orders created by checkout "delivery later". */
+export const SCHEDULED_SALE_MARKER = 'SCHEDULED_SALE';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -247,6 +256,9 @@ export async function updateSalesOrderStatus(
   }
   if (so.status === 'INVOICED' || so.status === 'CANCELLED') {
     throw ApiError.badRequest('This sales order cannot be cancelled');
+  }
+  if (so.notes?.includes(SCHEDULED_SALE_MARKER)) {
+    await releaseScheduledInvoiceForCancel(companyId, so.id);
   }
   return prisma.salesOrder.update({ where: { id }, data: { status: 'CANCELLED' }, include: withLinesInclude() });
 }
@@ -493,10 +505,33 @@ export async function dispatchDeliveryChallan(
   let draftInvoiceId: string | null = null;
   if (updated.salesOrderId) {
     try {
-      const invoice = await createInvoiceFromSalesOrder(companyId, userId, role, {
-        salesOrderId: updated.salesOrderId,
+      // Scheduled sales (checkout "delivery later") already have an invoice created
+      // at order time: link it instead of creating a duplicate.
+      const soForInvoice = await prisma.salesOrder.findFirst({
+        where: { id: updated.salesOrderId, companyId },
+        select: { id: true, status: true, notes: true },
       });
-      draftInvoiceId = invoice.id;
+      const preInvoice = soForInvoice?.notes?.includes(SCHEDULED_SALE_MARKER)
+        ? await prisma.invoice.findFirst({
+            where: { companyId, salesOrderId: updated.salesOrderId },
+            select: { id: true },
+            orderBy: { invoiceDate: 'asc' },
+          })
+        : null;
+      if (preInvoice) {
+        draftInvoiceId = preInvoice.id;
+        if (soForInvoice?.status === 'DELIVERED') {
+          await prisma.salesOrder.update({
+            where: { id: updated.salesOrderId },
+            data: { status: 'INVOICED' },
+          });
+        }
+      } else {
+        const invoice = await createInvoiceFromSalesOrder(companyId, userId, role, {
+          salesOrderId: updated.salesOrderId,
+        });
+        draftInvoiceId = invoice.id;
+      }
     } catch (err) {
       logger.warn('Auto draft invoice from challan dispatch failed (non-fatal)', {
         error: String(err),
@@ -719,3 +754,456 @@ export async function createInvoiceFromSalesOrder(
   return invoice;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Scheduled deliveries (checkout "delivery later")                    */
+/* ------------------------------------------------------------------ */
+
+const scheduleInclude = {
+  lines: true,
+  customer: { select: { phone: true, billingAddress: true } },
+  invoices: {
+    select: {
+      id: true,
+      invoiceNumber: true,
+      status: true,
+      total: true,
+      paidAmount: true,
+      taxMode: true,
+      clientPhone: true,
+      clientAddress: true,
+    },
+    orderBy: { invoiceDate: 'asc' as const },
+  },
+} satisfies Prisma.SalesOrderInclude;
+
+type ScheduledOrderRow = Prisma.SalesOrderGetPayload<{ include: typeof scheduleInclude }>;
+
+function serializeScheduledOrder(so: ScheduledOrderRow, today: string) {
+  const invoice = so.invoices[0] ?? null;
+  const expected = so.expectedDelivery ? dateOnlyFromDate(so.expectedDelivery) : null;
+  const invoiceTotal = invoice ? Number(invoice.total) : Number(so.total);
+  const paid = invoice ? Number(invoice.paidAmount) : 0;
+  return {
+    id: so.id,
+    soNumber: so.soNumber,
+    customerName: so.customerName,
+    customerPhone: invoice?.clientPhone ?? so.customer?.phone ?? null,
+    customerAddress: invoice?.clientAddress ?? so.customer?.billingAddress ?? null,
+    status: so.status,
+    source: so.source,
+    expectedDelivery: expected,
+    orderDate: dateOnlyFromDate(so.orderDate),
+    notes: so.notes,
+    isScheduledSale: !!so.notes?.includes(SCHEDULED_SALE_MARKER),
+    subtotal: Number(so.subtotal),
+    gstAmount: Number(so.gstAmount),
+    total: Number(so.total),
+    isOverdue: so.status === 'CONFIRMED' && expected != null && expected < today,
+    lines: so.lines.map((l) => ({
+      id: l.id,
+      resourceId: l.resourceId,
+      itemName: l.itemName,
+      unit: l.unit,
+      quantity: Number(l.quantity),
+      rate: Number(l.rate),
+      amount: Number(l.amount),
+      gstRate: Number(l.gstRate),
+      deliveredQty: Number(l.deliveredQty),
+    })),
+    invoice: invoice
+      ? {
+          id: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          status: invoice.status,
+          taxMode: invoice.taxMode,
+          total: invoiceTotal,
+          paidAmount: paid,
+          balance: round2(Math.max(0, invoiceTotal - paid)),
+        }
+      : null,
+  };
+}
+
+async function rollbackScheduledSale(soId: string, invoiceId?: string | null) {
+  if (invoiceId) {
+    await prisma.invoice.delete({ where: { id: invoiceId } }).catch((err) =>
+      logger.warn('Scheduled sale rollback: invoice delete failed', { error: String(err), invoiceId }),
+    );
+  }
+  await prisma.salesOrder.delete({ where: { id: soId } }).catch((err) =>
+    logger.warn('Scheduled sale rollback: sales order delete failed', { error: String(err), soId }),
+  );
+}
+
+/**
+ * Checkout with "delivery later": CONFIRMED sales order + invoice dated the
+ * delivery day (+ optional advance). Stock is NOT deducted - it leaves when the
+ * order is fulfilled (dispatch).
+ */
+export async function createScheduledSale(
+  companyId: string,
+  userId: string,
+  role: string,
+  input: CreateScheduledSaleInput,
+) {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+
+  if (input.deliveryDate < todayDateOnly()) {
+    throw ApiError.badRequest('Delivery date cannot be in the past');
+  }
+  const deliveryDate = parseDateOnlyToDate(input.deliveryDate);
+
+  const company = await prisma.company.findFirst({
+    where: { id: companyId },
+    select: { gstin: true, state: true },
+  });
+  if (!company) throw ApiError.notFound('Company not found');
+  const hasGst = !!company.gstin?.trim();
+  let taxMode: 'GST' | 'NON_GST' = input.taxMode ?? (hasGst ? 'GST' : 'NON_GST');
+  if (taxMode === 'GST' && !hasGst) taxMode = 'NON_GST';
+
+  let customerName = input.customerName?.trim() ?? '';
+  let customerPhone = input.customerPhone?.trim() || undefined;
+  let customerAddress = input.customerAddress?.trim() || undefined;
+  let customerGstin: string | undefined;
+  if (input.customerId) {
+    const customer = await prisma.customer.findFirst({
+      where: { id: input.customerId, companyId },
+      select: { name: true, phone: true, billingAddress: true, gstin: true },
+    });
+    if (!customer) throw ApiError.notFound('Customer not found');
+    customerName = customerName || customer.name;
+    customerPhone = customerPhone || customer.phone || undefined;
+    customerAddress = customerAddress || customer.billingAddress || undefined;
+    customerGstin = customer.gstin ?? undefined;
+  }
+  if (!customerName) customerName = customerPhone ? `Customer ${customerPhone}` : 'Customer';
+
+  const resources = await prisma.resource.findMany({
+    where: { id: { in: input.lines.map((l) => l.resourceId) }, companyId },
+    select: { id: true, name: true, unit: true, rate: true, gstRate: true, hsnSacCode: true },
+  });
+  const byId = new Map(resources.map((r) => [r.id, r]));
+  const fallbackRates = await resolveEffectiveRates(
+    companyId,
+    input.customerId ?? null,
+    input.lines.filter((l) => l.unitPrice == null).map((l) => l.resourceId),
+  );
+
+  const soLines = input.lines.map((l) => {
+    const r = byId.get(l.resourceId);
+    if (!r) throw ApiError.notFound('Resource not found');
+    const rate =
+      l.unitPrice != null ? Number(l.unitPrice) : (fallbackRates.get(l.resourceId) ?? Number(r.rate)) || 0;
+    const gstRate = taxMode === 'NON_GST' ? 0 : Number(r.gstRate) || 18;
+    return {
+      resourceId: l.resourceId,
+      quantity: l.quantity,
+      unit: l.unit?.trim() || r.unit,
+      rate,
+      gstRate,
+      name: r.name,
+      hsnSacCode: r.hsnSacCode ?? undefined,
+    };
+  });
+
+  const notes = [SCHEDULED_SALE_MARKER, input.notes?.trim()].filter(Boolean).join(' · ');
+  const so = await createSalesOrder(
+    companyId,
+    userId,
+    role,
+    {
+      customerId: input.customerId,
+      customerName,
+      orderDate: parseDateOnlyToDate(todayDateOnly()),
+      expectedDelivery: deliveryDate,
+      notes,
+      lines: soLines.map((l) => ({
+        resourceId: l.resourceId,
+        quantity: l.quantity,
+        unit: l.unit,
+        rate: l.rate,
+        gstRate: l.gstRate,
+      })),
+    } as CreateSalesOrderInput,
+    { initialStatus: 'CONFIRMED' },
+  );
+
+  let invoiceId: string | null = null;
+  try {
+    const invoice = await createInvoice(companyId, userId, role, {
+      projectId,
+      invoiceNumber: undefined,
+      customerId: input.customerId,
+      salesOrderId: so.id,
+      clientName: customerName,
+      clientGstin: customerGstin,
+      clientState: company.state ?? undefined,
+      clientPhone: customerPhone,
+      clientAddress: customerAddress,
+      invoiceDate: deliveryDate,
+      dueDate: deliveryDate,
+      gstRate: taxMode === 'NON_GST' ? 0 : (soLines[0]?.gstRate ?? 0),
+      taxMode,
+      cgstRate: taxMode === 'GST' ? input.cgstRate : null,
+      sgstRate: taxMode === 'GST' ? input.sgstRate : null,
+      tdsEnabled: false,
+      tdsRate: 0,
+      invoiceType: 'STANDARD',
+      retentionPct: 0,
+      notes: `Scheduled delivery ${input.deliveryDate}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ''}`,
+      lineItems: soLines.map((l) => ({
+        resourceId: l.resourceId,
+        description: l.name,
+        quantity: l.quantity,
+        unit: l.unit,
+        rate: l.rate,
+        gstRate: l.gstRate,
+        hsnSacCode: l.hsnSacCode,
+      })),
+    } as never);
+    invoiceId = invoice.id;
+    const invoiceTotal = Number(invoice.total);
+
+    // Keep SO totals identical to the invoice (invoice service owns GST maths).
+    await prisma.salesOrder.update({
+      where: { id: so.id },
+      data: {
+        subtotal: Number(invoice.subtotal),
+        gstAmount: Number(invoice.gstAmount),
+        total: invoiceTotal,
+      },
+    });
+
+    const advance = round2(input.advanceAmount ?? 0);
+    let advancePaid = 0;
+    if (advance > 0) {
+      if (advance > invoiceTotal + 0.001) {
+        throw ApiError.badRequest(
+          `Advance Rs ${advance.toFixed(2)} cannot exceed the order total Rs ${invoiceTotal.toFixed(2)}`,
+        );
+      }
+      // recordPayment rejects DRAFT invoices: issue the invoice, then collect.
+      const access = { userId, role: role as Role };
+      await sendInvoice(companyId, invoice.id, access);
+      await recordPayment(
+        companyId,
+        userId,
+        invoice.id,
+        {
+          amount: advance,
+          method: input.advanceMethod ?? 'CASH',
+          paymentDate: new Date(),
+          reference: `Advance ${so.soNumber}`,
+        },
+        access,
+      );
+      advancePaid = advance;
+    }
+
+    const full = await prisma.salesOrder.findFirstOrThrow({
+      where: { id: so.id },
+      include: scheduleInclude,
+    });
+    return {
+      ...serializeScheduledOrder(full, todayDateOnly()),
+      advancePaid,
+      balanceDue: round2(Math.max(0, invoiceTotal - advancePaid)),
+    };
+  } catch (err) {
+    await rollbackScheduledSale(so.id, invoiceId);
+    throw err;
+  }
+}
+
+/** Scheduled orders with a delivery date inside [from, to] (inclusive, YYYY-MM-DD). */
+export async function listScheduledOrders(
+  companyId: string,
+  userId: string,
+  role: string,
+  range: { from: string; to: string },
+) {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  if (range.to < range.from) throw ApiError.badRequest('"to" must be on or after "from"');
+  const rows = await prisma.salesOrder.findMany({
+    where: {
+      companyId,
+      projectId,
+      status: { in: ['CONFIRMED', 'DELIVERED', 'INVOICED'] },
+      expectedDelivery: { gte: parseDateOnlyToDate(range.from), lte: parseDateOnlyToDate(range.to) },
+    },
+    include: scheduleInclude,
+    orderBy: [{ expectedDelivery: 'asc' }, { createdAt: 'asc' }],
+    take: 500,
+  });
+  const today = todayDateOnly();
+  return { today, orders: rows.map((r) => serializeScheduledOrder(r, today)) };
+}
+
+/** Pending deliveries: overdue first, then today and later. For the dashboard. */
+export async function getUpcomingDeliveries(
+  companyId: string,
+  userId: string,
+  role: string,
+  limit = 30,
+) {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  const today = todayDateOnly();
+  const todayDate = parseDateOnlyToDate(today);
+  const base = {
+    companyId,
+    projectId,
+    status: 'CONFIRMED' as const,
+    expectedDelivery: { not: null },
+  };
+  const [rows, totalCount, overdueCount] = await Promise.all([
+    prisma.salesOrder.findMany({
+      where: base,
+      include: scheduleInclude,
+      orderBy: [{ expectedDelivery: 'asc' }, { createdAt: 'asc' }],
+      take: Math.min(Math.max(limit, 1), 100),
+    }),
+    prisma.salesOrder.count({ where: base }),
+    prisma.salesOrder.count({ where: { ...base, expectedDelivery: { lt: todayDate } } }),
+  ]);
+  return {
+    today,
+    totalCount,
+    overdueCount,
+    orders: rows.map((r) => serializeScheduledOrder(r, today)),
+  };
+}
+
+/** Undelivered quantity (base units) committed to confirmed orders, per resource. */
+export async function getCommittedQuantities(companyId: string, userId: string, role: string) {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  const lines = await prisma.salesOrderLine.findMany({
+    where: { salesOrder: { companyId, projectId, status: 'CONFIRMED' } },
+    select: { resourceId: true, unit: true, quantity: true, deliveredQty: true },
+  });
+  const factors = await loadUnitFactors(
+    companyId,
+    lines.map((l) => ({ resourceId: l.resourceId, unit: l.unit })),
+  );
+  const committed: Record<string, number> = {};
+  for (const l of lines) {
+    const remaining = Number(l.quantity) - Number(l.deliveredQty);
+    if (remaining <= 0) continue;
+    const factor = factors.get(unitFactorKey(l.resourceId, l.unit)) ?? 1;
+    committed[l.resourceId] = round3(
+      (committed[l.resourceId] ?? 0) + toBaseQty(remaining, factor),
+    );
+  }
+  return { committed };
+}
+
+function round3(n: number) {
+  return Math.round(n * 1000) / 1000;
+}
+
+/**
+ * Delivery day: create + dispatch + deliver a challan for everything still
+ * undelivered. Dispatch moves stock OUT (FEFO) and links the invoice created at
+ * order time (no duplicate invoice).
+ */
+export async function fulfillScheduledOrder(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+  opts?: { locationId?: string },
+) {
+  const so = await getSalesOrder(companyId, userId, role, id);
+  if (so.status !== 'CONFIRMED') {
+    throw ApiError.badRequest('Only confirmed orders can be delivered');
+  }
+
+  const existingDraft = await prisma.deliveryChallan.findFirst({
+    where: { salesOrderId: id, companyId, status: 'DRAFT' },
+    select: { id: true },
+  });
+  let challanId = existingDraft?.id ?? null;
+  let createdHere = false;
+  if (!challanId) {
+    const dc = await createDeliveryChallan(companyId, userId, role, { salesOrderId: id } as never);
+    challanId = dc.id;
+    createdHere = true;
+  }
+
+  let dispatched;
+  try {
+    dispatched = await dispatchDeliveryChallan(companyId, userId, role, challanId, {
+      locationId: opts?.locationId,
+    });
+  } catch (err) {
+    // Don't leave a stray draft challan behind when stock is short.
+    if (createdHere) {
+      await prisma.deliveryChallan.delete({ where: { id: challanId } }).catch(() => undefined);
+    }
+    throw err;
+  }
+  await deliverDeliveryChallan(companyId, userId, role, challanId);
+  return {
+    salesOrderId: id,
+    challanId,
+    invoiceId: dispatched.draftInvoiceId ?? null,
+  };
+}
+
+/** Move a scheduled order (and its invoice dates) to a new delivery date. */
+export async function rescheduleSalesOrder(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+  deliveryDate: string,
+) {
+  const so = await getSalesOrder(companyId, userId, role, id);
+  if (so.status !== 'CONFIRMED') {
+    throw ApiError.badRequest('Only confirmed orders can be rescheduled');
+  }
+  if (deliveryDate < todayDateOnly()) {
+    throw ApiError.badRequest('Delivery date cannot be in the past');
+  }
+  const date = parseDateOnlyToDate(deliveryDate);
+  await prisma.$transaction(async (tx) => {
+    await tx.salesOrder.update({ where: { id }, data: { expectedDelivery: date } });
+    if (so.notes?.includes(SCHEDULED_SALE_MARKER)) {
+      await tx.invoice.updateMany({
+        where: { companyId, salesOrderId: id },
+        data: { invoiceDate: date, dueDate: date },
+      });
+    }
+  });
+  const full = await prisma.salesOrder.findFirstOrThrow({ where: { id }, include: scheduleInclude });
+  return serializeScheduledOrder(full, todayDateOnly());
+}
+
+/**
+ * Cancel guard for scheduled orders: block when goods already left or an advance
+ * was collected (refund first); otherwise remove the unissued draft invoice.
+ */
+async function releaseScheduledInvoiceForCancel(companyId: string, soId: string) {
+  const [lines, invoices] = await Promise.all([
+    prisma.salesOrderLine.findMany({ where: { salesOrderId: soId }, select: { deliveredQty: true } }),
+    prisma.invoice.findMany({
+      where: { companyId, salesOrderId: soId },
+      select: { id: true, status: true, paidAmount: true, invoiceNumber: true },
+    }),
+  ]);
+  if (lines.some((l) => Number(l.deliveredQty) > 0)) {
+    throw ApiError.badRequest('Goods were already delivered for this order - record a sales return instead.');
+  }
+  for (const inv of invoices) {
+    if (Number(inv.paidAmount) > 0) {
+      throw ApiError.badRequest(
+        `An advance of Rs ${Number(inv.paidAmount).toFixed(2)} was collected on ${inv.invoiceNumber}. Refund it before cancelling this order.`,
+      );
+    }
+  }
+  const draftIds = invoices.filter((i) => i.status === 'DRAFT').map((i) => i.id);
+  if (draftIds.length > 0) {
+    await prisma.invoice.deleteMany({ where: { id: { in: draftIds }, companyId } });
+  }
+}

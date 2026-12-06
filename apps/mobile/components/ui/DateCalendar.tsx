@@ -15,14 +15,36 @@ import {
   toDateOnly,
 } from '@/utils/date-calendar';
 
+export type DateMarker = { count: number; tone?: 'primary' | 'danger' | 'success' };
+
 export type DateCalendarProps = {
   value?: string;
   onSelect: (dateOnly: string) => void;
   minimumDate?: string;
   maximumDate?: string;
+  /** Optional per-day markers (e.g. orders due) shown as a count badge. */
+  markers?: Record<string, DateMarker>;
+  /** Called whenever the visible month changes (also once on mount). */
+  onMonthChange?: (year: number, monthIndex: number) => void;
+  /** Stretch to the container width instead of the fixed 280px picker. */
+  fluid?: boolean;
 };
 
-export function DateCalendar({ value, onSelect, minimumDate, maximumDate }: DateCalendarProps) {
+const MARKER_BG: Record<NonNullable<DateMarker['tone']>, string> = {
+  primary: 'bg-primary',
+  danger: 'bg-danger',
+  success: 'bg-success',
+};
+
+export function DateCalendar({
+  value,
+  onSelect,
+  minimumDate,
+  maximumDate,
+  markers,
+  onMonthChange,
+  fluid = false,
+}: DateCalendarProps) {
   const initial = value ? monthIndexFromDateOnly(value) : monthIndexFromDateOnly(todayDateOnly());
   const [viewYear, setViewYear] = useState(initial.year);
   const [viewMonth, setViewMonth] = useState(initial.monthIndex);
@@ -34,6 +56,11 @@ export function DateCalendar({ value, onSelect, minimumDate, maximumDate }: Date
       setViewMonth(next.monthIndex);
     }
   }, [value]);
+
+  useEffect(() => {
+    onMonthChange?.(viewYear, viewMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewYear, viewMonth]);
 
   const grid = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
   const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleDateString('en-IN', {
@@ -49,7 +76,7 @@ export function DateCalendar({ value, onSelect, minimumDate, maximumDate }: Date
   };
 
   return (
-    <View className="bg-card rounded-xl border border-border p-3 w-[280px]">
+    <View className={`bg-card rounded-xl border border-border p-3 ${fluid ? 'w-full' : 'w-[280px]'}`}>
       <View className="flex-row items-center justify-between mb-3">
         <Pressable
           onPress={() => shiftMonth(-1)}
@@ -88,6 +115,7 @@ export function DateCalendar({ value, onSelect, minimumDate, maximumDate }: Date
           const selectable = isDateSelectable(dateOnly, minimumDate, maximumDate);
           const selected = value === dateOnly;
           const isToday = dateOnly === today;
+          const marker = markers?.[dateOnly];
 
           return (
             <Pressable
@@ -114,6 +142,19 @@ export function DateCalendar({ value, onSelect, minimumDate, maximumDate }: Date
                 >
                   {day}
                 </Text>
+                {marker && marker.count > 0 ? (
+                  <View
+                    className={`mt-0.5 min-w-[16px] h-[14px] px-1 rounded-full items-center justify-center ${
+                      selected ? 'bg-white' : MARKER_BG[marker.tone ?? 'primary']
+                    }`}
+                  >
+                    <Text
+                      className={`text-[9px] font-bold ${selected ? 'text-primary' : 'text-white'}`}
+                    >
+                      {marker.count > 9 ? '9+' : marker.count}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             </Pressable>
           );

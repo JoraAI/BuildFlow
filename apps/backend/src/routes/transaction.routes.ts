@@ -12,6 +12,9 @@ import { requireInventoryFeature } from '../middleware/module-gate';
 import { idSchema } from '@buildflow/shared';
 import {
   createSalesOrderSchema,
+  createScheduledSaleSchema,
+  rescheduleSalesOrderSchema,
+  salesOrderScheduleQuerySchema,
   salesOrderActionSchema,
   createDeliveryChallanSchema,
   createInvoiceFromSalesOrderSchema,
@@ -35,6 +38,23 @@ const idParams = z.object({ id: idSchema });
 // Sales orders
 transactionRouter.get('/sales-orders', transactionController.listSalesOrders);
 transactionRouter.post('/sales-orders', canManage, validate({ body: createSalesOrderSchema }), transactionController.createSalesOrder);
+// Scheduled deliveries (checkout "delivery later") - static paths BEFORE /:id.
+transactionRouter.post('/sales-orders/scheduled', canManage, validate({ body: createScheduledSaleSchema }), transactionController.createScheduledSale);
+transactionRouter.get('/sales-orders/schedule', validate({ query: salesOrderScheduleQuerySchema }), transactionController.listScheduledOrders);
+transactionRouter.get('/sales-orders/schedule/upcoming', transactionController.getUpcomingDeliveries);
+transactionRouter.get('/sales-orders/schedule/committed', transactionController.getCommittedQuantities);
+transactionRouter.post(
+  '/sales-orders/:id/fulfill',
+  canManage,
+  validate({ params: idParams, body: z.object({ locationId: z.string().uuid().optional() }) }),
+  transactionController.fulfillScheduledOrder,
+);
+transactionRouter.patch(
+  '/sales-orders/:id/delivery-date',
+  canManage,
+  validate({ params: idParams, body: rescheduleSalesOrderSchema }),
+  transactionController.rescheduleSalesOrder,
+);
 transactionRouter.get('/sales-orders/:id', validate({ params: idParams }), transactionController.getSalesOrder);
 transactionRouter.post('/sales-orders/:id/action', canManage, validate({ params: idParams, body: salesOrderActionSchema }), transactionController.updateSalesOrderStatus);
 transactionRouter.post('/sales-orders/:id/invoice', canManage, validate({ params: idParams, body: createInvoiceFromSalesOrderSchema }), transactionController.createInvoiceFromSalesOrder);

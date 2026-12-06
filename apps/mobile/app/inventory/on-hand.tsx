@@ -25,8 +25,10 @@ import { CheckoutCart } from '@/components/inventory/CheckoutCart';
 import {
   inventoryInvoiceDetailHref,
   inventoryMaterialsHref,
+  inventorySalesHref,
   inventoryStockItemHref,
 } from '@/utils/navigation-paths';
+import { useCreateScheduledSale } from '@/services/sales.queries';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { useWarehouses, useBarcodeLookup, type Warehouse } from '@/services/warehouse.queries';
 import DashboardCards, { KiranaKpiCards } from '@/components/inventory/DashboardCards';
@@ -210,6 +212,7 @@ export default function InventoryStockScreen() {
   }, [barcodeQuery, barcodeLookup.isError]);
 
   const issueStock = useIssueStock(projectId);
+  const createScheduledSale = useCreateScheduledSale();
   const adjustStock = useAdjustStock();
   const importOpening = useImportOpeningStock();
   const [adjustRow, setAdjustRow] = useState<StockSummaryRow | null>(null);
@@ -263,7 +266,17 @@ export default function InventoryStockScreen() {
     taxMode?: 'GST' | 'NON_GST';
     cgstRate?: number | null;
     sgstRate?: number | null;
+    /** "Delivery will be later": schedule an order instead of issuing stock now. */
+    delivery?: {
+      date: string;
+      advanceAmount?: number;
+      advanceMethod?: 'CASH' | 'UPI' | 'BANK';
+    };
   }) => {
+    if (input.delivery) {
+      await handleScheduledSale({ ...input, delivery: input.delivery });
+      return;
+    }
     const prevBalances = new Map<string, number>();
     for (const l of input.lines) {
       const row = (summary ?? []).find((r: StockSummaryRow) => r.resourceId === l.resourceId);
@@ -327,6 +340,48 @@ export default function InventoryStockScreen() {
       throw e;
     } finally {
       setBuffering(false);
+    }
+  };
+  // Checkout with "Delivery will be later": no stock moves now; an order + invoice
+  // are created for the chosen day and show up on Sales > Schedule.
+  const handleScheduledSale = async (input: {
+    lines: Array<{ resourceId: string; quantity: number; unit?: string; unitPrice?: number }>;
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerAddress?: string;
+    notes?: string;
+    taxMode?: 'GST' | 'NON_GST';
+    cgstRate?: number | null;
+    sgstRate?: number | null;
+    delivery: { date: string; advanceAmount?: number; advanceMethod?: 'CASH' | 'UPI' | 'BANK' };
+  }) => {
+    try {
+      const result = await createScheduledSale.mutateAsync({
+        lines: input.lines,
+        customerId: input.customerId,
+        customerName: input.customerName,
+        customerPhone: input.customerPhone,
+        customerAddress: input.customerAddress,
+        notes: input.notes,
+        taxMode: input.taxMode,
+        cgstRate: input.cgstRate,
+        sgstRate: input.sgstRate,
+        deliveryDate: input.delivery.date,
+        advanceAmount: input.delivery.advanceAmount,
+        advanceMethod: input.delivery.advanceMethod,
+      });
+      toast.success(
+        `Order ${result.soNumber} scheduled for ${result.expectedDelivery ?? input.delivery.date}` +
+          (result.advancePaid > 0 ? ` · advance ₹${result.advancePaid.toFixed(2)} received` : ''),
+      );
+      setIssueOpen(false);
+      setIssueInitialResourceId(null);
+      router.push(
+        inventorySalesHref({ tab: 'schedule', focus: result.expectedDelivery ?? input.delivery.date }) as never,
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not schedule the order');
     }
   };
   const itemPluralLabel = getInventoryLabel('item_plural', labelMode);
@@ -729,7 +784,7 @@ export default function InventoryStockScreen() {
       {posCheckoutEnabled ? (
         <CheckoutCart
           open={issueOpen}
-          submitting={issueStock.isPending || buffering}
+          submitting={issueStock.isPending || buffering || createScheduledSale.isPending}
           rows={summary ?? []}
           itemLabel={itemLabel}
           initialResourceId={issueInitialResourceId}
