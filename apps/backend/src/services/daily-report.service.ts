@@ -10,6 +10,7 @@ import { getProject } from './project.service';
 import { updateTaskProgress } from './task.service';
 import { issueStockForDailyReport } from './procurement.service';
 import { recordBoqMeasurement } from './boq.service';
+import { resolveMaterialRate } from './material-rate.service';
 import {
   buildS3Key,
   getPresignedUploadUrl,
@@ -34,8 +35,204 @@ const reportInclude = {
       boqItem: { select: { id: true, itemCode: true, description: true } },
     },
   },
+  labourLines: {
+    include: {
+      resource: { select: { id: true, name: true, unit: true } },
+      task: { select: { id: true, name: true } },
+      boqItem: { select: { id: true, itemCode: true, description: true } },
+    },
+  },
+  equipmentLines: {
+    include: {
+      resource: { select: { id: true, name: true, unit: true } },
+      task: { select: { id: true, name: true } },
+      boqItem: { select: { id: true, itemCode: true, description: true } },
+    },
+  },
+  subcontractLines: {
+    include: {
+      workOrder: {
+        select: { id: true, woNumber: true, subcontractor: { select: { id: true, name: true } } },
+      },
+    },
+  },
   taskUpdates: { include: { task: { select: { id: true, name: true } } } },
 } as const;
+
+/* ------------------------------------------------------------------ */
+/* Typed line helpers (labour / equipment) + cost snapshots            */
+/* ------------------------------------------------------------------ */
+
+type ReportLineLinks = { taskId?: string; boqItemId?: string };
+
+const HOUR_UNITS = new Set(['hr', 'hrs', 'hour', 'hours', 'h']);
+const isHourUnit = (unit: string) => HOUR_UNITS.has(unit.trim().toLowerCase());
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Server-resolved rate (project override -> BOQ -> estimate -> region -> catalog). Never blocks a report. */
+async function snapshotRate(
+  companyId: string,
+  projectId: string,
+  resourceId: string,
+  boqItemId?: string,
+): Promise<{ rate: number; source: string } | null> {
+  try {
+    const r = await resolveMaterialRate(companyId, projectId, resourceId, { boqItemId });
+    return { rate: r.rate, source: r.source };
+  } catch {
+    return null;
+  }
+}
+
+/** Labour cost quantity in the resource's unit: hour rates use hours, day rates use hours/8 (default 1 day). */
+export function labourCostQuantity(unit: string, workers: number, hours?: number | null): number {
+  if (isHourUnit(unit)) return workers * (hours ?? 8);
+  return workers * (hours ? hours / 8 : 1);
+}
+
+async function assertLinesInProject(projectId: string, lines: ReportLineLinks[], label: string) {
+  for (const l of lines) {
+    if (l.boqItemId) {
+      const boq = await prisma.bOQItem.findFirst({
+        where: { id: l.boqItemId, projectId, isSuperseded: false },
+        select: { id: true },
+      });
+      if (!boq) throw ApiError.badRequest(`${label} links to a BOQ item outside this project (or superseded).`);
+    }
+    if (l.taskId) {
+      const task = await prisma.task.findFirst({ where: { id: l.taskId, projectId }, select: { id: true } });
+      if (!task) throw ApiError.badRequest(`${label} links to a task outside this project.`);
+    }
+  }
+}
+
+/** Validate labour/equipment lines, then build create rows with a rate/cost snapshot. */
+async function prepareTypedLines(
+  companyId: string,
+  projectId: string,
+  labourLines: CreateDailyReportInput['labourLines'],
+  equipmentLines: CreateDailyReportInput['equipmentLines'],
+) {
+  const labour = labourLines ?? [];
+  const equipment = equipmentLines ?? [];
+  await assertLinesInProject(projectId, labour, 'Labour line');
+  await assertLinesInProject(projectId, equipment, 'Equipment line');
+
+  const ids = [
+    ...new Set([
+      ...labour.map((l) => l.resourceId).filter((id): id is string => !!id),
+      ...equipment.map((l) => l.resourceId),
+    ]),
+  ];
+  const resources = ids.length
+    ? await prisma.resource.findMany({
+        where: { id: { in: ids }, companyId },
+        select: { id: true, name: true, unit: true, type: true },
+      })
+    : [];
+  const byId = new Map(resources.map((r) => [r.id, r]));
+
+  const labourRows = [];
+  for (const l of labour) {
+    const res = l.resourceId ? byId.get(l.resourceId) : undefined;
+    if (l.resourceId) {
+      if (!res) throw ApiError.badRequest('Labour line references an unknown resource.');
+      if (res.type !== 'LABOUR') {
+        throw ApiError.badRequest(`${res.name} is a ${res.type.toLowerCase()} resource, not labour.`);
+      }
+    }
+    const snap = res ? await snapshotRate(companyId, projectId, res.id, l.boqItemId) : null;
+    const qty = labourCostQuantity(res?.unit ?? 'day', l.workersCount, l.hours);
+    labourRows.push({
+      resourceId: res?.id ?? null,
+      trade: (l.trade ?? res?.name ?? 'Labour').trim(),
+      workersCount: l.workersCount,
+      hours: l.hours ?? null,
+      rate: snap ? snap.rate : null,
+      amount: snap ? round2(snap.rate * qty) : null,
+      rateSource: snap?.source ?? null,
+      taskId: l.taskId ?? null,
+      boqItemId: l.boqItemId ?? null,
+      notes: l.notes ?? null,
+    });
+  }
+
+  const equipmentRows = [];
+  for (const e of equipment) {
+    const res = byId.get(e.resourceId);
+    if (!res) throw ApiError.badRequest('Equipment line references an unknown resource.');
+    if (res.type !== 'EQUIPMENT') {
+      throw ApiError.badRequest(`${res.name} is a ${res.type.toLowerCase()} resource, not equipment.`);
+    }
+    const snap = await snapshotRate(companyId, projectId, res.id, e.boqItemId);
+    equipmentRows.push({
+      resourceId: res.id,
+      quantity: e.quantity,
+      fuelLitres: e.fuelLitres ?? null,
+      rate: snap ? snap.rate : null,
+      amount: snap ? round2(snap.rate * e.quantity) : null,
+      rateSource: snap?.source ?? null,
+      taskId: e.taskId ?? null,
+      boqItemId: e.boqItemId ?? null,
+      notes: e.notes ?? null,
+    });
+  }
+
+  return { labourRows, equipmentRows };
+}
+
+/** Validate subcontract lines against active work orders on this project; snapshot description/unit. */
+async function prepareSubcontractLines(
+  companyId: string,
+  projectId: string,
+  lines: CreateDailyReportInput['subcontractLines'],
+) {
+  if (!lines?.length) return [];
+  const woIds = [...new Set(lines.map((l) => l.workOrderId))];
+  const wos = await prisma.subcontractWorkOrder.findMany({
+    where: { id: { in: woIds }, projectId, companyId },
+    include: { contractLines: true },
+  });
+  const byId = new Map(wos.map((w) => [w.id, w]));
+
+  return lines.map((l) => {
+    const wo = byId.get(l.workOrderId);
+    if (!wo) throw ApiError.badRequest('Subcontract line references a work order outside this project.');
+    if (wo.status !== 'ACTIVE') {
+      throw ApiError.badRequest(`Work order ${wo.woNumber} is not active - cannot report work against it.`);
+    }
+    const contractLine = l.workOrderLineId ? wo.contractLines.find((c) => c.id === l.workOrderLineId) : undefined;
+    if (l.workOrderLineId && !contractLine) {
+      throw ApiError.badRequest(`Contract line does not belong to work order ${wo.woNumber}.`);
+    }
+    return {
+      workOrderId: wo.id,
+      workOrderLineId: contractLine?.id ?? null,
+      description: (contractLine?.description ?? wo.scope).slice(0, 300),
+      unit: contractLine?.unit ?? l.unit ?? 'Nos',
+      quantity: l.quantity,
+      notes: l.notes ?? null,
+    };
+  });
+}
+
+/** Rate/cost snapshot per material usage (same order as the input). */
+async function snapshotMaterialLines(
+  companyId: string,
+  projectId: string,
+  usages: NonNullable<CreateDailyReportInput['materialUsages']>,
+) {
+  return Promise.all(
+    usages.map(async (m) => {
+      const snap = await snapshotRate(companyId, projectId, m.resourceId, m.boqItemId);
+      return {
+        rate: snap ? snap.rate : null,
+        amount: snap ? round2(snap.rate * m.quantityUsed) : null,
+        rateSource: snap?.source ?? null,
+      };
+    }),
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* List (with optional date filters)                                   */
@@ -146,7 +343,7 @@ export async function createReport(
     throw ApiError.conflict('A daily report already exists for this date');
   }
 
-  const { materialUsages, taskUpdates, deductStock, ...reportFields } = input;
+  const { materialUsages, labourLines, equipmentLines, subcontractLines, taskUpdates, deductStock, ...reportFields } = input;
 
   // Validate BOQ/task links and unit matches before writing so a failed
   // post-commit BOQ measurement cannot leave a report + stock deduct orphaned.
@@ -181,6 +378,14 @@ export async function createReport(
     }
   }
 
+  const typed = await prepareTypedLines(companyId, projectId, labourLines, equipmentLines);
+  const subcontractRows = await prepareSubcontractLines(companyId, projectId, subcontractLines);
+  const materialSnaps = materialUsages?.length
+    ? await snapshotMaterialLines(companyId, projectId, materialUsages)
+    : [];
+  // Default the headcount from labour lines when the supervisor didn't type one.
+  const labourHeadcount = typed.labourRows.reduce((sum, l) => sum + l.workersCount, 0);
+
   let report = await prisma.$transaction(async (tx) => {
     const created = await tx.dailyReport.create({
       data: {
@@ -192,18 +397,24 @@ export async function createReport(
         workDone: reportFields.workDone,
         issues: reportFields.issues,
         photos: [],
-        workersCount: reportFields.workersCount ?? 0,
+        workersCount: reportFields.workersCount ?? labourHeadcount,
         materialUsages: materialUsages?.length
           ? {
-              create: materialUsages.map((m) => ({
+              create: materialUsages.map((m, i) => ({
                 resourceId: m.resourceId,
                 quantityUsed: m.quantityUsed,
                 notes: m.notes,
                 taskId: m.taskId ?? null,
                 boqItemId: m.boqItemId ?? null,
+                rate: materialSnaps[i]?.rate ?? null,
+                amount: materialSnaps[i]?.amount ?? null,
+                rateSource: materialSnaps[i]?.rateSource ?? null,
               })),
             }
           : undefined,
+        labourLines: typed.labourRows.length ? { create: typed.labourRows } : undefined,
+        equipmentLines: typed.equipmentRows.length ? { create: typed.equipmentRows } : undefined,
+        subcontractLines: subcontractRows.length ? { create: subcontractRows } : undefined,
         taskUpdates: taskUpdates?.length
           ? {
               create: taskUpdates.map((t) => ({
@@ -315,7 +526,19 @@ export async function updateReport(
   });
   if (!existing) throw ApiError.notFound('Daily report not found');
 
-  const { materialUsages, ...reportFields } = input;
+  const { materialUsages, labourLines, equipmentLines, subcontractLines, ...reportFields } = input;
+
+  const typed =
+    labourLines !== undefined || equipmentLines !== undefined
+      ? await prepareTypedLines(companyId, existing.projectId, labourLines, equipmentLines)
+      : null;
+  const subcontractRows =
+    subcontractLines !== undefined
+      ? await prepareSubcontractLines(companyId, existing.projectId, subcontractLines)
+      : null;
+  const materialSnaps = materialUsages?.length
+    ? await snapshotMaterialLines(companyId, existing.projectId, materialUsages)
+    : [];
 
   const updated = await prisma.dailyReport.update({
     where: { id: reportId },
@@ -334,14 +557,43 @@ export async function updateReport(
     await prisma.materialUsage.deleteMany({ where: { dailyReportId: reportId } });
     if (materialUsages.length) {
       await prisma.materialUsage.createMany({
-        data: materialUsages.map((m) => ({
+        data: materialUsages.map((m, i) => ({
           dailyReportId: reportId,
           resourceId: m.resourceId,
           quantityUsed: m.quantityUsed,
           notes: m.notes,
           taskId: m.taskId ?? null,
           boqItemId: m.boqItemId ?? null,
+          rate: materialSnaps[i]?.rate ?? null,
+          amount: materialSnaps[i]?.amount ?? null,
+          rateSource: materialSnaps[i]?.rateSource ?? null,
         })),
+      });
+    }
+  }
+
+  // Replace labour / equipment lines when provided (omitted = untouched).
+  if (typed && labourLines !== undefined) {
+    await prisma.dailyReportLabourLine.deleteMany({ where: { dailyReportId: reportId } });
+    if (typed.labourRows.length) {
+      await prisma.dailyReportLabourLine.createMany({
+        data: typed.labourRows.map((r) => ({ ...r, dailyReportId: reportId })),
+      });
+    }
+  }
+  if (subcontractRows) {
+    await prisma.dailyReportSubcontractLine.deleteMany({ where: { dailyReportId: reportId } });
+    if (subcontractRows.length) {
+      await prisma.dailyReportSubcontractLine.createMany({
+        data: subcontractRows.map((r) => ({ ...r, dailyReportId: reportId })),
+      });
+    }
+  }
+  if (typed && equipmentLines !== undefined) {
+    await prisma.dailyReportEquipmentLine.deleteMany({ where: { dailyReportId: reportId } });
+    if (typed.equipmentRows.length) {
+      await prisma.dailyReportEquipmentLine.createMany({
+        data: typed.equipmentRows.map((r) => ({ ...r, dailyReportId: reportId })),
       });
     }
   }
@@ -545,21 +797,62 @@ async function assertMaterialUsageUnitsMatchBoq(
 /* Serializer - normalise Decimals + ISO dates                         */
 /* ------------------------------------------------------------------ */
 
-function serializeReport<T extends { reportDate: Date; materialUsages?: Array<{ quantityUsed: unknown }> }>(
-  r: T,
-): Omit<T, 'reportDate' | 'materialUsages'> & {
-  reportDate: string;
-  materialUsages?: Array<Omit<NonNullable<T['materialUsages']>[number], 'quantityUsed'> & { quantityUsed: number }>;
-} {
-  const { reportDate, materialUsages, ...rest } = r;
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+function serializeReport<T extends { reportDate: Date }>(r: T) {
+  const { reportDate, materialUsages, labourLines, equipmentLines, subcontractLines, ...rest } = r as T & {
+    subcontractLines?: Array<Record<string, unknown>>;
+    materialUsages?: Array<Record<string, unknown>>;
+    labourLines?: Array<Record<string, unknown>>;
+    equipmentLines?: Array<Record<string, unknown>>;
+  };
+
+  const materials = materialUsages?.map((m) => ({
+    ...m,
+    quantityUsed: Number(m.quantityUsed),
+    rate: num(m.rate),
+    amount: num(m.amount),
+  }));
+  const labour = labourLines?.map((l) => ({
+    ...l,
+    hours: num(l.hours),
+    rate: num(l.rate),
+    amount: num(l.amount),
+  }));
+  const equipment = equipmentLines?.map((e) => ({
+    ...e,
+    quantity: Number(e.quantity),
+    fuelLitres: num(e.fuelLitres),
+    rate: num(e.rate),
+    amount: num(e.amount),
+  }));
+
+  const subcontract = subcontractLines?.map((c) => ({ ...c, quantity: Number(c.quantity) }));
+
+  const sum = (rows?: Array<{ amount: number | null }>) =>
+    round2((rows ?? []).reduce((t, x) => t + (x.amount ?? 0), 0));
+  const costSummary = {
+    materials: sum(materials as never),
+    labour: sum(labour as never),
+    equipment: sum(equipment as never),
+    total: 0,
+  };
+  costSummary.total = round2(costSummary.materials + costSummary.labour + costSummary.equipment);
+
   return {
     ...rest,
     reportDate: reportDate.toISOString().slice(0, 10),
-    ...(materialUsages && {
-      materialUsages: materialUsages.map((m) => ({
-        ...m,
-        quantityUsed: Number(m.quantityUsed),
-      })),
-    }),
-  } as never;
+    ...(materials && { materialUsages: materials }),
+    ...(labour && { labourLines: labour }),
+    ...(equipment && { equipmentLines: equipment }),
+    ...(subcontract && { subcontractLines: subcontract }),
+    costSummary,
+  } as Omit<T, 'reportDate' | 'materialUsages'> & {
+    reportDate: string;
+    materialUsages: Array<Record<string, unknown> & { quantityUsed: number; rate: number | null; amount: number | null }>;
+    labourLines: Array<Record<string, unknown>>;
+    equipmentLines: Array<Record<string, unknown>>;
+    subcontractLines: Array<Record<string, unknown>>;
+    costSummary: { materials: number; labour: number; equipment: number; total: number };
+  };
 }

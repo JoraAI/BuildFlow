@@ -78,6 +78,12 @@ export async function gatherCompanyData(companyId: string) {
     prisma.chatMessage.findMany({ where: { companyId } }),
   ]);
 
+  const [dailyReportLabourLines, dailyReportEquipmentLines, dailyReportSubcontractLines] = await Promise.all([
+    prisma.dailyReportLabourLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
+    prisma.dailyReportEquipmentLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
+    prisma.dailyReportSubcontractLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
+  ]);
+
   const [
     customers,
     vendors,
@@ -126,6 +132,9 @@ export async function gatherCompanyData(companyId: string) {
     'journal-entries.json': journalEntries,
     'daily-reports.json': dailyReports,
     'material-usages.json': materialUsages,
+    'daily-report-labour-lines.json': dailyReportLabourLines,
+    'daily-report-equipment-lines.json': dailyReportEquipmentLines,
+    'daily-report-subcontract-lines.json': dailyReportSubcontractLines,
     'notifications.json': notifications,
     'audit-logs.json': auditLogs,
     'chat-messages.json': chatMessages,

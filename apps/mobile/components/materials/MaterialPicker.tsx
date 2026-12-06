@@ -13,7 +13,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/ui';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useMaterials, type Resource, type ResourceKindFilter } from '@/services/estimate.queries';
 import { MaterialThumbnail } from './MaterialThumbnail';
 
 export interface ProjectMaterial {
@@ -26,6 +26,16 @@ export interface ProjectMaterial {
   balance?: number;
 }
 
+export type PickerResourceKind = 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR';
+
+const KIND_CHIPS: Array<{ value: ResourceKindFilter; label: string }> = [
+  { value: 'ALL', label: 'All' },
+  { value: 'MATERIAL', label: 'Material' },
+  { value: 'LABOUR', label: 'Labour' },
+  { value: 'EQUIPMENT', label: 'Equipment' },
+  { value: 'SUBCONTRACTOR', label: 'Subcontract' },
+];
+
 export function MaterialPicker({
   selectedId,
   onSelect,
@@ -37,13 +47,27 @@ export function MaterialPicker({
    * catalog search. Omit to keep the legacy catalog-only behaviour.
    */
   projectMaterials,
+  kinds,
 }: {
   selectedId?: string;
   onSelect: (resource: Resource) => void;
   maxHeight?: number;
   emptyLabel?: string;
   projectMaterials?: ProjectMaterial[];
+  /**
+   * Resource kinds to offer. When set, the picker shows type filter chips and
+   * searches the whole catalog (materials, labour, equipment, subcontract).
+   * Omit for the legacy materials-only picker.
+   */
+  kinds?: PickerResourceKind[];
 }) {
+  const multiKind = !!kinds && kinds.length > 0;
+  const chips = useMemo(
+    () => (multiKind ? KIND_CHIPS.filter((c) => c.value === 'ALL' || kinds!.includes(c.value as PickerResourceKind)) : []),
+    [multiKind, kinds],
+  );
+  const [kind, setKind] = useState<ResourceKindFilter>(multiKind ? 'ALL' : 'MATERIAL');
+  const noun = multiKind ? 'resource' : 'material';
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -53,32 +77,35 @@ export function MaterialPicker({
     return () => clearTimeout(timer);
   }, [search]);
 
+  const hasProjectMaterials = !!projectMaterials && projectMaterials.length > 0;
+  const q = debouncedSearch.toLowerCase();
+  // Picking a specific kind chip reveals the catalog for that kind right away
+  // (e.g. Labour / Equipment rarely live in the "On this project" list).
+  const kindChosen = multiKind && kind !== 'ALL';
+  const showCatalogSection =
+    !hasProjectMaterials || showAll || debouncedSearch.length > 0 || kindChosen;
+
   const { data, isLoading, isFetching } = useMaterials({
     search: debouncedSearch,
     limit: 200,
-    // Only fetch catalog when user is searching or has expanded "all materials".
-    enabled: showAll || debouncedSearch.length > 0,
+    type: kind,
+    // Only fetch catalog when it is visible (searching, expanded, or a kind chosen).
+    enabled: showCatalogSection,
   });
   const catalogMaterials = data?.data ?? [];
   const total = data?.meta.total ?? catalogMaterials.length;
 
-  const hasProjectMaterials = !!projectMaterials && projectMaterials.length > 0;
-  const q = debouncedSearch.toLowerCase();
-
-  // Project section is also filtered by the active search term.
+  // Project section is filtered by the active search term and kind chip.
   const filteredProjectMaterials = useMemo(() => {
     if (!projectMaterials) return [];
-    if (!q) return projectMaterials;
-    return projectMaterials.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        (m.category ?? '').toLowerCase().includes(q),
-    );
-  }, [projectMaterials, q]);
+    return projectMaterials.filter((m) => {
+      if (kind !== 'ALL' && (m.type ?? 'MATERIAL') !== kind) return false;
+      if (!q) return true;
+      return m.name.toLowerCase().includes(q) || (m.category ?? '').toLowerCase().includes(q);
+    });
+  }, [projectMaterials, q, kind]);
 
   const showProjectSection = hasProjectMaterials && filteredProjectMaterials.length > 0;
-  const showCatalogSection =
-    !hasProjectMaterials || showAll || debouncedSearch.length > 0;
 
   const footer = useMemo(() => {
     if (isLoading) return null;
@@ -86,7 +113,7 @@ export function MaterialPicker({
     if (catalogMaterials.length < total && showCatalogSection) {
       return `Showing ${catalogMaterials.length} of ${total} - refine search to find more`;
     }
-    if (showCatalogSection) return `${total} material${total === 1 ? '' : 's'}`;
+    if (showCatalogSection) return `${total} ${noun}${total === 1 ? '' : 's'}`;
     return null;
   }, [emptyLabel, isLoading, catalogMaterials.length, total, showProjectSection, showCatalogSection]);
 
@@ -140,7 +167,30 @@ export function MaterialPicker({
 
   return (
     <View className="gap-2">
-      <SearchBar value={search} onChangeText={setSearch} placeholder="Search materials..." />
+      <SearchBar value={search} onChangeText={setSearch} placeholder={`Search ${noun}s...`} />
+
+      {chips.length > 1 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <View className="flex-row gap-1.5">
+            {chips.map((c) => {
+              const active = kind === c.value;
+              return (
+                <Pressable
+                  key={c.value}
+                  onPress={() => setKind(c.value)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  className={`px-3 py-1.5 rounded-full border ${
+                    active ? 'bg-primary border-primary' : 'bg-card border-border'
+                  }`}
+                >
+                  <Text className={`text-xs font-medium ${active ? 'text-white' : 'text-text'}`}>{c.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ScrollView>
+      ) : null}
 
       {isLoading && showCatalogSection ? (
         <ActivityIndicator className="py-4" />
@@ -159,11 +209,11 @@ export function MaterialPicker({
           {/* Full catalog (secondary) */}
           {showCatalogSection && (
             <View>
-              {hasProjectMaterials && !showAll && debouncedSearch.length === 0 ? null : (
+              {hasProjectMaterials && !showAll && debouncedSearch.length === 0 && !kindChosen ? null : (
                 <>
                   {hasProjectMaterials && (
                     <Text className="text-[10px] font-semibold text-muted uppercase tracking-wide mb-1 mt-1">
-                      All materials
+                      {multiKind ? 'Full catalog' : 'All materials'}
                     </Text>
                   )}
                   {catalogMaterials.length === 0 ? (
@@ -189,13 +239,13 @@ export function MaterialPicker({
         ) : (
           <View className="flex-1" />
         )}
-        {hasProjectMaterials && !showAll && debouncedSearch.length === 0 && (
+        {hasProjectMaterials && !showAll && debouncedSearch.length === 0 && !kindChosen && (
           <Pressable
             onPress={() => setShowAll(true)}
             className="px-2 py-1 rounded bg-surface border border-border"
           >
             <Text className="text-[10px] text-primary font-medium">
-              Browse all materials
+              {multiKind ? 'Browse full catalog' : 'Browse all materials'}
             </Text>
           </Pressable>
         )}

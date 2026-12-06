@@ -20,7 +20,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { Card, Badge, EmptyState, LoadingSkeleton } from '@/components/ui';
 import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { DISMISS, parseReturnTo, navigateAppBack } from '@/utils/navigation';
-import { useReport, useReportPhotos, type ReportListItem } from '@/services/report.queries';
+import {
+  useReport,
+  useReportPhotos,
+  type ReportListItem,
+  type ReportLabourLine,
+  type ReportEquipmentLine,
+  type ReportSubcontractLine,
+} from '@/services/report.queries';
 import { useLaborMusterStore } from '@/stores/labor-muster.store';
 import { usePettyCashEntries, type PettyCashEntry } from '@/services/petty-cash.queries';
 import { downloadReportPdf, reportPaths } from '@/services/report-download';
@@ -333,12 +340,126 @@ export default function ReportDetailScreen() {
                           </Text>
                         )}
                       </View>
+                      <View className="items-end">
+                        <Text className="text-sm text-text">
+                          {m.quantityUsed} {m.resource.unit}
+                        </Text>
+                        {m.amount != null && <Text className="text-xs text-muted">{formatINR(m.amount)}</Text>}
+                      </View>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </View>
+          )}
+
+          {/* Labour */}
+          {(report.labourLines?.length ?? 0) > 0 && (
+            <View className="px-4 pb-3">
+              <Card className="p-4">
+                <Text className="text-sm font-semibold text-text mb-2">Labour</Text>
+                {report.labourLines!.map((l: ReportLabourLine) => (
+                  <View key={l.id} className="py-1.5 border-b border-border">
+                    <View className="flex-row justify-between gap-2">
+                      <View className="flex-1">
+                        <Text className="text-sm text-text">{l.trade}</Text>
+                        <Text className="text-xs text-muted">
+                          {l.workersCount} worker{l.workersCount === 1 ? '' : 's'}
+                          {l.hours != null ? ` · ${l.hours} h each` : ''}
+                        </Text>
+                        {l.task && <Text className="text-xs text-primary mt-0.5">Task: {l.task.name}</Text>}
+                        {l.boqItem && (
+                          <Text className="text-xs text-accent mt-0.5">
+                            BOQ: {l.boqItem.itemCode} - {l.boqItem.description}
+                          </Text>
+                        )}
+                      </View>
+                      {l.amount != null && <Text className="text-sm text-text">{formatINR(l.amount)}</Text>}
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </View>
+          )}
+
+          {/* Equipment */}
+          {(report.equipmentLines?.length ?? 0) > 0 && (
+            <View className="px-4 pb-3">
+              <Card className="p-4">
+                <Text className="text-sm font-semibold text-text mb-2">Equipment</Text>
+                {report.equipmentLines!.map((e: ReportEquipmentLine) => (
+                  <View key={e.id} className="py-1.5 border-b border-border">
+                    <View className="flex-row justify-between gap-2">
+                      <View className="flex-1">
+                        <Text className="text-sm text-text">{e.resource.name}</Text>
+                        <Text className="text-xs text-muted">
+                          {e.quantity} {e.resource.unit}
+                          {e.fuelLitres != null ? ` · ${e.fuelLitres} L fuel` : ''}
+                        </Text>
+                        {e.task && <Text className="text-xs text-primary mt-0.5">Task: {e.task.name}</Text>}
+                        {e.boqItem && (
+                          <Text className="text-xs text-accent mt-0.5">
+                            BOQ: {e.boqItem.itemCode} - {e.boqItem.description}
+                          </Text>
+                        )}
+                      </View>
+                      {e.amount != null && <Text className="text-sm text-text">{formatINR(e.amount)}</Text>}
+                    </View>
+                  </View>
+                ))}
+              </Card>
+            </View>
+          )}
+
+          {/* Subcontract work (reported only - certified via measurement sheets) */}
+          {(report.subcontractLines?.length ?? 0) > 0 && (
+            <View className="px-4 pb-3">
+              <Card className="p-4">
+                <Text className="text-sm font-semibold text-text mb-0.5">Subcontract work</Text>
+                <Text className="text-[11px] text-muted mb-2">
+                  Reported from site; certified quantities come from measurement sheets.
+                </Text>
+                {report.subcontractLines!.map((c: ReportSubcontractLine) => (
+                  <View key={c.id} className="py-1.5 border-b border-border">
+                    <View className="flex-row justify-between gap-2">
+                      <View className="flex-1">
+                        <Text className="text-sm text-text">{c.description}</Text>
+                        <Text className="text-xs text-muted">
+                          {c.workOrder.subcontractor.name} · {c.workOrder.woNumber}
+                        </Text>
+                        {c.notes ? <Text className="text-xs text-muted mt-0.5">{c.notes}</Text> : null}
+                      </View>
                       <Text className="text-sm text-text">
-                        {m.quantityUsed} {m.resource.unit}
+                        {c.quantity} {c.unit}
                       </Text>
                     </View>
                   </View>
                 ))}
+              </Card>
+            </View>
+          )}
+
+          {/* Cost summary (server snapshot) */}
+          {report.costSummary && report.costSummary.total > 0 && (
+            <View className="px-4 pb-3">
+              <Card className="p-4">
+                <Text className="text-sm font-semibold text-text mb-2">Day cost</Text>
+                {([
+                  ['Materials', report.costSummary.materials],
+                  ['Labour', report.costSummary.labour],
+                  ['Equipment', report.costSummary.equipment],
+                ] as const).map(([label, amount]) =>
+                  amount > 0 ? (
+                    <View key={label} className="flex-row justify-between py-0.5">
+                      <Text className="text-xs text-muted">{label}</Text>
+                      <Text className="text-xs text-text">{formatINR(amount)}</Text>
+                    </View>
+                  ) : null,
+                )}
+                <View className="flex-row justify-between pt-1.5 mt-1 border-t border-border">
+                  <Text className="text-sm font-bold text-text">Total</Text>
+                  <Text className="text-sm font-bold text-text">{formatINR(report.costSummary.total)}</Text>
+                </View>
               </Card>
             </View>
           )}

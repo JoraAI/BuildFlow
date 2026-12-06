@@ -538,7 +538,13 @@ export async function reportProjectProgress(companyId: string, projectId: string
 export async function reportDailyReport(companyId: string, reportId: string): Promise<PdfResult> {
   const report = await prisma.dailyReport.findFirstOrThrow({
     where: { id: reportId, project: { companyId } },
-    include: { project: { select: { name: true, code: true } }, materialUsages: { include: { resource: true } } },
+    include: {
+      project: { select: { name: true, code: true } },
+      materialUsages: { include: { resource: true } },
+      labourLines: { include: { resource: { select: { unit: true } } } },
+      equipmentLines: { include: { resource: { select: { name: true, unit: true } } } },
+      subcontractLines: { include: { workOrder: { select: { woNumber: true, subcontractor: { select: { name: true } } } } } },
+    },
   });
   const company = await loadCompanyForPdf(companyId);
   const reporter = await prisma.user.findFirstOrThrow({ where: { id: report.reportedBy }, select: { name: true } });
@@ -588,6 +594,62 @@ export async function reportDailyReport(companyId: string, reportId: string): Pr
       y = tableRow(
         doc,
         [m.resource.name, `${num(m.quantityUsed)} ${m.resource.unit ?? ''}`, m.notes ?? ''],
+        widths,
+        y,
+        i % 2 === 1,
+      );
+    });
+  }
+
+  if (report.labourLines.length > 0) {
+    doc.moveDown(1);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Labour', MARGIN, doc.y);
+    doc.moveDown(0.5);
+    const widths = [190, 70, 70, 100];
+    let y = tableHeaders(doc, ['Trade', 'Workers', 'Hours', 'Cost'], widths, doc.y);
+    report.labourLines.forEach((l, i) => {
+      y = tableRow(
+        doc,
+        [l.trade, `${l.workersCount}`, l.hours != null ? `${num(l.hours)}` : '-', l.amount != null ? inr(num(l.amount)) : '-'],
+        widths,
+        y,
+        i % 2 === 1,
+      );
+    });
+  }
+
+  if (report.equipmentLines.length > 0) {
+    doc.moveDown(1);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Equipment', MARGIN, doc.y);
+    doc.moveDown(0.5);
+    const widths = [190, 90, 70, 100];
+    let y = tableHeaders(doc, ['Equipment', 'Usage', 'Fuel (L)', 'Cost'], widths, doc.y);
+    report.equipmentLines.forEach((e, i) => {
+      y = tableRow(
+        doc,
+        [
+          e.resource.name,
+          `${num(e.quantity)} ${e.resource.unit ?? ''}`,
+          e.fuelLitres != null ? `${num(e.fuelLitres)}` : '-',
+          e.amount != null ? inr(num(e.amount)) : '-',
+        ],
+        widths,
+        y,
+        i % 2 === 1,
+      );
+    });
+  }
+
+  if (report.subcontractLines.length > 0) {
+    doc.moveDown(1);
+    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Subcontract Work Reported', MARGIN, doc.y);
+    doc.moveDown(0.5);
+    const widths = [120, 150, 90, 70];
+    let y = tableHeaders(doc, ['Subcontractor / WO', 'Work', 'Quantity', 'Notes'], widths, doc.y);
+    report.subcontractLines.forEach((c, i) => {
+      y = tableRow(
+        doc,
+        [`${c.workOrder.subcontractor.name} (${c.workOrder.woNumber})`, c.description, `${num(c.quantity)} ${c.unit}`, c.notes ?? ''],
         widths,
         y,
         i % 2 === 1,

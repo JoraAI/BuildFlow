@@ -73,7 +73,10 @@ export async function listBoq(companyId: string, projectId: string) {
     .filter((id): id is string => Boolean(id));
 
   const stockByResource = new Map<string, number>();
-  const catalogByResource = new Map<string, { hsnSacCode: string | null; gstRate: number }>();
+  const catalogByResource = new Map<
+    string,
+    { hsnSacCode: string | null; gstRate: number; type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' }
+  >();
   if (resourceIds.length > 0) {
     const [balances, catalog] = await Promise.all([
       prisma.stockBalance.findMany({
@@ -84,7 +87,7 @@ export async function listBoq(companyId: string, projectId: string) {
       }),
       prisma.resource.findMany({
         where: { id: { in: resourceIds }, companyId },
-        select: { id: true, hsnSacCode: true, gstRate: true },
+        select: { id: true, hsnSacCode: true, gstRate: true, type: true },
       }),
     ]);
     for (const balance of balances) {
@@ -97,6 +100,7 @@ export async function listBoq(companyId: string, projectId: string) {
       catalogByResource.set(r.id, {
         hsnSacCode: r.hsnSacCode?.trim() || null,
         gstRate: Number(r.gstRate) || 0,
+        type: r.type,
       });
     }
   }
@@ -144,6 +148,9 @@ export async function listBoq(companyId: string, projectId: string) {
       // C1: surface catalog HSN/GST for RA create-invoice wiring.
       hsnSacCode: catalog?.hsnSacCode ?? null,
       gstRate: catalog?.gstRate,
+      // Real catalog type of the linked resource (daily-report picker needs it:
+      // BOQ category can differ, e.g. rate-analysis work items tagged MATERIAL).
+      resourceType: catalog?.type,
       stockQty: item.resourceId ? (stockByResource.get(item.resourceId) ?? 0) : undefined,
       subIssuedQty: item.resourceId || linked > 0 ? subIssuedQty : undefined,
     };

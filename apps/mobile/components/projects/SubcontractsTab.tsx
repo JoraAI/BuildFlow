@@ -382,6 +382,16 @@ function MeasurementsPanel({
     return sl ? { qty: sl.balanceQty, unit: sl.unit } : undefined;
   };
 
+  // Proposed quantity: work reported in daily reports that no measurement sheet covers yet.
+  const getLineProposal = (workOrderLineId?: string) => {
+    if (!workOrderLineId || !summary) return undefined;
+    const sl = summary.lines.find((l) => l.id === workOrderLineId);
+    return sl ? { qty: sl.unmeasuredReportedQty ?? 0, unit: sl.unit } : undefined;
+  };
+  // Prefill: the reported-not-measured quantity (capped at the contract balance), else the balance.
+  const suggestedQty = (l: WorkOrderSummary['lines'][number]) =>
+    (l.unmeasuredReportedQty ?? 0) > 0 ? Math.min(l.unmeasuredReportedQty, l.balanceQty) : l.balanceQty;
+
   const subtotal = useMemo(
     () => lines.reduce((s, l) => s + lineAmount(l.quantity, l.rate), 0),
     [lines],
@@ -398,7 +408,7 @@ function MeasurementsPanel({
         .map((l) => ({
           id: Math.random().toString(36).slice(2),
           description: l.description,
-          quantity: String(l.balanceQty),
+          quantity: String(suggestedQty(l)),
           unit: l.unit,
           rate: String(l.rate),
           workOrderLineId: l.id,
@@ -659,6 +669,7 @@ function MeasurementsPanel({
 
         {lines.map((line, idx) => {
           const balance = getLineBalance(line.workOrderLineId);
+          const proposal = getLineProposal(line.workOrderLineId);
           const qtyOverBalance = balance !== undefined && (parseFloat(line.quantity) || 0) > balance.qty;
           return (
           <View key={line.id} className="border border-border rounded-lg p-2 mb-2 gap-1">
@@ -753,6 +764,11 @@ function MeasurementsPanel({
               </>
             )}
             {/* SUB-UX2c: Balance hint for WO-linked lines */}
+            {proposal && proposal.qty > 0 ? (
+              <Text className="text-[10px] text-primary">
+                Reported on site (daily reports), not yet measured: {proposal.qty} {proposal.unit}
+              </Text>
+            ) : null}
             {balance && (
               <Text className={`text-[10px] ${qtyOverBalance ? 'text-warning' : 'text-muted'}`}>
                 Balance: {balance.qty} {balance.unit}
@@ -789,7 +805,7 @@ function MeasurementsPanel({
                     {
                       id: Math.random().toString(36).slice(2),
                       description: l.description,
-                      quantity: String(l.balanceQty),
+                      quantity: String(suggestedQty(l)),
                       unit: l.unit,
                       rate: String(l.rate),
                       workOrderLineId: l.id,
@@ -804,6 +820,11 @@ function MeasurementsPanel({
                 <Text className="text-xs text-muted">
                   Balance: {l.balanceQty} {l.unit} @ {formatINR(l.rate)}
                 </Text>
+                {l.unmeasuredReportedQty > 0 ? (
+                  <Text className="text-[11px] text-primary mt-0.5">
+                    {l.unmeasuredReportedQty} {l.unit} reported on site, not yet measured
+                  </Text>
+                ) : null}
               </Pressable>
             ))
         )}

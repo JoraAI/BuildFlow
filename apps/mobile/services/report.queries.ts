@@ -56,10 +56,54 @@ export interface ReportListItem {
     id: string;
     quantityUsed: number;
     notes: string | null;
+    /** Server-resolved rate/cost snapshot at report time (null for older reports). */
+    rate?: number | null;
+    amount?: number | null;
+    rateSource?: string | null;
     resource: { id: string; name: string; unit: string };
     task?: { id: string; name: string } | null;
     boqItem?: { id: string; itemCode: string; description: string } | null;
   }[];
+  labourLines?: ReportLabourLine[];
+  equipmentLines?: ReportEquipmentLine[];
+  subcontractLines?: ReportSubcontractLine[];
+  costSummary?: { materials: number; labour: number; equipment: number; total: number };
+}
+
+export interface ReportLabourLine {
+  id: string;
+  trade: string;
+  workersCount: number;
+  hours: number | null;
+  rate: number | null;
+  amount: number | null;
+  rateSource: string | null;
+  notes: string | null;
+  resource?: { id: string; name: string; unit: string } | null;
+  task?: { id: string; name: string } | null;
+  boqItem?: { id: string; itemCode: string; description: string } | null;
+}
+
+export interface ReportSubcontractLine {
+  id: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  notes: string | null;
+  workOrder: { id: string; woNumber: string; subcontractor: { id: string; name: string } };
+}
+
+export interface ReportEquipmentLine {
+  id: string;
+  quantity: number;
+  fuelLitres: number | null;
+  rate: number | null;
+  amount: number | null;
+  rateSource: string | null;
+  notes: string | null;
+  resource: { id: string; name: string; unit: string };
+  task?: { id: string; name: string } | null;
+  boqItem?: { id: string; itemCode: string; description: string } | null;
 }
 
 export interface CalendarEntry { id: string; date: string; }
@@ -186,6 +230,8 @@ export function useCreateReport(projectId: string) {
       invalidateProjectSchedule(qc, projectId);
       invalidateProjectBoq(qc, projectId);
       invalidateProjectProcurement(qc, projectId);
+      // Subcontract lines feed the "reported, not yet measured" proposal on work orders.
+      qc.invalidateQueries({ queryKey: ['subcontract'] });
       qc.invalidateQueries({
         queryKey: reportKeys.calendar(projectId, new Date().toISOString().slice(0, 7)),
       });

@@ -55,7 +55,7 @@ import { MaterialPicker, type ProjectMaterial } from '@/components/materials/Mat
 import { type Resource } from '@/services/estimate.queries';
 import { useBoq, type BoqItem } from '@/services/boq.queries';
 import { useCreateReport, useUploadReportPhoto } from '@/services/report.queries';
-import { useStockSummary } from '@/services/expansion.queries';
+import { useStockSummary, useWorkOrders, type WorkOrder } from '@/services/expansion.queries';
 import type { Weather, SiteStatus } from '@buildflow/shared';
 
 interface MaterialRow {
@@ -65,7 +65,12 @@ interface MaterialRow {
   type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR';
   rate: number;
   rateSource?: string;
+  /** Quantity for materials/subcontract/equipment (in `unit`); head-count for labour. */
   quantityUsed: string;
+  /** Labour only: hours worked per worker (optional). */
+  hours?: string;
+  /** Equipment only: fuel consumed in litres (optional). */
+  fuel?: string;
   taskId?: string;
   boqItemId?: string;
   postToBoqMeasurement?: boolean;
@@ -136,6 +141,60 @@ function tasksToOptions(tasks: TaskRow[]): SelectOption[] {
       tone: meta.color === 'neutral' ? 'muted' : meta.color,
     };
   });
+}
+
+/** Subcontract work reported today (field observation; certified via measurement sheets). */
+interface SubcontractRow {
+  key: string;
+  workOrderId: string;
+  workOrderLineId?: string;
+  quantity: string;
+  unit: string;
+  title: string;
+  subtitle: string;
+}
+
+const HOUR_UNITS = ['hr', 'hrs', 'hour', 'hours', 'h'];
+const isHourUnit = (unit: string) => HOUR_UNITS.includes(unit.trim().toLowerCase());
+
+/** Labour cost quantity in the resource's unit (mirrors the server): hour rates use hours, day rates use hours/8. */
+function labourCostQty(unit: string, workers: number, hours?: number): number {
+  if (isHourUnit(unit)) return workers * (hours ?? 8);
+  return workers * (hours ? hours / 8 : 1);
+}
+
+/** Estimated cost of a row from the client-resolved rate (server snapshots the real one on save). */
+function rowCost(m: MaterialRow): number {
+  const qty = m.quantityUsed ? parseFloat(m.quantityUsed) : 0;
+  if (!qty) return 0;
+  if (m.type === 'LABOUR') {
+    const hours = m.hours ? parseFloat(m.hours) : undefined;
+    return m.rate * labourCostQty(m.unit, qty, hours);
+  }
+  return m.rate * qty;
+}
+
+/** Label for the main numeric input, by resource type / unit. */
+function qtyLabel(m: MaterialRow): string {
+  if (m.type === 'LABOUR') return 'Workers';
+  if (m.type === 'EQUIPMENT') {
+    const u = m.unit.trim().toLowerCase();
+    if (isHourUnit(u)) return 'Hours';
+    if (u === 'day' || u === 'days') return 'Days';
+    if (u === 'trip' || u === 'trips') return 'Trips';
+  }
+  return 'Qty';
+}
+
+const REPORT_RESOURCE_KINDS = ['MATERIAL', 'LABOUR', 'EQUIPMENT', 'SUBCONTRACTOR'] as const;
+/** Kinds offered in the report's resource picker; subcontract work has its own section. */
+const PICKER_KINDS = ['MATERIAL', 'LABOUR', 'EQUIPMENT'] as const;
+
+/** Resource type for a BOQ-linked entry: catalog type first, then BOQ category. */
+function boqResourceType(b: BoqItem): MaterialRow['type'] {
+  if (b.resourceType) return b.resourceType;
+  const cat = (b.category ?? '').split('/')[0];
+  return (REPORT_RESOURCE_KINDS as readonly string[]).includes(cat) ? (cat as MaterialRow['type']) : 'MATERIAL';
 }
 
 const RESOURCE_TYPE_LABELS: Record<string, string> = {
@@ -215,6 +274,7 @@ export default function CreateReportScreen() {
 
   // Step 3
   const [materials, setMaterials] = useState<MaterialRow[]>([]);
+  const [subRows, setSubRows] = useState<SubcontractRow[]>([]);
   const [deductStock, setDeductStock] = useState(true);
 
   // Step 4
@@ -331,8 +391,58 @@ export default function CreateReportScreen() {
       return;
     }
 
-    const usageLines = materials
-      .filter((m) => m.quantityUsed && parseFloat(m.quantityUsed) > 0)
+    const filled = materials.filter((m) => m.quantityUsed && parseFloat(m.quantityUsed) > 0);
+
+    for (const m of filled) {
+      if (m.type === 'LABOUR') {
+        const n = parseFloat(m.quantityUsed);
+        if (!Number.isInteger(n)) {
+          const msg = `${m.resourceName}: workers must be a whole number.`;
+          setFormError(msg);
+          await alertAsync('Check labour', msg);
+          return;
+        }
+        const h = m.hours ? parseFloat(m.hours) : undefined;
+        if (h !== undefined && (!(h > 0) || h > 24)) {
+          const msg = `${m.resourceName}: hours per worker must be between 0 and 24.`;
+          setFormError(msg);
+          await alertAsync('Check labour', msg);
+          return;
+        }
+      }
+    }
+
+    // Typed sections: labour and equipment are their own lines (cost/hours, no
+    // stock); materials and subcontract quantities stay in material usages.
+    const labourLines = filled
+      .filter((m) => m.type === 'LABOUR')
+      .map((m) => ({
+        resourceId: m.resourceId,
+        workersCount: Math.round(parseFloat(m.quantityUsed)),
+        hours: m.hours && parseFloat(m.hours) > 0 ? parseFloat(m.hours) : undefined,
+        taskId: m.taskId,
+        boqItemId: m.boqItemId,
+      }));
+    const equipmentLines = filled
+      .filter((m) => m.type === 'EQUIPMENT')
+      .map((m) => ({
+        resourceId: m.resourceId,
+        quantity: parseFloat(m.quantityUsed),
+        fuelLitres: m.fuel && parseFloat(m.fuel) > 0 ? parseFloat(m.fuel) : undefined,
+        taskId: m.taskId,
+        boqItemId: m.boqItemId,
+      }));
+
+    const subcontractLines = subRows
+      .filter((r) => r.quantity && parseFloat(r.quantity) > 0)
+      .map((r) => ({
+        workOrderId: r.workOrderId,
+        workOrderLineId: r.workOrderLineId,
+        quantity: parseFloat(r.quantity),
+      }));
+
+    const usageLines = filled
+      .filter((m) => m.type !== 'LABOUR' && m.type !== 'EQUIPMENT')
       .map((m) => ({
         resourceId: m.resourceId,
         quantityUsed: parseFloat(m.quantityUsed),
@@ -381,6 +491,9 @@ export default function CreateReportScreen() {
           })),
         deductStock,
         materialUsages: usageLines.length ? usageLines : undefined,
+        labourLines: labourLines.length ? labourLines : undefined,
+        equipmentLines: equipmentLines.length ? equipmentLines : undefined,
+        subcontractLines: subcontractLines.length ? subcontractLines : undefined,
       });
 
       let photoUploadFailures = 0;
@@ -828,6 +941,8 @@ export default function CreateReportScreen() {
                 projectId={projectId}
                 materials={materials}
                 setMaterials={setMaterials}
+                subRows={subRows}
+                setSubRows={setSubRows}
                 tasks={projectTasks ?? []}
                 boqItems={projectBoq?.items ?? []}
                 deductStock={deductStock}
@@ -900,11 +1015,16 @@ export default function CreateReportScreen() {
                     <View className="flex-row items-center gap-1 bg-surface-dark px-2.5 py-1 rounded-md border border-border">
                       <Text className="text-xs text-text font-medium">👥 {workersCount || '0'} Workers</Text>
                     </View>
-                    {materials.length > 0 && (
-                      <View className="flex-row items-center gap-1 bg-surface-dark px-2.5 py-1 rounded-md border border-border">
-                        <Text className="text-xs text-text font-medium">📦 {materials.length} Materials</Text>
-                      </View>
-                    )}
+                    {(['MATERIAL', 'LABOUR', 'EQUIPMENT', 'SUBCONTRACTOR'] as const).map((t) => {
+                      const n = materials.filter((m) => m.type === t).length;
+                      if (n === 0) return null;
+                      const label = { MATERIAL: '📦 Materials', LABOUR: '👷 Labour', EQUIPMENT: '🚜 Equipment', SUBCONTRACTOR: '🤝 Subcontract' }[t];
+                      return (
+                        <View key={t} className="flex-row items-center gap-1 bg-surface-dark px-2.5 py-1 rounded-md border border-border">
+                          <Text className="text-xs text-text font-medium">{label} · {n}</Text>
+                        </View>
+                      );
+                    })}
                   </View>
                 </Card>
               </View>
@@ -956,6 +1076,8 @@ function MaterialsStep({
   projectId,
   materials,
   setMaterials,
+  subRows,
+  setSubRows,
   tasks,
   boqItems,
   deductStock,
@@ -965,6 +1087,8 @@ function MaterialsStep({
   projectId: string;
   materials: MaterialRow[];
   setMaterials: React.Dispatch<React.SetStateAction<MaterialRow[]>>;
+  subRows: SubcontractRow[];
+  setSubRows: React.Dispatch<React.SetStateAction<SubcontractRow[]>>;
   tasks: TaskRow[];
   boqItems: BoqItem[];
   deductStock: boolean;
@@ -995,12 +1119,14 @@ function MaterialsStep({
       });
     }
     for (const b of boqItems) {
-      if (b.resourceId && !map.has(b.resourceId)) {
+      if (b.resourceId && !map.has(b.resourceId) && boqResourceType(b) !== 'SUBCONTRACTOR') {
         map.set(b.resourceId, {
           id: b.resourceId,
           name: b.description || b.itemCode,
           unit: b.unit,
-          type: 'MATERIAL',
+          // Real catalog type: a BOQ-linked equipment/labour/subcontract resource
+          // must not be shown (or stock-checked) as a material.
+          type: boqResourceType(b),
           category: b.section,
         });
       }
@@ -1058,6 +1184,12 @@ function MaterialsStep({
     );
   };
 
+  const updateExtra = (resourceId: string, field: 'hours' | 'fuel', value: string) => {
+    setMaterials((prev) =>
+      prev.map((m) => (m.resourceId === resourceId ? { ...m, [field]: value } : m)),
+    );
+  };
+
   const updateLink = (
     resourceId: string,
     field: 'taskId' | 'boqItemId',
@@ -1109,9 +1241,10 @@ function MaterialsStep({
         {showPicker && (
           <View className="mb-3 border border-border rounded-md overflow-hidden p-3">
             <Text className="text-xs font-semibold text-muted mb-2">
-              Tap a resource to add it, then enter quantity. Materials, labour, equipment & subcontractors are all supported.
+              Tap a resource to add it, then enter quantity or hours. Only materials deduct site stock; labour and equipment are logged for cost. Subcontract work is added below.
             </Text>
             <MaterialPicker
+              kinds={[...PICKER_KINDS]}
               projectMaterials={projectMaterials}
               onSelect={(r) => {
                 void addMaterial(r);
@@ -1123,7 +1256,7 @@ function MaterialsStep({
 
         {materials.length === 0 ? (
           <Text className="text-xs text-muted">
-            No resources added. Tap "+ Add resource" to pick materials, labour, equipment or subcontractors.
+            No resources added. Tap "+ Add resource" to pick materials, labour or equipment.
           </Text>
         ) : (
           materials.map((m) => {
@@ -1159,16 +1292,16 @@ function MaterialsStep({
 
                   <View className="items-end">
                     <Text className="text-[10px] text-muted mb-0.5 uppercase tracking-wide">
-                      Qty
+                      {qtyLabel(m)}
                     </Text>
                     <TextInput
                       ref={(el) => {
                         qtyRefs.current[m.resourceId] = el;
                       }}
                       value={m.quantityUsed}
-                      onChangeText={(v) => updateQty(m.resourceId, v.replace(/[^0-9.]/g, ''))}
+                      onChangeText={(v) => updateQty(m.resourceId, v.replace(m.type === 'LABOUR' ? /[^0-9]/g : /[^0-9.]/g, ''))}
                       placeholder="0"
-                      keyboardType="decimal-pad"
+                      keyboardType={m.type === 'LABOUR' ? 'number-pad' : 'decimal-pad'}
                       selectTextOnFocus
                       className="w-24 border border-primary/40 rounded-md px-2 py-1.5 text-text text-center bg-white"
                     />
@@ -1177,7 +1310,7 @@ function MaterialsStep({
                   {m.quantityUsed ? (
                     <View className="w-16 items-end">
                       <Text className="text-xs text-muted text-right">
-                        Rs {(parseFloat(m.quantityUsed) * m.rate).toFixed(0)}
+                        Rs {rowCost(m).toFixed(0)}
                       </Text>
                       {m.rateSource ? (
                         <Text className="text-[9px] text-primary text-right">{m.rateSource}</Text>
@@ -1195,6 +1328,32 @@ function MaterialsStep({
                     <Text className="text-danger text-base font-bold">×</Text>
                   </Pressable>
                 </View>
+
+                {m.type === 'LABOUR' || m.type === 'EQUIPMENT' ? (
+                  <View className="flex-row items-center gap-2 mt-2">
+                    <Text className="text-[10px] text-muted uppercase tracking-wide">
+                      {m.type === 'LABOUR' ? 'Hours / worker' : 'Fuel (L)'}
+                    </Text>
+                    <TextInput
+                      value={m.type === 'LABOUR' ? m.hours ?? '' : m.fuel ?? ''}
+                      onChangeText={(v) =>
+                        updateExtra(m.resourceId, m.type === 'LABOUR' ? 'hours' : 'fuel', v.replace(/[^0-9.]/g, ''))
+                      }
+                      placeholder={m.type === 'LABOUR' ? '8' : '0'}
+                      keyboardType="decimal-pad"
+                      selectTextOnFocus
+                      accessibilityLabel={m.type === 'LABOUR' ? `Hours per worker for ${m.resourceName}` : `Fuel litres for ${m.resourceName}`}
+                      className="w-20 border border-border rounded-md px-2 py-1 text-text text-center bg-white"
+                    />
+                    <Text className="text-[10px] text-muted flex-1">
+                      {m.type === 'LABOUR'
+                        ? isHourUnit(m.unit)
+                          ? 'Optional - defaults to 8 h'
+                          : 'Optional - part-day cost = hours / 8'
+                        : 'Optional'}
+                    </Text>
+                  </View>
+                ) : null}
 
                 {/* Link row: task + BOQ dropdowns (responsive) */}
                 {(tasks.length > 0 || boqItems.length > 0) && (
@@ -1265,15 +1424,131 @@ function MaterialsStep({
         {materials.some((m) => m.quantityUsed) && (
           <Text className="text-sm font-semibold text-text mt-2">
             Est. Cost: Rs{' '}
-            {materials
-              .reduce(
-                (sum, m) => sum + (m.quantityUsed ? parseFloat(m.quantityUsed) * m.rate : 0),
-                0,
-              )
-              .toFixed(0)}
+            {materials.reduce((sum, m) => sum + rowCost(m), 0).toFixed(0)}
           </Text>
         )}
       </Card>
+
+      <SubcontractWorkCard projectId={projectId} rows={subRows} setRows={setSubRows} />
     </View>
+  );
+}
+
+/**
+ * Subcontract work done today, against an active work order (and contract line).
+ * A field observation only: it never changes BOQ progress or certified quantity;
+ * the quantity is proposed when a measurement sheet is created.
+ */
+function SubcontractWorkCard({
+  projectId,
+  rows,
+  setRows,
+}: {
+  projectId: string;
+  rows: SubcontractRow[];
+  setRows: React.Dispatch<React.SetStateAction<SubcontractRow[]>>;
+}) {
+  const { data: workOrders } = useWorkOrders(projectId);
+  const active: WorkOrder[] = (workOrders ?? []).filter((w: WorkOrder) => w.status === 'ACTIVE');
+
+  const options = useMemo<SelectOption[]>(
+    () =>
+      active.flatMap((w: WorkOrder) => {
+        const lines = w.contractLines ?? [];
+        const sub = `${w.woNumber} · ${w.subcontractor.name}`;
+        if (lines.length === 0) {
+          return [{ value: `${w.id}|`, title: w.scope, subtitle: sub, groupKey: w.woNumber }];
+        }
+        return lines.map((l) => ({
+          value: `${w.id}|${l.id}`,
+          title: l.description,
+          subtitle: sub,
+          meta: l.unit,
+          groupKey: w.woNumber,
+        }));
+      }),
+    [active],
+  );
+
+  // Nothing to report against (module off, or no active work orders).
+  if (active.length === 0 && rows.length === 0) return null;
+
+  const addRow = (value: string | undefined) => {
+    if (!value) return;
+    if (rows.some((r) => `${r.workOrderId}|${r.workOrderLineId ?? ''}` === value)) return;
+    const [workOrderId, lineId] = value.split('|');
+    const wo = active.find((w: WorkOrder) => w.id === workOrderId);
+    if (!wo) return;
+    const line = lineId ? (wo.contractLines ?? []).find((l) => l.id === lineId) : undefined;
+    setRows((prev) => [
+      ...prev,
+      {
+        key: value,
+        workOrderId: wo.id,
+        workOrderLineId: line?.id,
+        quantity: '',
+        unit: line?.unit ?? 'Nos',
+        title: line?.description ?? wo.scope,
+        subtitle: `${wo.woNumber} · ${wo.subcontractor.name}`,
+      },
+    ]);
+  };
+
+  return (
+    <Card className="p-4 mt-3">
+      <Text className="text-sm font-semibold text-text">Subcontract work</Text>
+      <Text className="text-xs text-muted mt-0.5 mb-3">
+        Quantity completed today by a subcontractor. This does not certify or bill anything - it is proposed
+        when a measurement sheet is created.
+      </Text>
+
+      {rows.map((r) => (
+        <View key={r.key} className="py-2 border-b border-border flex-row items-center gap-2">
+          <View className="flex-1 min-w-0">
+            <Text className="text-sm font-medium text-text" numberOfLines={2}>{r.title}</Text>
+            <Text className="text-xs text-muted" numberOfLines={1}>{r.subtitle}</Text>
+          </View>
+          <View className="items-end">
+            <Text className="text-[10px] text-muted mb-0.5 uppercase tracking-wide">{r.unit}</Text>
+            <TextInput
+              value={r.quantity}
+              onChangeText={(v) =>
+                setRows((prev) =>
+                  prev.map((x) => (x.key === r.key ? { ...x, quantity: v.replace(/[^0-9.]/g, '') } : x)),
+                )
+              }
+              placeholder="0"
+              keyboardType="decimal-pad"
+              selectTextOnFocus
+              accessibilityLabel={`Quantity done for ${r.title}`}
+              className="w-24 border border-primary/40 rounded-md px-2 py-1.5 text-text text-center bg-white"
+            />
+          </View>
+          <Pressable
+            onPress={() => setRows((prev) => prev.filter((x) => x.key !== r.key))}
+            hitSlop={8}
+            className="w-8 h-8 items-center justify-center rounded-full active:bg-danger/10"
+            accessibilityLabel={`Remove ${r.title}`}
+          >
+            <Text className="text-danger text-base font-bold">×</Text>
+          </Pressable>
+        </View>
+      ))}
+
+      {active.length > 0 ? (
+        <View className="mt-3">
+          <Select
+            label={rows.length ? 'Add another work item' : 'Add subcontract work'}
+            value={undefined}
+            options={options}
+            onChange={addRow}
+            placeholder="Pick work order line"
+            title="Subcontract work"
+            searchPlaceholder="Search work orders…"
+            compact
+          />
+        </View>
+      ) : null}
+    </Card>
   );
 }

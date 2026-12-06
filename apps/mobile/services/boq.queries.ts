@@ -21,6 +21,8 @@ export interface BoqItem {
   hsnSacCode?: string | null;
   /** Catalog GST % when resourceId is linked. */
   gstRate?: number;
+  /** Catalog type of the linked resource (MATERIAL, LABOUR, EQUIPMENT, SUBCONTRACTOR). */
+  resourceType?: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR';
   /** Rate analysis from linked estimate item (for composite BOQ items). */
   rateAnalysisId?: string | null;
   sanctionedQty?: number;

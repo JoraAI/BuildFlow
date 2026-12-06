@@ -13,6 +13,10 @@ import type {
 } from '@buildflow/shared';
 import { StockMovementType } from '@prisma/client';
 
+function round3(n: number) {
+  return Math.round(n * 1000) / 1000;
+}
+
 function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
@@ -49,6 +53,10 @@ export interface WorkOrderSummary {
     certifiedQty: number;
     balanceQty: number;
     boqItemId: string | null;
+    /** Quantity reported in daily reports (field observation, not certified). */
+    reportedQty: number;
+    /** Reported quantity not yet covered by any non-rejected measurement sheet. */
+    unmeasuredReportedQty: number;
   }>;
   variations: Array<{ number: string; title: string; costImpact: number }>;
 }
@@ -67,6 +75,7 @@ export async function getWorkOrderSummary(
     include: {
       contractLines: true,
       measurements: { include: { lines: true } },
+      reportLines: { select: { workOrderLineId: true, quantity: true } },
       bills: true,
       materialIssues: true,
       linkedChangeOrders: {
@@ -110,8 +119,28 @@ export async function getWorkOrderSummary(
     }
   }
 
+  // Quantity already on a measurement sheet in any live state (draft/submitted/approved).
+  const measuredByLine = new Map<string, number>();
+  for (const m of wo.measurements.filter((x) => x.status !== 'REJECTED')) {
+    for (const line of m.lines) {
+      if (line.workOrderLineId) {
+        measuredByLine.set(
+          line.workOrderLineId,
+          (measuredByLine.get(line.workOrderLineId) ?? 0) + num(line.quantity),
+        );
+      }
+    }
+  }
+  const reportedByLine = new Map<string, number>();
+  for (const r of wo.reportLines) {
+    if (r.workOrderLineId) {
+      reportedByLine.set(r.workOrderLineId, (reportedByLine.get(r.workOrderLineId) ?? 0) + num(r.quantity));
+    }
+  }
+
   const lines = wo.contractLines.map((cl) => {
     const certifiedQty = certifiedByLine.get(cl.id) ?? 0;
+    const reportedQty = reportedByLine.get(cl.id) ?? 0;
     return {
       id: cl.id,
       description: cl.description,
@@ -122,6 +151,8 @@ export async function getWorkOrderSummary(
       certifiedQty: round2(certifiedQty),
       balanceQty: round2(Math.max(0, num(cl.contractQty) - certifiedQty)),
       boqItemId: cl.boqItemId,
+      reportedQty: round3(reportedQty),
+      unmeasuredReportedQty: round3(Math.max(0, reportedQty - (measuredByLine.get(cl.id) ?? 0))),
     };
   });
 

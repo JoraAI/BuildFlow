@@ -85,7 +85,7 @@ export interface RateAnalysisComponent {
   unit: string;
   rate: number | string;
   amount: number | string;
-  type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'MISC';
+  type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'MISC';
 }
 
 export interface RateAnalysis {
@@ -241,28 +241,46 @@ export interface MaterialsListResult {
   meta: ApiListMeta;
 }
 
+/** Resource kinds the catalog picker can fetch. 'ALL' drops the type filter. */
+export type ResourceKindFilter = 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'ALL';
+
 export const materialKeys = {
   all: ['materials'] as const,
-  list: (params: { search?: string; page?: number; limit?: number }) =>
+  list: (params: { search?: string; page?: number; limit?: number; type?: ResourceKindFilter }) =>
     ['materials', params] as const,
 };
 
-function buildMaterialsPath(params: { search?: string; page?: number; limit?: number }) {
+function buildMaterialsPath(params: {
+  search?: string;
+  page?: number;
+  limit?: number;
+  type?: ResourceKindFilter;
+}) {
   const page = params.page ?? 1;
   const limit = params.limit ?? 200;
+  const type = params.type ?? 'MATERIAL';
   const qs = new URLSearchParams({
-    type: 'MATERIAL',
     page: String(page),
     limit: String(limit),
   });
+  if (type !== 'ALL') qs.set('type', type);
   const search = params.search?.trim();
   if (search) qs.set('search', search);
   return `/resources?${qs}`;
 }
 
 function patchMaterialsCaches(qc: QueryClient, patch: (prev: MaterialsListResult) => MaterialsListResult) {
-  qc.setQueriesData<MaterialsListResult>({ queryKey: materialKeys.all }, (prev: MaterialsListResult | undefined) =>
-    prev ? patch(prev) : prev,
+  // Only material-bearing lists are patched (labour/equipment/subcontract lists
+  // refetch via the invalidateQueries each caller issues right after).
+  qc.setQueriesData<MaterialsListResult>(
+    {
+      queryKey: materialKeys.all,
+      predicate: (q: { queryKey: readonly unknown[] }) => {
+        const t = (q.queryKey[1] as { type?: ResourceKindFilter } | undefined)?.type;
+        return t === undefined || t === 'MATERIAL' || t === 'ALL';
+      },
+    },
+    (prev: MaterialsListResult | undefined) => (prev ? patch(prev) : prev),
   );
 }
 
@@ -271,16 +289,19 @@ export function useMaterials(opts?: {
   page?: number;
   limit?: number;
   enabled?: boolean;
+  /** Defaults to MATERIAL so existing callers keep material-only lists. */
+  type?: ResourceKindFilter;
 }) {
   const page = opts?.page ?? 1;
   const limit = opts?.limit ?? 200;
   const search = opts?.search?.trim() ?? '';
+  const type = opts?.type ?? 'MATERIAL';
 
   return useQuery({
-    queryKey: materialKeys.list({ search, page, limit }),
+    queryKey: materialKeys.list({ search, page, limit, type }),
     queryFn: async () => {
       const { data, meta } = await apiFetchList<Resource>(
-        buildMaterialsPath({ search, page, limit }),
+        buildMaterialsPath({ search, page, limit, type }),
       );
       return { data, meta };
     },
@@ -786,7 +807,7 @@ export function useCreateRateAnalysis() {
         quantityPerUnit: number;
         unit: string;
         rate: number;
-        type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'MISC';
+        type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'MISC';
       }>;
     }) => apiFetch<RateAnalysis>('/rate-analysis', { method: 'POST', body: JSON.stringify(body) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['rate-analysis'] }),
@@ -806,7 +827,7 @@ export function useUpdateRateAnalysis(id: string) {
         quantityPerUnit: number;
         unit: string;
         rate: number;
-        type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'MISC';
+        type: 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'MISC';
       }>;
     }>) => apiFetch<RateAnalysis>(`/rate-analysis/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     onSuccess: () => {

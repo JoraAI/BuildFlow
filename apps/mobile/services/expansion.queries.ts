@@ -287,6 +287,10 @@ export interface WorkOrderSummary {
     certifiedQty: number;
     balanceQty: number;
     boqItemId: string | null;
+    /** Quantity reported in daily reports (field observation, not certified). */
+    reportedQty: number;
+    /** Reported quantity not yet on any live measurement sheet - proposed for the next sheet. */
+    unmeasuredReportedQty: number;
   }>;
   variations: Array<{ number: string; title: string; costImpact: number }>;
 }
