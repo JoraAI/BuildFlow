@@ -10,7 +10,7 @@ import { Button, Input, Select } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectInvoicesList } from '@/components/accounting/InvoiceBillLists';
-import { downloadTallyXml } from '@/services/report-download';
+import { downloadOutstandingXlsx, downloadTallyXml } from '@/services/report-download';
 import { useCreateInvoice } from '@/services/accounting.queries';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useResources } from '@/services/estimate.queries';
@@ -64,7 +64,7 @@ export default function InventoryInvoicesScreen() {
             Checkout opens its invoice directly so you can mark it as sent and record payment.
           </Text>
         </View>
-        <View className={`flex-row gap-2 ${isPhone ? 'mt-2 w-full' : ''}`}>
+        <View className={`flex-row flex-wrap gap-2 ${isPhone ? 'mt-2 w-full' : ''}`}>
           <Button
             label="Export to Tally"
             variant="secondary"
@@ -72,6 +72,17 @@ export default function InventoryInvoicesScreen() {
             onPress={() => {
               if (projectId) void downloadTallyXml(projectId);
             }}
+          />
+          <Button
+            label="Download outstanding"
+            variant="secondary"
+            size="sm"
+            onPress={() =>
+              void downloadOutstandingXlsx('receivable', {
+                status: filters.status,
+                q: filters.debouncedQuery,
+              })
+            }
           />
           <Button label="New invoice" variant="accent" size="sm" onPress={() => setCreateOpen(true)} />
         </View>

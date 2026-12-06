@@ -637,9 +637,11 @@ function CreateIndentModal({
     return [{ title: r.unit, value: r.unit }];
   };
 
-  /** Options for one line exclude materials already picked on other lines. */
+  /** Options for one line: single-unit excludes SKUs already picked; multi-unit allows repeats. */
   const optionsFor = (line: DraftIndentLine) => {
-    const taken = new Set(lines.filter((l) => l.key !== line.key).map((l) => l.resourceId));
+    const taken = multiUnitOn
+      ? new Set<string>()
+      : new Set(lines.filter((l) => l.key !== line.key).map((l) => l.resourceId));
     return resources
       .filter((r) => !taken.has(r.id))
       .map((r) => ({ title: `${r.name} (${r.unit})`, value: r.id }));
@@ -655,7 +657,7 @@ function CreateIndentModal({
         setError(`Choose a ${itemLower} for every line.`);
         return;
       }
-      if (used.has(l.resourceId)) {
+      if (!multiUnitOn && used.has(l.resourceId)) {
         setError(`Each ${itemLower} can appear only once per ${indentLower}.`);
         return;
       }
@@ -729,7 +731,10 @@ function CreateIndentModal({
                     value={line.resourceId || undefined}
                     onChange={(v) => {
                       if (!v) return;
-                      if (lines.some((l) => l.key !== line.key && l.resourceId === v)) {
+                      if (
+                        !multiUnitOn &&
+                        lines.some((l) => l.key !== line.key && l.resourceId === v)
+                      ) {
                         setError(`Each ${itemLabel.toLowerCase()} can appear only once per ${indentLabel.toLowerCase()}.`);
                         return;
                       }
@@ -805,7 +810,10 @@ function CreateIndentModal({
                   value={line.resourceId || undefined}
                   onChange={(v) => {
                     if (!v) return;
-                    if (lines.some((l) => l.key !== line.key && l.resourceId === v)) {
+                    if (
+                      !multiUnitOn &&
+                      lines.some((l) => l.key !== line.key && l.resourceId === v)
+                    ) {
                       setError(`Each ${itemLabel.toLowerCase()} can appear only once per ${indentLabel.toLowerCase()}.`);
                       return;
                     }

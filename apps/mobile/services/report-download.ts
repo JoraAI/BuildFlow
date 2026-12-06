@@ -76,6 +76,53 @@ export async function downloadTallyXml(projectId: string): Promise<void> {
   }
 }
 
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** Outstanding AR/AP Excel (unpaid + partial) with Summary Total pending. */
+export async function downloadOutstandingXlsx(
+  kind: 'receivable' | 'payable',
+  opts?: { status?: string; q?: string },
+): Promise<void> {
+  const params = new URLSearchParams();
+  if (opts?.status && opts.status !== 'ALL') params.set('status', opts.status);
+  if (opts?.q?.trim()) params.set('q', opts.q.trim());
+  const qs = params.toString();
+  const path =
+    kind === 'receivable'
+      ? `/export/outstanding-receivable.xlsx${qs ? `?${qs}` : ''}`
+      : `/export/outstanding-payable.xlsx${qs ? `?${qs}` : ''}`;
+  const filename =
+    kind === 'receivable' ? 'outstanding-receivable.xlsx' : 'outstanding-payable.xlsx';
+  toast.info('Preparing outstanding Excel…');
+  try {
+    const uri = await apiDownload(path, filename, XLSX_MIME);
+    if (uri && (await Sharing.isAvailableAsync())) {
+      try {
+        await Sharing.shareAsync(uri, {
+          mimeType: XLSX_MIME,
+          UTI: 'org.openxmlformats.spreadsheetml.sheet',
+        });
+        toast.success('Outstanding file ready (see Summary for Total pending)');
+      } catch (shareErr) {
+        const msg = shareErr instanceof Error ? shareErr.message : '';
+        if (/cancel|dismiss/i.test(msg)) {
+          toast.success('Outstanding Excel saved on this device');
+          return;
+        }
+        throw shareErr;
+      }
+      return;
+    }
+    toast.success(
+      Platform.OS === 'web'
+        ? 'Outstanding download started (Summary has Total pending)'
+        : 'Outstanding Excel saved (Summary has Total pending)',
+    );
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Could not download outstanding');
+  }
+}
+
 // ── Path helpers (named exports for every report type) ──────────────
 
 export const reportPaths = {

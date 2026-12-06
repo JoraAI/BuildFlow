@@ -10,7 +10,7 @@ import { Button, Input, Select } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectBillsList } from '@/components/accounting/InvoiceBillLists';
-import { downloadTallyXml } from '@/services/report-download';
+import { downloadOutstandingXlsx, downloadTallyXml } from '@/services/report-download';
 import { useCreateBill, type Bill } from '@/services/accounting.queries';
 import { useVendors, type PartyRow } from '@/services/party.queries';
 import { toast, BusyOverlay, useBusy } from '@/components/ui';
@@ -69,6 +69,17 @@ export default function InventoryBillsScreen() {
             onPress={() => {
               if (projectId) void downloadTallyXml(projectId);
             }}
+          />
+          <Button
+            label="Download outstanding"
+            variant="secondary"
+            size="sm"
+            onPress={() =>
+              void downloadOutstandingXlsx('payable', {
+                status: filters.status,
+                q: filters.debouncedQuery,
+              })
+            }
           />
           <Button
             label="Scan invoice"

@@ -481,14 +481,20 @@ export function MultiIssueStockModal({
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
 
   const optionsFor = (line: DraftIssueLine) => {
-    const taken = new Set(lines.filter((l) => l.key !== line.key).map((l) => l.resourceId));
+    // Single-unit: one row per SKU. Multi-unit: same SKU can appear on multiple rows.
+    const taken = multiUnitOn
+      ? new Set<string>()
+      : new Set(lines.filter((l) => l.key !== line.key).map((l) => l.resourceId));
     return issuable
       .filter((r) => !taken.has(r.resourceId))
       .map((r) => ({ title: `${r.name} (${r.balance} ${r.unit})`, value: r.resourceId }));
   };
 
   const applyItem = (lineKey: string, resourceId: string) => {
-    if (lines.some((l) => l.key !== lineKey && l.resourceId === resourceId)) {
+    if (
+      !multiUnitOn &&
+      lines.some((l) => l.key !== lineKey && l.resourceId === resourceId)
+    ) {
       setError(`Each ${itemLower} can be issued only once.`);
       return;
     }
@@ -524,6 +530,7 @@ export function MultiIssueStockModal({
       unitPrice?: number;
       batchCode?: string;
     }> = [];
+    const baseNeedByResource = new Map<string, number>();
     for (const l of lines) {
       if (!l.resourceId) {
         setError(`Choose a ${itemLower} for every line.`);
@@ -537,14 +544,10 @@ export function MultiIssueStockModal({
       }
       const unit = l.unit || row?.unit || '';
       const stockNeed = toBaseQty(qty, factorFor(l.resourceId, unit));
-      if (row && stockNeed > Number(row.balance) + 1e-9) {
-        setError(
-          `Only ${row.balance} ${row.unit} of ${row.name} available` +
-            (stockNeed !== qty ? ` (need ${stockNeed} ${row.unit})` : '') +
-            '.',
-        );
-        return;
-      }
+      baseNeedByResource.set(
+        l.resourceId,
+        (baseNeedByResource.get(l.resourceId) ?? 0) + stockNeed,
+      );
       const price = l.unitPrice === '' ? undefined : Number(l.unitPrice);
       if (price !== undefined && (!Number.isFinite(price) || price < 0)) {
         setError(`Enter a selling price (0 or more) for ${row?.name ?? itemLower}.`);
@@ -568,6 +571,15 @@ export function MultiIssueStockModal({
         ...(price !== undefined ? { unitPrice: price } : {}),
         ...(l.batchCode.trim() ? { batchCode: l.batchCode.trim() } : {}),
       });
+    }
+    for (const [resourceId, stockNeed] of baseNeedByResource) {
+      const row = rowFor(resourceId);
+      if (row && stockNeed > Number(row.balance) + 1e-9) {
+        setError(
+          `Only ${row.balance} ${row.unit} of ${row.name} available (need ${stockNeed} ${row.unit}).`,
+        );
+        return;
+      }
     }
     void onSubmit({
       lines: payload,
@@ -724,7 +736,11 @@ export function MultiIssueStockModal({
                     variant="secondary"
                     size="sm"
                     fullWidth
-                    disabled={submitting || !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId))}
+                    disabled={
+                      submitting ||
+                      (!multiUnitOn &&
+                        !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
+                    }
                     onPress={addLine}
                   />
                 ) : null}
@@ -816,13 +832,20 @@ export function MultiIssueStockModal({
                       variant="secondary"
                       size="sm"
                       fullWidth
-                      disabled={submitting || !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId))}
+                      disabled={
+                        submitting ||
+                        (!multiUnitOn &&
+                          !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
+                      }
                       onPress={addLine}
                     />
                     <Text className="text-[11px] text-muted mt-1 mb-1">
-                      {!issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId))
+                      {!multiUnitOn &&
+                      !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId))
                         ? `All on-hand ${itemLower}s are already on this list.`
-                        : `Add another on-hand ${itemLower} to this same issue.`}
+                        : multiUnitOn
+                          ? `Add another line — same ${itemLower} can use a different unit.`
+                          : `Add another on-hand ${itemLower} to this same issue.`}
                     </Text>
                   </>
                 ) : null}

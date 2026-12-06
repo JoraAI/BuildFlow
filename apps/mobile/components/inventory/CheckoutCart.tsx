@@ -259,26 +259,48 @@ export function CheckoutCart({
     );
   }, [issuable, search]);
 
+  /** Base-unit qty already in the cart for a resource (all rows). */
+  const cartBaseNeedFor = (resourceId: string, extra?: { unit: string; qty: number }) => {
+    let need = 0;
+    for (const l of lines) {
+      if (l.resourceId !== resourceId) continue;
+      const unit = l.unit || rowFor(resourceId)?.unit || '';
+      need += toBaseQty(Number(l.quantity) || 0, factorFor(resourceId, unit));
+    }
+    if (extra) need += toBaseQty(extra.qty, factorFor(resourceId, extra.unit));
+    return need;
+  };
+
   const addItem = (resourceId: string) => {
     const row = rowFor(resourceId);
     const balance = Number(row?.balance ?? 0);
-    const existing = lines.find((l) => l.resourceId === resourceId);
-    if (existing) {
-      const next = (Number(existing.quantity) || 0) + 1;
-      const unit = existing.unit || row?.unit || '';
-      const stockNeed = toBaseQty(next, factorFor(resourceId, unit));
-      if (row && stockNeed > balance + 1e-9) {
-        toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
+    // Single-unit shops: merge into one row and bump qty.
+    // Multi-unit: always append a new row so the same SKU can appear in another unit.
+    if (!multiUnitOn) {
+      const existing = lines.find((l) => l.resourceId === resourceId);
+      if (existing) {
+        const next = (Number(existing.quantity) || 0) + 1;
+        const unit = existing.unit || row?.unit || '';
+        const stockNeed = toBaseQty(next, factorFor(resourceId, unit));
+        if (row && stockNeed > balance + 1e-9) {
+          toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
+          return;
+        }
+        setLines((prev) =>
+          prev.map((l) => (l.key === existing.key ? { ...l, quantity: String(next) } : l)),
+        );
         return;
       }
-      setLines((prev) => prev.map((l) => (l.key === existing.key ? { ...l, quantity: String(next) } : l)));
-      return;
     }
     if (row && balance <= 0) {
       toast.error(`${row.name} is out of stock`);
       return;
     }
     const unit = catalogFor(resourceId)?.unit || row?.unit || '';
+    if (row && cartBaseNeedFor(resourceId, { unit, qty: 1 }) > balance + 1e-9) {
+      toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
+      return;
+    }
     setLines((prev) => [
       ...prev,
       {
@@ -347,7 +369,10 @@ export function CheckoutCart({
     }
     const unit = l.unit || row.unit;
     const balance = Number(row.balance);
-    const stockNeed = toBaseQty(qty, factorFor(l.resourceId, unit));
+    // Multi-unit carts can have several rows of the same SKU — validate summed base qty.
+    const stockNeed = multiUnitOn
+      ? cartBaseNeedFor(l.resourceId)
+      : toBaseQty(qty, factorFor(l.resourceId, unit));
     if (stockNeed > balance + 1e-9) {
       return stockNeed !== qty
         ? `Only ${balance} ${row.unit} in stock (need ${stockNeed} ${row.unit}).`
