@@ -19,6 +19,7 @@ describe('Scheduled deliveries (integration)', () => {
   let token: string;
   let resourceId: string;
   let projectId: string;
+  let companyId: string;
   const suffix = `sd${Date.now().toString().slice(-8)}`;
   const today = todayDateOnly();
   const future = addDays(today, 3);
@@ -43,6 +44,7 @@ describe('Scheduled deliveries (integration)', () => {
       vertical: 'WHOLESALER',
     });
     token = reg.token;
+    companyId = reg.companyId;
     projectId = reg.defaultProjectId;
 
     const item = await authPost(token, '/api/resources', {
@@ -196,7 +198,7 @@ describe('Scheduled deliveries (integration)', () => {
     expect(await stockBalance()).toBeCloseTo(before - 5, 3);
   });
 
-  it('blocks cancel when an advance was collected; cancels an unpaid draft order', async () => {
+  it('cancel needs an answer when an advance exists; cancels an unpaid draft order directly', async () => {
     const blocked = await authPost(token, `${BASE}/${orderAdvance.id}/action`, { action: 'cancel' });
     expect(blocked.status).toBeGreaterThanOrEqual(400);
 
@@ -211,6 +213,86 @@ describe('Scheduled deliveries (integration)', () => {
     expect(ok.status).toBe(200);
     const left = await prisma.invoice.count({ where: { id: fresh.body.data.invoice.id } });
     expect(left).toBe(0);
+  });
+
+  async function advanceOrder(advance: number, method: 'CASH' | 'UPI' = 'UPI') {
+    const res = await authPost(token, `${BASE}/scheduled`, {
+      customerName: `Cancel Adv ${advance}`,
+      customerPhone: '9876500077',
+      deliveryDate: future,
+      taxMode: 'NON_GST',
+      lines: [{ resourceId, quantity: 2, unitPrice: 100 }],
+      advanceAmount: advance,
+      advanceMethod: method,
+    });
+    expect(res.status).toBe(201);
+    return res.body.data as { id: string; soNumber: string; invoice: { id: string } };
+  }
+
+  const cashEntriesFor = async (soNumber: string) =>
+    prisma.inventoryCashBookEntry.findMany({
+      where: { companyId, description: { contains: soNumber } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+  it('cancel with advance: kept (non-refundable) stays as income', async () => {
+    const o = await advanceOrder(60);
+    // The question is mandatory when an advance exists.
+    const noAnswer = await authPost(token, `${BASE}/${o.id}/action`, { action: 'cancel' });
+    expect(noAnswer.status).toBeGreaterThanOrEqual(400);
+    expect((await prisma.salesOrder.findUnique({ where: { id: o.id } }))!.status).toBe('CONFIRMED');
+
+    const res = await authPost(token, `${BASE}/${o.id}/action`, { action: 'cancel', advanceRefunded: false });
+    expect(res.status).toBe(200);
+
+    const so = await prisma.salesOrder.findUnique({ where: { id: o.id } });
+    expect(so!.status).toBe('CANCELLED');
+    expect(so!.notes).toMatch(/advance Rs 60\.00 kept/);
+    expect(await prisma.invoice.count({ where: { id: o.invoice.id } })).toBe(0);
+
+    const entries = await cashEntriesFor(o.soNumber);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.direction).toBe('IN');
+    expect(entries[0]!.entryType).toBe('ADJUSTMENT');
+    expect(entries[0]!.description).toMatch(/kept/);
+
+    const j = await prisma.journalEntry.findFirst({ where: { companyId, reference: o.soNumber } });
+    expect(j!.debitAccount).toBe('Accounts Receivable');
+    expect(j!.creditAccount).toBe('Other Income');
+    expect(Number(j!.amount)).toBeCloseTo(60, 2);
+  });
+
+  it('cancel with advance: refunded records money out and reverses the payment', async () => {
+    const o = await advanceOrder(80);
+    const res = await authPost(token, `${BASE}/${o.id}/action`, {
+      action: 'cancel',
+      advanceRefunded: true,
+      refundMethod: 'CASH',
+    });
+    expect(res.status).toBe(200);
+
+    const so = await prisma.salesOrder.findUnique({ where: { id: o.id } });
+    expect(so!.status).toBe('CANCELLED');
+    expect(so!.notes).toMatch(/advance Rs 80\.00 refunded via CASH/);
+    expect(await prisma.invoice.count({ where: { id: o.invoice.id } })).toBe(0);
+
+    const entries = await cashEntriesFor(o.soNumber);
+    expect(entries).toHaveLength(2);
+    const inE = entries.find((e) => e.direction === 'IN')!;
+    const outE = entries.find((e) => e.direction === 'OUT')!;
+    expect(inE.entryType).toBe('ADJUSTMENT');
+    expect(outE.entryType).toBe('ADJUSTMENT');
+    expect(outE.paymentMode).toBe('CASH');
+    expect(Number(outE.amount)).toBeCloseTo(Number(inE.amount), 2);
+
+    const j = await prisma.journalEntry.findFirst({ where: { companyId, reference: o.soNumber } });
+    expect(j!.debitAccount).toBe('Accounts Receivable');
+    expect(j!.creditAccount).toBe('Bank/Cash');
+  });
+
+  it('cancel is refused once goods were delivered', async () => {
+    const again = await authPost(token, `${BASE}/${orderNoAdvance.id}/action`, { action: 'cancel' });
+    expect(again.status).toBeGreaterThanOrEqual(400);
   });
 
   it('keeps scheduled orders out of counter sales marker', async () => {

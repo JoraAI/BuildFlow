@@ -27,6 +27,7 @@ import { toDateOnly } from '@/utils/date-calendar';
 import { parseDateOnlyToDate, todayDateOnly } from '@/utils/date-field';
 import { inventoryInvoiceDetailHref, inventorySalesHref } from '@/utils/navigation-paths';
 import { INVENTORY_ACCENT } from '@/components/navigation/InventoryTabBar';
+import { SegmentedTrack } from '@/components/inventory/SegmentedTabs';
 
 type Mode = 'day' | 'week' | 'overdue';
 
@@ -163,6 +164,10 @@ export function DeliveryScheduleView({
   const soAction = useSalesOrderAction();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescheduleFor, setRescheduleFor] = useState<ScheduledOrder | null>(null);
+  // Cancel-with-advance dialog: was the advance handed back to the customer?
+  const [cancelFor, setCancelFor] = useState<ScheduledOrder | null>(null);
+  const [advanceRefunded, setAdvanceRefunded] = useState(false);
+  const [refundMethod, setRefundMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
   const [newDate, setNewDate] = useState(today);
 
   const openInvoice = (o: ScheduledOrder) => {
@@ -195,6 +200,13 @@ export function DeliveryScheduleView({
   };
 
   const onCancel = async (o: ScheduledOrder) => {
+    // An advance was taken: ask whether it was refunded (cancel is allowed either way).
+    if (o.invoice && o.invoice.paidAmount > 0) {
+      setAdvanceRefunded(false);
+      setRefundMethod('CASH');
+      setCancelFor(o);
+      return;
+    }
     const ok = await confirmAsync(
       'Cancel order',
       `Cancel ${o.soNumber} for ${o.customerName}? Its draft invoice will be removed.`,
@@ -204,6 +216,30 @@ export function DeliveryScheduleView({
     try {
       await soAction.mutateAsync({ id: o.id, action: 'cancel' });
       toast.success(`${o.soNumber} cancelled`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not cancel this order');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const onConfirmCancelWithAdvance = async () => {
+    if (!cancelFor) return;
+    const o = cancelFor;
+    setBusyId(o.id);
+    try {
+      await soAction.mutateAsync({
+        id: o.id,
+        action: 'cancel',
+        advanceRefunded,
+        ...(advanceRefunded ? { refundMethod } : {}),
+      });
+      toast.success(
+        advanceRefunded
+          ? `${o.soNumber} cancelled · refund of ${formatINR(o.invoice?.paidAmount ?? 0)} recorded`
+          : `${o.soNumber} cancelled · advance kept`,
+      );
+      setCancelFor(null);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Could not cancel this order');
     } finally {
@@ -386,6 +422,80 @@ export function DeliveryScheduleView({
           </View>
         )}
       </View>
+
+      <Modal
+        visible={!!cancelFor}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCancelFor(null)}
+      >
+        <View className="flex-1 bg-black/40 items-center justify-center p-4">
+          <Pressable className="absolute inset-0" onPress={() => setCancelFor(null)} />
+          <View className="bg-card rounded-2xl p-4 w-full max-w-[380px]">
+            <Text className="text-base font-bold text-text">Cancel {cancelFor?.soNumber}</Text>
+            <Text className="text-xs text-muted mt-0.5">{cancelFor?.customerName}</Text>
+            <Text className="text-sm text-text mt-3">
+              An advance of {formatINR(cancelFor?.invoice?.paidAmount ?? 0)} was collected on this order.
+            </Text>
+
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: advanceRefunded }}
+              onPress={() => setAdvanceRefunded((v) => !v)}
+              className="flex-row items-center gap-2 mt-3"
+            >
+              <View
+                className={`w-5 h-5 rounded border items-center justify-center ${
+                  advanceRefunded ? 'bg-accent border-accent' : 'border-border'
+                }`}
+              >
+                {advanceRefunded ? <Text className="text-white text-xs font-bold">✓</Text> : null}
+              </View>
+              <Text className="text-sm font-semibold text-text flex-1">
+                I have refunded {formatINR(cancelFor?.invoice?.paidAmount ?? 0)} to the customer
+              </Text>
+            </Pressable>
+
+            {advanceRefunded ? (
+              <View className="mt-3">
+                <Text className="text-xs text-muted mb-1">Refunded via</Text>
+                <SegmentedTrack
+                  tabs={[
+                    { value: 'CASH' as const, label: 'Cash' },
+                    { value: 'UPI' as const, label: 'UPI' },
+                    { value: 'BANK' as const, label: 'Bank' },
+                  ]}
+                  value={refundMethod}
+                  onChange={setRefundMethod}
+                />
+                <Text className="text-[11px] text-muted mt-2">
+                  The refund is recorded as money out in the cash book.
+                </Text>
+              </View>
+            ) : (
+              <Text className="text-[11px] text-muted mt-2">
+                Leave unchecked if the advance is non-refundable: it stays with you as income. You can still cancel.
+              </Text>
+            )}
+
+            <View className="flex-row gap-2 mt-4">
+              <View className="flex-1">
+                <Button label="Keep order" variant="secondary" fullWidth onPress={() => setCancelFor(null)} />
+              </View>
+              <View className="flex-1">
+                <Button
+                  label="Cancel order"
+                  variant="danger"
+                  fullWidth
+                  loading={soAction.isPending}
+                  disabled={soAction.isPending}
+                  onPress={() => void onConfirmCancelWithAdvance()}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={!!rescheduleFor}

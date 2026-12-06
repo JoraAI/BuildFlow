@@ -29,7 +29,17 @@ export const createSalesOrderSchema = z.object({
 });
 export type CreateSalesOrderInput = z.infer<typeof createSalesOrderSchema>;
 
-export const salesOrderActionSchema = z.object({ action: z.enum(['confirm', 'cancel']) });
+export const salesOrderActionSchema = z.object({
+  action: z.enum(['confirm', 'cancel']),
+  /**
+   * Cancel of a scheduled order that holds an advance: true = the advance was
+   * handed back to the customer; false = the advance is kept (non-refundable).
+   * Required by the server only when an advance exists.
+   */
+  advanceRefunded: z.boolean().optional(),
+  /** How the refund was paid out (only used when advanceRefunded is true). */
+  refundMethod: z.enum(['CASH', 'UPI', 'BANK']).optional(),
+});
 
 const dateOnlyString = z
   .string()

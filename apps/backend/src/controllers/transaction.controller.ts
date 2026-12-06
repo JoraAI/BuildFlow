@@ -31,7 +31,10 @@ export async function createSalesOrder(req: Request, res: Response, next: NextFu
 }
 export async function updateSalesOrderStatus(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await salesOrderService.updateSalesOrderStatus(req.user!.companyId, req.user!.id, req.user!.role, req.params.id, req.body.action));
+    ok(res, await salesOrderService.updateSalesOrderStatus(req.user!.companyId, req.user!.id, req.user!.role, req.params.id, req.body.action, {
+      advanceRefunded: req.body.advanceRefunded,
+      refundMethod: req.body.refundMethod,
+    }));
   } catch (err) {
     next(err);
   }

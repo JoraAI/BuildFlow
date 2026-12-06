@@ -172,12 +172,31 @@ export function useCreateSalesOrder() {
 export function useSalesOrderAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'confirm' | 'cancel' }) =>
+    mutationFn: ({
+      id,
+      action,
+      advanceRefunded,
+      refundMethod,
+    }: {
+      id: string;
+      action: 'confirm' | 'cancel';
+      /** Cancel of an order holding an advance: was it refunded to the customer? */
+      advanceRefunded?: boolean;
+      refundMethod?: 'CASH' | 'UPI' | 'BANK';
+    }) =>
       apiFetch<SalesOrder>(`/inventory/transactions/sales-orders/${id}/action`, {
         method: 'POST',
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({
+          action,
+          ...(advanceRefunded !== undefined ? { advanceRefunded } : {}),
+          ...(advanceRefunded && refundMethod ? { refundMethod } : {}),
+        }),
       }),
-    onSuccess: () => invalidateTransactions(qc),
+    onSuccess: () => {
+      invalidateTransactions(qc);
+      // Cancelling an order that held an advance changes the cash book.
+      void qc.invalidateQueries({ queryKey: ['ice-cream', 'cash-book'] });
+    },
   });
 }
 

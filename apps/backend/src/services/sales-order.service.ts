@@ -248,6 +248,7 @@ export async function updateSalesOrderStatus(
   role: string,
   id: string,
   action: 'confirm' | 'cancel',
+  opts: CancelAdvanceOpts = {},
 ) {
   const so = await getSalesOrder(companyId, userId, role, id);
   if (action === 'confirm') {
@@ -258,9 +259,15 @@ export async function updateSalesOrderStatus(
     throw ApiError.badRequest('This sales order cannot be cancelled');
   }
   if (so.notes?.includes(SCHEDULED_SALE_MARKER)) {
-    await releaseScheduledInvoiceForCancel(companyId, so.id);
+    return cancelScheduledOrder(companyId, userId, so, opts);
   }
   return prisma.salesOrder.update({ where: { id }, data: { status: 'CANCELLED' }, include: withLinesInclude() });
+}
+
+export interface CancelAdvanceOpts {
+  /** true = advance handed back to the customer; false = advance kept. */
+  advanceRefunded?: boolean;
+  refundMethod?: 'CASH' | 'UPI' | 'BANK';
 }
 
 export async function listDeliveryChallans(companyId: string, userId: string, role: string) {
@@ -1185,29 +1192,120 @@ export async function rescheduleSalesOrder(
 }
 
 /**
- * Cancel guard for scheduled orders: block when goods already left or an advance
- * was collected (refund first); otherwise remove the unissued draft invoice.
+ * Cancel a scheduled order. Blocked once goods have left (use a sales return).
+ *
+ * No advance: the unissued draft invoice is removed.
+ * Advance taken: the caller must say whether it was refunded. Either way the
+ * order is cancelled and the (never delivered) invoice is removed:
+ *  - refunded: cash-book OUT entry + journal reversal (Dr AR, Cr Bank/Cash)
+ *  - kept:     advance stays as income (Dr AR, Cr Other Income)
+ * The original collection entry is retyped to ADJUSTMENT so it no longer counts
+ * as an invoice collection. A note on the order keeps the record.
  */
-async function releaseScheduledInvoiceForCancel(companyId: string, soId: string) {
+async function cancelScheduledOrder(
+  companyId: string,
+  userId: string,
+  so: { id: string; projectId: string; soNumber: string; customerId: string | null; notes: string | null },
+  opts: CancelAdvanceOpts,
+) {
   const [lines, invoices] = await Promise.all([
-    prisma.salesOrderLine.findMany({ where: { salesOrderId: soId }, select: { deliveredQty: true } }),
+    prisma.salesOrderLine.findMany({ where: { salesOrderId: so.id }, select: { deliveredQty: true } }),
     prisma.invoice.findMany({
-      where: { companyId, salesOrderId: soId },
-      select: { id: true, status: true, paidAmount: true, invoiceNumber: true },
+      where: { companyId, salesOrderId: so.id },
+      select: { id: true, status: true, paidAmount: true },
     }),
   ]);
   if (lines.some((l) => Number(l.deliveredQty) > 0)) {
     throw ApiError.badRequest('Goods were already delivered for this order - record a sales return instead.');
   }
-  for (const inv of invoices) {
-    if (Number(inv.paidAmount) > 0) {
-      throw ApiError.badRequest(
-        `An advance of Rs ${Number(inv.paidAmount).toFixed(2)} was collected on ${inv.invoiceNumber}. Refund it before cancelling this order.`,
-      );
+
+  const advance = round2(invoices.reduce((s, i) => s + Number(i.paidAmount), 0));
+  if (advance > 0 && opts.advanceRefunded === undefined) {
+    throw ApiError.badRequest(
+      `An advance of Rs ${advance.toFixed(2)} was collected. Say whether it was refunded to the customer.`,
+    );
+  }
+  const refunded = advance > 0 && opts.advanceRefunded === true;
+  const method = opts.refundMethod ?? 'CASH';
+  const today = parseDateOnlyToDate(todayDateOnly());
+
+  return prisma.$transaction(async (tx) => {
+    if (advance > 0) {
+      const company = await tx.company.findFirst({
+        where: { id: companyId },
+        select: { subscriptionPlan: true },
+      });
+      if (company?.subscriptionPlan === 'INVENTORY') {
+        // Original collection(s): no longer an invoice collection.
+        await tx.inventoryCashBookEntry.updateMany({
+          where: {
+            companyId,
+            invoiceId: { in: invoices.map((i) => i.id) },
+            entryType: 'SALE_COLLECTION',
+            direction: 'IN',
+          },
+          data: {
+            entryType: 'ADJUSTMENT',
+            invoiceId: null,
+            description: refunded
+              ? `Advance received (refunded) - cancelled ${so.soNumber}`
+              : `Advance kept - cancelled ${so.soNumber}`,
+          },
+        });
+        if (refunded) {
+          await tx.inventoryCashBookEntry.create({
+            data: {
+              companyId,
+              entryDate: today,
+              direction: 'OUT',
+              entryType: 'ADJUSTMENT',
+              paymentMode: method,
+              amount: advance,
+              description: `Advance refunded - cancelled ${so.soNumber}`,
+              reference: so.soNumber,
+              customerId: so.customerId,
+              recordedBy: userId,
+            },
+          });
+        }
+      }
+      await tx.journalEntry.create({
+        data: {
+          companyId,
+          projectId: so.projectId,
+          entryDate: today,
+          description: refunded
+            ? `Advance refunded for cancelled order ${so.soNumber}`
+            : `Advance kept for cancelled order ${so.soNumber}`,
+          reference: so.soNumber,
+          debitAccount: 'Accounts Receivable',
+          creditAccount: refunded ? 'Bank/Cash' : 'Other Income',
+          amount: advance,
+          createdBy: userId,
+        },
+      });
     }
-  }
-  const draftIds = invoices.filter((i) => i.status === 'DRAFT').map((i) => i.id);
-  if (draftIds.length > 0) {
-    await prisma.invoice.deleteMany({ where: { id: { in: draftIds }, companyId } });
-  }
+
+    // The invoice never turned into a sale: remove the advance-carrying invoice
+    // and any unissued draft.
+    const removeIds = invoices
+      .filter((i) => i.status === 'DRAFT' || Number(i.paidAmount) > 0)
+      .map((i) => i.id);
+    if (removeIds.length > 0) {
+      await tx.invoice.deleteMany({ where: { id: { in: removeIds }, companyId } });
+    }
+
+    const stamp = todayDateOnly();
+    const line =
+      advance === 0
+        ? null
+        : refunded
+          ? `Cancelled ${stamp}: advance Rs ${advance.toFixed(2)} refunded via ${method}`
+          : `Cancelled ${stamp}: advance Rs ${advance.toFixed(2)} kept (non-refundable)`;
+    return tx.salesOrder.update({
+      where: { id: so.id },
+      data: { status: 'CANCELLED', ...(line ? { notes: [so.notes, line].filter(Boolean).join(' · ') } : {}) },
+      include: withLinesInclude(),
+    });
+  });
 }
