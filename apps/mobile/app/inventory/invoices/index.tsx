@@ -6,7 +6,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Modal, Pressable } from 'react-native';
-import { Button, Input, Select } from '@/components/ui';
+import { Button, Input, Select, DateField } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectInvoicesList } from '@/components/accounting/InvoiceBillLists';
@@ -389,8 +389,8 @@ function NewInvoiceModal({
               multiline
               placeholder="Street, city, state"
             />
-            <Input label="Invoice date" value={invoiceDate} onChangeText={setInvoiceDate} />
-            <Input label="Due date" value={dueDate} onChangeText={setDueDate} />
+            <DateField label="Invoice date" value={invoiceDate} onChange={setInvoiceDate} fullWidth />
+            <DateField label="Due date" value={dueDate} onChange={setDueDate} minimumDate={invoiceDate || undefined} fullWidth />
 
             <Text className="text-xs font-semibold text-muted mb-1.5 mt-1">Tax type</Text>
             <GstTaxModeToggle

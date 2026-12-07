@@ -8,6 +8,7 @@
  * Build a canonical href (omitting empty keys) and replace instead.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform } from 'react-native';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { inventoryListHref } from '@/utils/navigation-paths';
@@ -86,9 +87,20 @@ export function useInventoryListFilters(opts?: {
     if (debouncedQuery !== query) return;
     const clean = sanitizeSearchText(debouncedQuery);
     if (clean === lastApplied.current.q) return;
-    writeParams({ q: clean });
+    // Typing must never navigate: router.replace swaps the screen, which remounts
+    // the search input and drops focus after every character. Mirror the query
+    // into the address bar only (web); native keeps it in local state.
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const href = inventoryListHref(pathname, {
+        q: clean.trim() || null,
+        status: status && status.toUpperCase() !== 'ALL' ? status : null,
+        tab: tab || null,
+        focus: focusId || null,
+      });
+      window.history.replaceState(window.history.state, '', href);
+    }
     lastApplied.current = { ...lastApplied.current, q: clean };
-  }, [debouncedQuery, query, writeParams]);
+  }, [debouncedQuery, query, pathname, status, tab, focusId]);
 
   const setQuery = useCallback((next: string) => {
     setQueryState(sanitizeSearchText(next));

@@ -5,7 +5,8 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable } from 'react-native';
-import { Button, Input, Select } from '@/components/ui';
+import { Button, Input, Select, DateField } from '@/components/ui';
+import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
@@ -58,7 +59,12 @@ function Sheet({
         >
           <Text className="text-lg font-bold text-text mb-1">{title}</Text>
           {subtitle ? <Text className="text-sm text-muted mb-3">{subtitle}</Text> : null}
-          <ScrollView className="flex-1" keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+          <ScrollView
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled"
+            nestedScrollEnabled
+            contentContainerStyle={{ paddingBottom: 24 }}
+          >
             {children}
           </ScrollView>
         </Pressable>
@@ -87,6 +93,7 @@ export function WarehouseModal({
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useClearErrorOnChange(error, () => setError(''), [name, code, address]);
 
   useEffect(() => {
     if (open) {
@@ -189,6 +196,7 @@ export function TransferModal({
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useClearErrorOnChange(error, () => setError(''), [fromId, toId, lines, notes]);
 
   useEffect(() => {
     if (!open) return;
@@ -390,6 +398,7 @@ export function CountModal({
   const [lines, setLines] = useState<CountLine[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useClearErrorOnChange(error, () => setError(''), [locationId, countDate, lines, notes]);
 
   useEffect(() => {
     if (!open) return;
@@ -460,7 +469,7 @@ export function CountModal({
         onChange={(v) => v && setLocationId(v)}
         placeholder="Pick warehouse"
       />
-      <Input label="Count date" value={countDate} onChangeText={setCountDate} />
+      <DateField label="Count date" value={countDate} onChange={setCountDate} fullWidth />
       {lines.map((l, i) => {
         const sys = l.resourceId ? (balanceOf.get(l.resourceId) ?? 0) : 0;
         return (

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, TextInput, Platform, KeyboardAvoidingView } from 'react-native';
-import { Button, Input, Select, Badge } from '@/components/ui';
+import { Button, Input, Select, Badge, FormRow, DateField } from '@/components/ui';
+import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
@@ -94,12 +95,14 @@ function Sheet({
                 <Ionicons name="close" size={18} color="#64748B" />
               </Pressable>
             </View>
+            {/* Not flex-1: the card only has a maxHeight, so flex-1 sizes the list to its
+                content and the clipped card never scrolls (submit buttons unreachable). */}
             <ScrollView
-              className="flex-1"
+              style={{ flexGrow: 0, flexShrink: 1 }}
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingBottom: 24 }}
+              contentContainerStyle={{ paddingBottom: 32 }}
             >
               {children}
             </ScrollView>
@@ -658,6 +661,8 @@ export function NewSalesOrderModal({
     if (id) setLocationId(id);
   }, [open, warehouses, locationId]);
 
+  useClearErrorOnChange(error, () => setError(''), [customerId, customerName, lines, locationId, orderDate]);
+
   const selectedParty = (customers ?? []).find((c) => c.id === customerId);
   // Walk-in / no party → retailer (CUSTOMER) prices; distributors opt in via party role.
   const buyerRole: BuyerRole =
@@ -711,36 +716,32 @@ export function NewSalesOrderModal({
 
   return (
     <Sheet visible={open} title="New sales order" subtitle="Draft → confirm → challan → invoice. Items are dispatched from selected warehouse." saving={saving} onClose={onClose} fullScreen>
-      <View className={isPhone ? '' : 'flex-row gap-3'}>
-        <View className="flex-1">
-          <Select
-            label="Dispatch From Warehouse / Store"
-            value={locationId || undefined}
-            options={(warehouses ?? []).map((w: Warehouse) => ({
-              title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
-              value: w.id,
-            }))}
-            onChange={(v) => v && setLocationId(v)}
-            placeholder="Select Warehouse / Store"
-          />
-        </View>
-        <View className="flex-1">
-          <Select
-            label="Customer / distributor"
-            value={customerId || undefined}
-            options={customerOptions}
-            clearable
-            onChange={(v) => {
-              setCustomerId(v ?? '');
-              if (!v) return;
-              const c = (customers ?? []).find((x) => x.id === v);
-              if (c) setCustomerName(c.name);
-            }}
-            placeholder="Pick from parties"
-            helper="Clear to type a walk-in name. Prices follow the party's role."
-          />
-        </View>
-      </View>
+      <FormRow gap="gap-3">
+        <Select
+          label="Dispatch From Warehouse / Store"
+          value={locationId || undefined}
+          options={(warehouses ?? []).map((w: Warehouse) => ({
+            title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
+            value: w.id,
+          }))}
+          onChange={(v) => v && setLocationId(v)}
+          placeholder="Select Warehouse / Store"
+        />
+        <Select
+          label="Customer / distributor"
+          value={customerId || undefined}
+          options={customerOptions}
+          clearable
+          onChange={(v) => {
+            setCustomerId(v ?? '');
+            if (!v) return;
+            const c = (customers ?? []).find((x) => x.id === v);
+            if (c) setCustomerName(c.name);
+          }}
+          placeholder="Pick from parties"
+          helper="Clear to type a walk-in name. Prices follow the party's role."
+        />
+      </FormRow>
       {customerId ? (
         <Text className="text-[11px] text-muted -mt-1 mb-2">
           {selectedParty?.buyerRole === 'DISTRIBUTOR'
@@ -756,14 +757,10 @@ export function NewSalesOrderModal({
           helper="No party selected — customer prices apply."
         />
       )}
-      <View className={isPhone ? '' : 'flex-row gap-3'}>
-        <View className="flex-1">
-          <Input label="Order date" value={orderDate} onChangeText={setOrderDate} />
-        </View>
-        <View className="flex-1">
-          <Input label="Notes (optional)" value={notes} onChangeText={setNotes} />
-        </View>
-      </View>
+      <FormRow gap="gap-3">
+        <DateField label="Order date" value={orderDate} onChange={setOrderDate} fullWidth />
+        <Input label="Notes (optional)" value={notes} onChangeText={setNotes} />
+      </FormRow>
       <LineEditor
         lines={lines}
         setLines={setLines}
@@ -831,6 +828,8 @@ export function NewChallanModal({
     const id = defaultWarehouseId(warehouses);
     if (id) setLocationId(id);
   }, [open, warehouses, locationId]);
+
+  useClearErrorOnChange(error, () => setError(''), [salesOrderId, locationId, qtyByLine, batchByLine]);
 
   const eligible = useMemo(
     () =>
@@ -1046,6 +1045,8 @@ export function NewQuoteModal({
     if (id) setLocationId(id);
   }, [open, warehouses, locationId]);
 
+  useClearErrorOnChange(error, () => setError(''), [customerId, customerName, lines, locationId, quoteDate, validUntil]);
+
   const selectedParty = (customers ?? []).find((c) => c.id === customerId);
   // Walk-in / no party → retailer (CUSTOMER) prices; distributors opt in via party role.
   const buyerRole: BuyerRole =
@@ -1146,14 +1147,18 @@ export function NewQuoteModal({
           helper="No party selected — customer prices apply."
         />
       )}
-      <View className="flex-row gap-2">
-        <View className="flex-1">
-          <Input label="Quote date" value={quoteDate} onChangeText={setQuoteDate} />
-        </View>
-        <View className="flex-1">
-          <Input label="Valid until" value={validUntil} onChangeText={setValidUntil} placeholder="YYYY-MM-DD" />
-        </View>
-      </View>
+      <FormRow>
+        <DateField label="Quote date" value={quoteDate} onChange={setQuoteDate} fullWidth />
+        <DateField
+          label="Valid until"
+          value={validUntil}
+          onChange={setValidUntil}
+          minimumDate={quoteDate || undefined}
+          placeholder="Optional"
+          clearable
+          fullWidth
+        />
+      </FormRow>
       <Input
         label={
           eventLightingCopy
@@ -1381,6 +1386,8 @@ export function ChallanReturnModal({
     setScanToast(`Scanned: ${catalogMatch.name}`);
     setScanBuffer('');
   };
+
+  useClearErrorOnChange(error, () => setError(''), [locationId, reason, lines]);
 
   const submit = async () => {
     setError('');
@@ -1619,6 +1626,8 @@ export function SalesReturnModal({
       setScanToast('');
     }
   }, [open]);
+
+  useClearErrorOnChange(error, () => setError(''), [invoiceId, returnDate, reason, lines]);
 
   const invoiceOptions = useMemo(
     () =>
@@ -1905,14 +1914,10 @@ export function SalesReturnModal({
         </Text>
       ) : null}
 
-      <View className="flex-row gap-2 mt-1">
-        <View className="flex-1">
-          <Input label="Return date" value={returnDate} onChangeText={setReturnDate} />
-        </View>
-        <View className="flex-1">
-          <Input label="Reason (optional)" value={reason} onChangeText={setReason} placeholder="e.g. excess return, defective" />
-        </View>
-      </View>
+      <FormRow className="mt-1">
+        <DateField label="Return date" value={returnDate} onChange={setReturnDate} fullWidth />
+        <Input label="Reason (optional)" value={reason} onChangeText={setReason} placeholder="e.g. excess return, defective" />
+      </FormRow>
 
       <LineEditor
         lines={lines}
@@ -1999,6 +2004,8 @@ export function PurchaseReturnModal({
       setScanToast('');
     }
   }, [open]);
+
+  useClearErrorOnChange(error, () => setError(''), [billId, returnDate, reason, lines]);
 
   const billOptions = useMemo(
     () =>
@@ -2244,14 +2251,10 @@ export function PurchaseReturnModal({
           This bill has no catalog-linked lines. Only items linked to the catalog can be returned here.
         </Text>
       ) : null}
-      <View className="flex-row gap-2 mt-1">
-        <View className="flex-1">
-          <Input label="Return date" value={returnDate} onChangeText={setReturnDate} />
-        </View>
-        <View className="flex-1">
-          <Input label="Reason (optional)" value={reason} onChangeText={setReason} placeholder="e.g. transit damage, rejected spec" />
-        </View>
-      </View>
+      <FormRow className="mt-1">
+        <DateField label="Return date" value={returnDate} onChange={setReturnDate} fullWidth />
+        <Input label="Reason (optional)" value={reason} onChangeText={setReason} placeholder="e.g. transit damage, rejected spec" />
+      </FormRow>
 
       <LineEditor
         lines={lines}

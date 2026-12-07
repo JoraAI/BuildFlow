@@ -24,6 +24,10 @@ export type DateFieldProps = {
   fullWidth?: boolean;
   /** Drop bottom margin (inline toolbars). */
   compact?: boolean;
+  /** Show a clear (x) button for optional dates; onChange('') when pressed. */
+  clearable?: boolean;
+  /** Accessible name when `label` is omitted (table cells). */
+  accessibilityLabel?: string;
 };
 
 export function DateField({
@@ -38,6 +42,8 @@ export function DateField({
   disabled = false,
   fullWidth = false,
   compact = false,
+  clearable = false,
+  accessibilityLabel,
 }: DateFieldProps) {
   const { isDesktop } = useViewport();
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -65,7 +71,11 @@ export function DateField({
         onPress={() => !disabled && setCalendarOpen(true)}
         disabled={disabled}
         accessibilityRole="button"
-        accessibilityLabel={label ? `${label}, ${displayValue ?? placeholder}` : 'Select date'}
+        accessibilityLabel={
+          label
+            ? `${label}, ${displayValue ?? placeholder}`
+            : `${accessibilityLabel ?? 'Select date'}, ${displayValue ?? placeholder}`
+        }
         className={fieldShell}
       >
         <Ionicons name="calendar-outline" size={18} color="#64748B" style={{ marginRight: 10 }} />
@@ -75,7 +85,18 @@ export function DateField({
         >
           {displayValue ?? placeholder}
         </Text>
-        <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+        {clearable && displayValue && !disabled ? (
+          <Pressable
+            onPress={() => onChange('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={label ? `Clear ${label}` : 'Clear date'}
+          >
+            <Ionicons name="close-circle" size={18} color="#94A3B8" />
+          </Pressable>
+        ) : (
+          <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+        )}
       </Pressable>
 
       <Modal

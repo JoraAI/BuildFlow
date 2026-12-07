@@ -512,7 +512,7 @@ function PartyLedgerModal({
           <Text className="text-sm text-muted mb-3">
             {kind === 'customer' ? 'Customer receivables (AR)' : 'Vendor payables (AP)'}
           </Text>
-          <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 8 }}>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
             {loading ? (
               <View className="gap-2">
                 {[1, 2, 3].map((i) => <LoadingSkeleton key={i} className="rounded-xl h-14" />)}

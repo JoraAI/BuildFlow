@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { Button, Input, Badge } from '@/components/ui';
+import { Button, Input, Badge, FormRow } from '@/components/ui';
 import {
   useCatalogLibrary,
   useImportCatalogItems,
@@ -204,16 +204,16 @@ export function KiranaSkuPicker({
                 </Text>
                 <Input label="Item name" value={customName} onChangeText={setCustomName} placeholder="e.g. Local Mango Pickle 500 g" />
                 <Input label="Your SKU code" value={customSku} onChangeText={setCustomSku} autoCapitalize="characters" placeholder="e.g. PICKLE-MANGO-500" />
-                <View className={`${isPhone ? '' : 'flex-row'} gap-2`}>
-                  <View className="flex-1"><Input label="Unit" value={customUnit} onChangeText={setCustomUnit} placeholder="pack" /></View>
-                  <View className="flex-1"><Input label="Category (optional)" value={customCategory} onChangeText={setCustomCategory} /></View>
-                  <View className="flex-1"><Input label="GST %" value={customGst} onChangeText={setCustomGst} keyboardType="decimal-pad" /></View>
-                </View>
-                <View className={`${isPhone ? '' : 'flex-row'} gap-2`}>
-                  <View className="flex-1"><Input label="HSN (optional)" value={customHsn} onChangeText={setCustomHsn} /></View>
-                  <View className="flex-1"><Input label="MRP (₹)" value={customMrp} onChangeText={setCustomMrp} keyboardType="decimal-pad" /></View>
-                  <View className="flex-1"><Input label="Selling price (₹)" value={customRate} onChangeText={setCustomRate} keyboardType="decimal-pad" /></View>
-                </View>
+                <FormRow>
+                  <Input label="Unit" value={customUnit} onChangeText={setCustomUnit} placeholder="pack" />
+                  <Input label="Category (optional)" value={customCategory} onChangeText={setCustomCategory} />
+                  <Input label="GST %" value={customGst} onChangeText={setCustomGst} keyboardType="decimal-pad" />
+                </FormRow>
+                <FormRow>
+                  <Input label="HSN (optional)" value={customHsn} onChangeText={setCustomHsn} />
+                  <Input label="MRP (₹)" value={customMrp} onChangeText={setCustomMrp} keyboardType="decimal-pad" />
+                  <Input label="Selling price (₹)" value={customRate} onChangeText={setCustomRate} keyboardType="decimal-pad" />
+                </FormRow>
                 {/* INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7): vendor cost. */}
                 <Input label="Cost price (₹, optional)" value={customCost} onChangeText={setCustomCost} keyboardType="decimal-pad" helper="What you pay the vendor - POs and receipts prefill this." />
               </View>
@@ -244,10 +244,10 @@ export function KiranaSkuPicker({
                   </View>
                   {draft ? (
                     <>
-                      <View className={`${isPhone ? '' : 'flex-row'} gap-2 mt-3`}>
-                        <View className="flex-1"><Input label="MRP (₹)" value={String(draft.mrp)} keyboardType="decimal-pad" onChangeText={(v) => patch(item.templateKey, { mrp: Number(v) })} /></View>
-                        <View className="flex-1"><Input label="Selling price (₹)" value={String(draft.rate)} keyboardType="decimal-pad" onChangeText={(v) => patch(item.templateKey, { rate: Number(v) })} /></View>
-                      </View>
+                      <FormRow className="mt-3">
+                        <Input label="MRP (₹)" value={String(draft.mrp)} keyboardType="decimal-pad" onChangeText={(v) => patch(item.templateKey, { mrp: Number(v) })} />
+                        <Input label="Selling price (₹)" value={String(draft.rate)} keyboardType="decimal-pad" onChangeText={(v) => patch(item.templateKey, { rate: Number(v) })} />
+                      </FormRow>
                       <View className="mt-2">
                         <Input
                           label="Cost price (₹, optional)"

@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, TextInput } from 'react-native';
 import { Button, Input, Select, Badge } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
+import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import type { StockSummaryRow } from '@/services/expansion.queries';
 import type { AdjustStockInput, OpeningStockLine } from '@/services/expansion.queries';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
@@ -79,6 +80,7 @@ export function AdjustStockModal({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useClearErrorOnChange(error, () => setError(null), [direction, qty, reason, notes]);
 
   useEffect(() => {
     if (open) {
@@ -192,6 +194,7 @@ export function OpeningStockModal({
   const [csv, setCsv] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useClearErrorOnChange(error, () => setError(null), [csv]);
 
   useEffect(() => {
     if (open) {
@@ -360,6 +363,7 @@ export function MultiIssueStockModal({
   const { data: effectiveRates } = useEffectiveRates(customerId || undefined);
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  useClearErrorOnChange(error, () => setError(null), [lines, customerId, customerName]);
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): authorized override to sell
   // EXPIRED lots (FEFO otherwise rejects expired-only stock).
   const [allowExpired, setAllowExpired] = useState(false);

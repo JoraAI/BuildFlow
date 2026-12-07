@@ -6,7 +6,7 @@
  */
 import React, { useState } from 'react';
 import { View, Text, ScrollView, Modal, Pressable } from 'react-native';
-import { Button, Input, Select } from '@/components/ui';
+import { Button, Input, Select, FormRow, DateField } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectBillsList } from '@/components/accounting/InvoiceBillLists';
@@ -256,14 +256,10 @@ function NewBillModal({
               onChangeText={setBillNumber}
               autoCapitalize="characters"
             />
-            <View className="flex-row gap-3">
-              <View className="flex-1">
-                <Input label="Bill date" value={billDate} onChangeText={setBillDate} />
-              </View>
-              <View className="flex-1">
-                <Input label="Due date" value={dueDate} onChangeText={setDueDate} />
-              </View>
-            </View>
+            <FormRow gap="gap-3">
+              <DateField label="Bill date" value={billDate} onChange={setBillDate} fullWidth />
+              <DateField label="Due date" value={dueDate} onChange={setDueDate} minimumDate={billDate || undefined} fullWidth />
+            </FormRow>
             <Select
               label="Category"
               value={category}

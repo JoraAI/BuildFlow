@@ -7,7 +7,7 @@ import { View, Text, FlatList, RefreshControl, Modal, Pressable } from 'react-na
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Card, Badge, Button, EmptyState, Input, LoadingSkeleton, toast, BusyOverlay } from '@/components/ui';
+import { Card, Badge, Button, EmptyState, Input, LoadingSkeleton, toast, BusyOverlay, DateField } from '@/components/ui';
 import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { OfflineBanner } from '@/components/common/OfflineBanner';
 import { useAuthStore } from '@/stores/auth.store';
@@ -327,8 +327,8 @@ export default function InventoryStockItemScreen() {
           <Pressable className="bg-card rounded-2xl p-4 w-full max-w-md" onPress={(e) => e.stopPropagation()}>
             <Text className="text-lg font-bold text-text">Edit batch dates</Text>
             <Text className="text-xs text-muted mb-3">{editingBatch?.batchCode} · quantity is not changed</Text>
-            <Input label="Manufacture date (YYYY-MM-DD, optional)" value={batchMfg} onChangeText={setBatchMfg} />
-            <Input label="Expiry date (YYYY-MM-DD, optional)" value={batchExp} onChangeText={setBatchExp} />
+            <DateField label="Manufacture date (optional)" value={batchMfg} onChange={setBatchMfg} placeholder="Optional" clearable fullWidth />
+            <DateField label="Expiry date (optional)" value={batchExp} onChange={setBatchExp} minimumDate={batchMfg || undefined} placeholder="Optional" clearable fullWidth />
             <View className="flex-row gap-2">
               <Button label="Cancel" variant="secondary" className="flex-1" onPress={() => setEditingBatch(null)} />
               <Button

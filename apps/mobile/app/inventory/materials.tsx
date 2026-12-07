@@ -4,9 +4,10 @@
  * Create, edit, and delete materials (resources) for indents, POs, GRNs, and stock.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { View, Text, Modal, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOverlay, useBusy } from '@/components/ui';
+import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOverlay, useBusy, FormRow, DateField } from '@/components/ui';
 import { pickImage } from '@/utils/pick-image';
 import { ApiError } from '@/lib/api-client';
 import {
@@ -946,6 +947,7 @@ function MaterialFormModal({
   const [reorderQty, setReorderQty] = useState('');
   const [leadTimeDays, setLeadTimeDays] = useState('');
   const [error, setError] = useState<string | null>(null);
+  useClearErrorOnChange(error, () => setError(null), [name, unit, rate, mrp, costPrice, gstRate]);
   const { data: company } = useCompany();
   const { data: shopUnits } = useCompanyUnits();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
@@ -1724,6 +1726,7 @@ function QuickVendorReceiptModal({
   const [expiresAt, setExpiresAt] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  useClearErrorOnChange(error, () => setError(null), [vendorId, vendorName, receivedDate, quantity, unit, unitCost, manufacturedAt, expiresAt]);
 
   const unitOptions = (() => {
     if (!item) return [] as Array<{ title: string; value: string }>;
@@ -1825,7 +1828,7 @@ function QuickVendorReceiptModal({
           <Text className="text-xs text-muted mb-3">
             {item?.name} · quick receipt without a purchase order
           </Text>
-          <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
             <Select
               label="Existing vendor (optional)"
               value={vendorId || undefined}
@@ -1839,14 +1842,10 @@ function QuickVendorReceiptModal({
             {!vendorId ? (
               <Input label="Vendor name" value={vendorName} onChangeText={setVendorName} />
             ) : null}
-            <View className={`${isPhone ? '' : 'flex-row'} gap-2`}>
-              <View className="flex-1">
-                <Input label="Vendor invoice (optional)" value={invoiceNumber} onChangeText={setInvoiceNumber} />
-              </View>
-              <View className="flex-1">
-                <Input label="Received date" value={receivedDate} onChangeText={setReceivedDate} placeholder="YYYY-MM-DD" />
-              </View>
-            </View>
+            <FormRow>
+              <Input label="Vendor invoice (optional)" value={invoiceNumber} onChangeText={setInvoiceNumber} />
+              <DateField label="Received date" value={receivedDate} onChange={setReceivedDate} fullWidth />
+            </FormRow>
             {showUnitPicker ? (
               <Select
                 label="Unit"
@@ -1896,14 +1895,10 @@ function QuickVendorReceiptModal({
             {item?.trackingMode === 'BATCH_EXPIRY' ? (
               <>
                 <Input label="Batch code (optional)" value={batchCode} onChangeText={setBatchCode} />
-                <View className="flex-row gap-2">
-                  <View className="flex-1">
-                    <Input label="Manufactured (optional)" value={manufacturedAt} onChangeText={setManufacturedAt} placeholder="YYYY-MM-DD" />
-                  </View>
-                  <View className="flex-1">
-                    <Input label="Expiry (optional)" value={expiresAt} onChangeText={setExpiresAt} placeholder="YYYY-MM-DD" />
-                  </View>
-                </View>
+                <FormRow>
+                  <DateField label="Manufactured (optional)" value={manufacturedAt} onChange={setManufacturedAt} maximumDate={receivedDate || undefined} placeholder="Optional" clearable fullWidth />
+                  <DateField label="Expiry (optional)" value={expiresAt} onChange={setExpiresAt} minimumDate={manufacturedAt || receivedDate || undefined} placeholder="Optional" clearable fullWidth />
+                </FormRow>
               </>
             ) : null}
             <Input label="Notes (optional)" value={notes} onChangeText={setNotes} multiline />

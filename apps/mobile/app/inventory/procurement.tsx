@@ -8,7 +8,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, FlatList, Pressable, Modal, ScrollView, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Card, Badge, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOverlay } from '@/components/ui';
+import { Card, Badge, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOverlay, FormRow, DateField } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { COLORS } from '@/constants';
@@ -1892,7 +1892,7 @@ function RecordGrnModal({
             Suggested automatically - edit if you need a custom number.
           </Text>
           <View className="h-3" />
-          <Input label="Received date" value={receivedDate} onChangeText={setReceivedDate} />
+          <DateField label="Received date" value={receivedDate} onChange={setReceivedDate} fullWidth />
           {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 8.6): receiving warehouse picker. */}
           <Select
             label="Receive into warehouse (optional)"
@@ -1915,8 +1915,8 @@ function RecordGrnModal({
                     <Text className="w-[72px] text-[11px] font-bold text-muted uppercase text-right">Left</Text>
                     <Text className="w-[80px] text-[11px] font-bold text-muted uppercase">Qty</Text>
                     <Text className="flex-1 text-[11px] font-bold text-muted uppercase">Batch</Text>
-                    <Text className="w-[108px] text-[11px] font-bold text-muted uppercase">Mfg</Text>
-                    <Text className="w-[108px] text-[11px] font-bold text-muted uppercase">Expiry</Text>
+                    <Text className="w-[140px] text-[11px] font-bold text-muted uppercase">Mfg</Text>
+                    <Text className="w-[140px] text-[11px] font-bold text-muted uppercase">Expiry</Text>
                   </View>
                   {selectedPo.lines.map((l) => {
                     const rem = remaining.get(l.resourceId) ?? 0;
@@ -1954,26 +1954,28 @@ function RecordGrnModal({
                             placeholder="LOT"
                           />
                         </View>
-                        <View className="w-[108px]">
-                          <Input
+                        <View className="w-[140px]">
+                          <DateField
                             compact
                             fullWidth
-                            label=""
                             accessibilityLabel="Manufacture date"
                             value={batchMfg[l.resourceId] ?? ''}
-                            onChangeText={(v) => setBatchMfg((prev) => ({ ...prev, [l.resourceId]: v }))}
-                            placeholder="YYYY-MM-DD"
+                            onChange={(v) => setBatchMfg((prev) => ({ ...prev, [l.resourceId]: v }))}
+                            maximumDate={receivedDate || undefined}
+                            placeholder="Mfg"
+                            clearable
                           />
                         </View>
-                        <View className="w-[108px]">
-                          <Input
+                        <View className="w-[140px]">
+                          <DateField
                             compact
                             fullWidth
-                            label=""
                             accessibilityLabel="Expiry date"
                             value={batchExp[l.resourceId] ?? ''}
-                            onChangeText={(v) => setBatchExp((prev) => ({ ...prev, [l.resourceId]: v }))}
-                            placeholder="YYYY-MM-DD"
+                            onChange={(v) => setBatchExp((prev) => ({ ...prev, [l.resourceId]: v }))}
+                            minimumDate={batchMfg[l.resourceId] || receivedDate || undefined}
+                            placeholder="Expiry"
+                            clearable
                           />
                         </View>
                       </View>
@@ -2007,24 +2009,26 @@ function RecordGrnModal({
                         autoCapitalize="characters"
                         placeholder="e.g. LOT-2026-A"
                       />
-                      <View className="flex-row gap-2 mt-1">
-                        <View className="flex-1">
-                          <Input
-                            label="Mfg date (optional)"
-                            value={batchMfg[l.resourceId] ?? ''}
-                            onChangeText={(v) => setBatchMfg((prev) => ({ ...prev, [l.resourceId]: v }))}
-                            placeholder="YYYY-MM-DD"
-                          />
-                        </View>
-                        <View className="flex-1">
-                          <Input
-                            label="Expiry date (optional)"
-                            value={batchExp[l.resourceId] ?? ''}
-                            onChangeText={(v) => setBatchExp((prev) => ({ ...prev, [l.resourceId]: v }))}
-                            placeholder="YYYY-MM-DD"
-                          />
-                        </View>
-                      </View>
+                      <FormRow className="mt-1">
+                        <DateField
+                          label="Mfg date (optional)"
+                          value={batchMfg[l.resourceId] ?? ''}
+                          onChange={(v) => setBatchMfg((prev) => ({ ...prev, [l.resourceId]: v }))}
+                          maximumDate={receivedDate || undefined}
+                          placeholder="Optional"
+                          clearable
+                          fullWidth
+                        />
+                        <DateField
+                          label="Expiry date (optional)"
+                          value={batchExp[l.resourceId] ?? ''}
+                          onChange={(v) => setBatchExp((prev) => ({ ...prev, [l.resourceId]: v }))}
+                          minimumDate={batchMfg[l.resourceId] || receivedDate || undefined}
+                          placeholder="Optional"
+                          clearable
+                          fullWidth
+                        />
+                      </FormRow>
                     </View>
                   );
                 })

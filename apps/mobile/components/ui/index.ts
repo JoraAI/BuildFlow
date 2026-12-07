@@ -3,6 +3,7 @@ export { OverflowMenu } from './OverflowMenu';
 export type { OverflowMenuItem } from './OverflowMenu';
 export { Card } from './Card';
 export { Input } from './Input';
+export { FormRow } from './FormRow';
 export { Badge } from './Badge';
 export { ProgressBar } from './ProgressBar';
 export { EmptyState } from './EmptyState';
