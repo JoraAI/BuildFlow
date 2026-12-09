@@ -17,20 +17,10 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 - Hide manufacturer **Production** tab; retailer-only kirana overlays stay gated off for WHOLESALER.
 - No Dist/Cust dual prices, price lists, or B2B trade-discount settings — single sell price.
 - Inventory plan seat cap lifted (`maxUsers: null` / Unlimited).
-- **Incoming customer POs** (WhatsApp linked-device + email IMAP + upload) → LLM extract → catalog match → **Sales Order DRAFT** → human confirm → `CONFIRMED`. Never auto-confirmed.
-
-## Incoming POs (WhatsApp + email)
-
-| Channel | How |
-|---------|-----|
-| Upload | More → Incoming POs → Upload / Photo (always available) |
-| Email | Settings → Order email (IMAP); worker polls every 60s |
-| WhatsApp | Settings → Connect WhatsApp (QR). Uses **Baileys linked-device** on the owner's normal WhatsApp account — **not Twilio / Meta Cloud API** |
-
-WhatsApp caveats (show in Settings UI too): against Meta ToS; sessions expire; ban/disconnect risk; keep Upload as fallback. Requires LLM configured (`LLM_*` or company LLM integration).
+- **Incoming customer POs** (WhatsApp linked-device + email IMAP + upload) → LLM extract → catalog match → **Sales Order DRAFT** → human confirm → `CONFIRMED`. Never auto-confirmed. Setup guide: [INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md).
 - Naming: staff B2B API is `/api/inventory/b2b` only; mobile uses `b2b-buyer.queries` + `useInventoryVertical`.
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
-- **Migration history on this branch is IM-only** (single baseline after squash). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
+- **Migration history on this branch is IM-only** (baseline + later IM-only migrations). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
 
 ## Demo login (enterprise Neon)
 
@@ -114,8 +104,13 @@ Also on Render: `REDIS_URL` must be `rediss://…` (Upstash TLS), `OTP_TEST_PHON
 
 ## Migrations (IM-only baseline)
 
-After the ERP strip, this branch has a **single** migration:
+After the ERP strip, this branch starts from an IM-only baseline and adds forward-only migrations:
 
-`apps/backend/prisma/migrations/20261209160000_im_baseline`
+- `apps/backend/prisma/migrations/20261209160000_im_baseline`
+- `apps/backend/prisma/migrations/20260326120000_inbound_customer_pos` (inbound PO inbox)
 
 Do **not** cherry-pick migration folders from `main`. Port schema changes as **new** migrations on this branch.
+
+## Incoming customer POs
+
+See **[INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md)** for Gmail IMAP, WhatsApp linked-device setup, LLM env, review flow, and troubleshooting.
