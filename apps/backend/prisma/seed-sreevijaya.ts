@@ -1,5 +1,5 @@
 /**
- * Enterprise IM seed: SreeVijayaSales super-distributor (WHOLESALER + DISTRIBUTION).
+ * Enterprise IM seed: Sree Vijaya Sales super-distributor (WHOLESALER + DISTRIBUTION).
  *
  * Never truncates. Upserts by owner phone +919900000020 (keeps that login).
  * Does not touch Creamy Kulfi / Frosty / Reddy / Kirana / Lumina.
@@ -29,7 +29,7 @@ const OWNER_EMAIL = 'owner@sreevijayasales.com';
 const OWNER_PHONE = '+919900000020';
 const MANAGER_EMAIL = 'manager@sreevijayasales.com';
 const MANAGER_PHONE = '+919900000021';
-const COMPANY_NAME = 'SreeVijayaSales';
+const COMPANY_NAME = 'Sree Vijaya Sales';
 const GSTIN = '36AABCS9999S1Z9';
 
 const PROTECTED_NAMES = [
@@ -114,7 +114,7 @@ async function applyStockIn(
         type: StockMovementType.IN,
         referenceType: 'OPENING',
         referenceId,
-        notes: 'SreeVijayaSales opening stock',
+        notes: 'Sree Vijaya Sales opening stock',
       },
     });
   }
@@ -516,9 +516,11 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
     return;
   }
 
-  const byName = await prisma.company.findFirst({ where: { name: COMPANY_NAME } });
+  const byName = await prisma.company.findFirst({
+    where: { name: { in: [COMPANY_NAME, 'SreeVijayaSales'] } },
+  });
   if (byName) {
-    throw new Error(`Company "${COMPANY_NAME}" exists without ${OWNER_EMAIL} — aborting`);
+    throw new Error(`Company "${byName.name}" exists without ${OWNER_EMAIL} — aborting`);
   }
 
   const gstinTaken = await prisma.company.findFirst({ where: { gstin: GSTIN } });

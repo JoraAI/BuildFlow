@@ -1,4 +1,4 @@
-# Enterprise IM — SreeVijayaSales
+# Enterprise IM — Sree Vijaya Sales
 
 Long-lived branch: `enterprise/im-sreevijayasales`.
 
@@ -11,7 +11,7 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 
 ## Scope
 
-- Inventory Management (IM) only for **SreeVijayaSales** as a **super-distributor** (`WHOLESALER` + `DISTRIBUTION` profile).
+- Inventory Management (IM) only for **Sree Vijaya Sales** as a **super-distributor** (`WHOLESALER` + `DISTRIBUTION` profile).
 - Construction ERP is **removed** on this branch (routes, screens, Prisma models).
 - Buyer-app / invites remain manufacturer-gated for now (wholesaler/distributor invite pass later).
 - Hide manufacturer **Production** tab; retailer-only kirana overlays stay gated off for WHOLESALER.
