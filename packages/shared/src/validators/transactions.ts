@@ -110,6 +110,37 @@ export const createDeliveryChallanSchema = z.object({
 });
 export type CreateDeliveryChallanInput = z.infer<typeof createDeliveryChallanSchema>;
 
+export const deliveryRunStatusSchema = z.enum(['DRAFT', 'DISPATCHED', 'DELIVERED', 'CANCELLED']);
+
+export const deliveryRunVehicleInputSchema = z.object({
+  code: z.string().min(1).max(20),
+  label: z.string().min(1).max(100),
+  driverName: z.string().max(100).nullable().optional(),
+});
+
+export const deliveryRunLineInputSchema = z.object({
+  salesOrderLineId: z.string().uuid(),
+  quantity: z.coerce.number().positive(),
+  vehicleCode: z.string().min(1).max(20),
+  batchCode: z.string().max(50).nullable().optional(),
+});
+
+export const createDeliveryRunSchema = z.object({
+  runDate: z.coerce.date().optional(),
+  notes: z.string().max(2000).optional(),
+  vehicles: z.array(deliveryRunVehicleInputSchema).min(1),
+  lines: z.array(deliveryRunLineInputSchema).min(1),
+});
+export type CreateDeliveryRunInput = z.infer<typeof createDeliveryRunSchema>;
+
+export const updateDeliveryRunSchema = createDeliveryRunSchema;
+export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
+
+export const dispatchDeliveryRunSchema = z.object({
+  locationId: z.string().uuid().optional(),
+});
+export type DispatchDeliveryRunInput = z.infer<typeof dispatchDeliveryRunSchema>;
+
 export const recordChallanReturnSchema = z.object({
   lines: z
     .array(

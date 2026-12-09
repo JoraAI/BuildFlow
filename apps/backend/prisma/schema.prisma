@@ -148,6 +148,14 @@ enum DeliveryChallanStatus {
   CANCELLED
 }
 
+/// Multi-customer / multi-vehicle dispatch wave (enterprise IM).
+enum DeliveryRunStatus {
+  DRAFT
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
 /// Line-level condition when goods come back from a customer.
 enum ReturnKind {
   GOOD
@@ -448,6 +456,7 @@ model Company {
   /// INVENTORY_HORIZONTAL_PLATFORM (Phase 9.2): quotes.
   quotes              Quote[] @relation("QuoteCompany")
   deliveryChallans    DeliveryChallan[]
+  deliveryRuns        DeliveryRun[]
   salesReturns        SalesReturn[]
   purchaseReturns     PurchaseReturn[]
   creditNotes         CreditNote[]
@@ -1323,15 +1332,87 @@ model DeliveryChallan {
   createdBy    String?               @map("created_by") @db.Uuid
   createdAt    DateTime              @default(now()) @map("created_at")
   updatedAt    DateTime              @updatedAt @map("updated_at")
+  /// Set when challan was generated from a multi-customer delivery run.
+  deliveryRunId        String? @map("delivery_run_id") @db.Uuid
+  deliveryRunVehicleId String? @map("delivery_run_vehicle_id") @db.Uuid
 
-  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
-  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  lines    DeliveryChallanLine[]
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesOrder         SalesOrder?         @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  customer           Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  deliveryRun        DeliveryRun?        @relation(fields: [deliveryRunId], references: [id], onDelete: SetNull)
+  deliveryRunVehicle DeliveryRunVehicle? @relation(fields: [deliveryRunVehicleId], references: [id], onDelete: SetNull)
+  lines              DeliveryChallanLine[]
 
   @@index([companyId])
+  @@index([deliveryRunId])
   @@unique([companyId, dcNumber])
   @@map("delivery_challans")
+}
+
+/// Dispatch wave: partial qtys across many SOs/customers, split by vehicle.
+model DeliveryRun {
+  id           String            @id @default(uuid()) @db.Uuid
+  companyId    String            @map("company_id") @db.Uuid
+  projectId    String            @map("project_id") @db.Uuid
+  runNumber    String            @map("run_number")
+  status       DeliveryRunStatus @default(DRAFT)
+  runDate      DateTime          @map("run_date") @db.Date
+  notes        String?
+  dispatchedAt DateTime?         @map("dispatched_at")
+  deliveredAt  DateTime?         @map("delivered_at")
+  createdBy    String?           @map("created_by") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  company  Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vehicles DeliveryRunVehicle[]
+  lines    DeliveryRunLine[]
+  challans DeliveryChallan[]
+
+  @@unique([companyId, runNumber])
+  @@index([companyId, status])
+  @@index([companyId, runDate])
+  @@map("delivery_runs")
+}
+
+model DeliveryRunVehicle {
+  id            String  @id @default(uuid()) @db.Uuid
+  deliveryRunId String  @map("delivery_run_id") @db.Uuid
+  code          String
+  label         String
+  driverName    String? @map("driver_name")
+
+  deliveryRun DeliveryRun       @relation(fields: [deliveryRunId], references: [id], onDelete: Cascade)
+  lines       DeliveryRunLine[]
+  challans    DeliveryChallan[]
+
+  @@unique([deliveryRunId, code])
+  @@index([deliveryRunId])
+  @@map("delivery_run_vehicles")
+}
+
+model DeliveryRunLine {
+  id               String  @id @default(uuid()) @db.Uuid
+  deliveryRunId    String  @map("delivery_run_id") @db.Uuid
+  vehicleId        String  @map("vehicle_id") @db.Uuid
+  salesOrderId     String  @map("sales_order_id") @db.Uuid
+  salesOrderLineId String  @map("sales_order_line_id") @db.Uuid
+  customerId       String? @map("customer_id") @db.Uuid
+  customerName     String  @map("customer_name")
+  resourceId       String  @map("resource_id") @db.Uuid
+  itemName         String  @map("item_name")
+  unit             String
+  quantity         Decimal @db.Decimal(12, 3)
+  rate             Decimal @default(0) @db.Decimal(12, 2)
+  batchCode        String? @map("batch_code")
+
+  deliveryRun DeliveryRun        @relation(fields: [deliveryRunId], references: [id], onDelete: Cascade)
+  vehicle     DeliveryRunVehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryRunId])
+  @@index([salesOrderId])
+  @@index([salesOrderLineId])
+  @@map("delivery_run_lines")
 }
 
 model DeliveryChallanLine {

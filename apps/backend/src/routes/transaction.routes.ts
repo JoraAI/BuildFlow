@@ -17,6 +17,9 @@ import {
   salesOrderScheduleQuerySchema,
   salesOrderActionSchema,
   createDeliveryChallanSchema,
+  createDeliveryRunSchema,
+  updateDeliveryRunSchema,
+  dispatchDeliveryRunSchema,
   createInvoiceFromSalesOrderSchema,
   createSalesReturnSchema,
   createPurchaseReturnSchema,
@@ -58,6 +61,31 @@ transactionRouter.patch(
 transactionRouter.get('/sales-orders/:id', validate({ params: idParams }), transactionController.getSalesOrder);
 transactionRouter.post('/sales-orders/:id/action', canManage, validate({ params: idParams, body: salesOrderActionSchema }), transactionController.updateSalesOrderStatus);
 transactionRouter.post('/sales-orders/:id/invoice', canManage, validate({ params: idParams, body: createInvoiceFromSalesOrderSchema }), transactionController.createInvoiceFromSalesOrder);
+
+// Delivery runs (multi-customer / multi-vehicle) — static paths before :id challans
+transactionRouter.get('/delivery-runs/open-shipments', transactionController.listOpenShipments);
+transactionRouter.get('/delivery-runs', transactionController.listDeliveryRuns);
+transactionRouter.post(
+  '/delivery-runs',
+  canManage,
+  validate({ body: createDeliveryRunSchema }),
+  transactionController.createDeliveryRun,
+);
+transactionRouter.get('/delivery-runs/:id', validate({ params: idParams }), transactionController.getDeliveryRun);
+transactionRouter.put(
+  '/delivery-runs/:id',
+  canManage,
+  validate({ params: idParams, body: updateDeliveryRunSchema }),
+  transactionController.updateDeliveryRun,
+);
+transactionRouter.post('/delivery-runs/:id/cancel', canManage, validate({ params: idParams }), transactionController.cancelDeliveryRun);
+transactionRouter.post(
+  '/delivery-runs/:id/dispatch',
+  canManage,
+  validate({ params: idParams, body: dispatchDeliveryRunSchema }),
+  transactionController.dispatchDeliveryRun,
+);
+transactionRouter.post('/delivery-runs/:id/deliver', canManage, validate({ params: idParams }), transactionController.deliverDeliveryRun);
 
 // Delivery challans
 transactionRouter.get('/delivery-challans', transactionController.listDeliveryChallans);

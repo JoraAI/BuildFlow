@@ -128,6 +128,8 @@ export interface DebitNote {
 const transactionKeys = {
   salesOrders: ['transactions', 'sales-orders'] as const,
   deliveryChallans: ['transactions', 'delivery-challans'] as const,
+  deliveryRuns: ['transactions', 'delivery-runs'] as const,
+  openShipments: ['transactions', 'delivery-runs', 'open-shipments'] as const,
   salesReturns: ['transactions', 'returns', 'sales'] as const,
   purchaseReturns: ['transactions', 'returns', 'purchase'] as const,
   creditNotes: ['transactions', 'notes', 'credit'] as const,
@@ -278,6 +280,101 @@ export function useChallanReturn() {
       apiFetch<DeliveryChallan>(`/inventory/transactions/delivery-challans/${id}/return`, {
         method: 'POST',
         body: JSON.stringify({ lines, locationId }),
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
+/* ── Delivery runs (multi-customer / multi-vehicle) ───────────────── */
+
+export type OpenShipmentLine = {
+  salesOrderId: string;
+  soNumber: string;
+  customerId: string | null;
+  customerName: string;
+  salesOrderLineId: string;
+  resourceId: string;
+  itemName: string;
+  unit: string;
+  orderedQty: number;
+  deliveredQty: number;
+  reservedQty: number;
+  remainingQty: number;
+  rate: number;
+};
+
+export type DeliveryRun = {
+  id: string;
+  runNumber: string;
+  status: 'DRAFT' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
+  runDate: string;
+  notes?: string | null;
+  vehicles: Array<{ id: string; code: string; label: string; driverName?: string | null }>;
+  lines: Array<{
+    id: string;
+    vehicleId: string;
+    salesOrderId: string;
+    salesOrderLineId: string;
+    customerName: string;
+    itemName: string;
+    unit: string;
+    quantity: string | number;
+  }>;
+  challans?: Array<{ id: string; dcNumber: string; customerName: string; status: string }>;
+};
+
+export function useOpenShipments(enabled = true) {
+  return useQuery({
+    queryKey: transactionKeys.openShipments,
+    enabled,
+    queryFn: () =>
+      apiFetch<OpenShipmentLine[]>('/inventory/transactions/delivery-runs/open-shipments'),
+  });
+}
+
+export function useDeliveryRuns() {
+  return useQuery({
+    queryKey: transactionKeys.deliveryRuns,
+    queryFn: () => apiFetch<DeliveryRun[]>('/inventory/transactions/delivery-runs'),
+  });
+}
+
+export function useCreateDeliveryRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      notes?: string;
+      vehicles: Array<{ code: string; label: string; driverName?: string | null }>;
+      lines: Array<{
+        salesOrderLineId: string;
+        quantity: number;
+        vehicleCode: string;
+        batchCode?: string | null;
+      }>;
+    }) =>
+      apiFetch<DeliveryRun>('/inventory/transactions/delivery-runs', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
+export function useDeliveryRunAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      action,
+      locationId,
+    }: {
+      id: string;
+      action: 'dispatch' | 'deliver' | 'cancel';
+      locationId?: string;
+    }) =>
+      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify(locationId ? { locationId } : {}),
       }),
     onSuccess: () => invalidateTransactions(qc),
   });

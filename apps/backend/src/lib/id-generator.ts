@@ -36,6 +36,7 @@ type EntityType =
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2): transaction engine doc numbers.
   | 'so'
   | 'dc'
+  | 'dr'
   | 'sales-return'
   | 'purchase-return'
   | 'credit-note'
@@ -58,6 +59,7 @@ const PREFIXES: Record<EntityType, string> = {
   submittal: 'SUB',
   so: 'SO',
   dc: 'DC',
+  dr: 'DR',
   'sales-return': 'SRET',
   'purchase-return': 'PRET',
   'credit-note': 'CN',

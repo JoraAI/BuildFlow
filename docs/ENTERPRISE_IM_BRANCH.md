@@ -114,3 +114,13 @@ Do **not** cherry-pick migration folders from `main`. Port schema changes as **n
 ## Incoming customer POs
 
 See **[INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md)** for Gmail IMAP, WhatsApp linked-device setup, LLM env, review flow, and troubleshooting.
+
+## Dispatch runs (multi-batch / multi-customer / multi-vehicle)
+
+Customer POs are **Sales Orders**. Stock can ship in waves:
+
+- **Partial qty** per line (e.g. 5 of 20 now, rest later when stock arrives from manufacturer).
+- **Multiple orders / customers** on one **Dispatch run** (Sales → Dispatch runs).
+- **Multiple vehicles** on the same run — assign each line to Truck 1 / Truck 2, etc.
+- On dispatch, the system stock-OUTs once and creates **delivery challans per customer × vehicle** for paperwork.
+- Undelivered remainder stays on the SO for a later run. Single-SO challans still work for simple ship.

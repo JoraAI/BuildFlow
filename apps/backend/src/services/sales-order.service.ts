@@ -24,8 +24,8 @@ import {
 } from './invoice.service';
 import { notifyLowStock } from './inventory-alerts.service';
 import { resolveEffectiveRates } from './price-list.service';
-import { allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
+import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
 import type {
   CreateSalesOrderInput,
   CreateScheduledSaleInput,
@@ -363,115 +363,32 @@ export async function dispatchDeliveryChallan(
   if (!dc) throw ApiError.notFound('Delivery challan not found');
   if (dc.status !== 'DRAFT') throw ApiError.badRequest('Only draft challans can be dispatched');
 
-  // Convert transaction-unit qty → base for stock; deliveredQty stays in line unit.
-  const unitFactors = await loadUnitFactors(
-    companyId,
-    dc.lines.map((l) => ({ resourceId: l.resourceId, unit: l.unit })),
-  );
-
   const updated = await prisma.$transaction(async (tx) => {
-    // INVENTORY_HORIZONTAL_PLATFORM (Phase 3.1): dispatch from a specific
-    // warehouse (inventory only; omitted = company default location).
     const location = await getOrCreateProjectStockLocation(companyId, projectId, tx, {
       locationId: opts?.locationId,
     });
-    const dcResourceModes = await tx.resource.findMany({
-      where: { id: { in: dc.lines.map((l) => l.resourceId) } },
-      select: { id: true, trackingMode: true },
+    await applyDispatchStockOut(tx, {
+      companyId,
+      locationId: location.id,
+      referenceType: 'DELIVERY_CHALLAN',
+      referenceId: dc.id,
+      referenceLabel: `Dispatch ${dc.dcNumber}`,
+      lines: dc.lines.map((line) => ({
+        resourceId: line.resourceId,
+        itemName: line.itemName,
+        unit: line.unit,
+        quantity: Number(line.quantity),
+        salesOrderLineId: line.salesOrderLineId,
+        batchCode: line.batchCode,
+      })),
     });
-    const dcTracking = new Map(dcResourceModes.map((r) => [r.id, r.trackingMode]));
-
-    for (const line of dc.lines) {
-      const balance = await tx.stockBalance.findUnique({
-        where: { locationId_resourceId: { locationId: location.id, resourceId: line.resourceId } },
-      });
-      const onHand = balance ? Number(balance.quantity) : 0;
-      const lineQty = Number(line.quantity);
-      const factor = unitFactors.get(unitFactorKey(line.resourceId, line.unit)) ?? 1;
-      const stockQty = toBaseQty(lineQty, factor);
-      if (!balance || onHand < stockQty) {
-        throw ApiError.unprocessable(
-          `${line.itemName}: only ${onHand} on hand in ${location.name}, challan requires ${stockQty} base - dispatch aborted.`,
-        );
-      }
-      const res = await tx.resource.findUnique({
-        where: { id: line.resourceId },
-        select: { avgCost: true, name: true, unit: true },
-      });
-      // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch-tracked items are
-      // FEFO-allocated out on dispatch - one OUT movement per lot.
-      // Allocate lots BEFORE decrementing aggregate so orphan-stock backfill
-      // can sync LEGACY lots to the full on-hand qty.
-      if (isBatchTracked(dcTracking.get(line.resourceId))) {
-        const allocations = await allocateBatchOut(tx, {
-          locationId: location.id,
-          resourceId: line.resourceId,
-          resourceName: res?.name ?? line.itemName,
-          unit: res?.unit ?? line.unit,
-          quantity: stockQty,
-        });
-        await tx.stockBalance.update({
-          where: { id: balance.id },
-          data: { quantity: { decrement: stockQty } },
-        });
-        for (const alloc of allocations) {
-          await tx.stockMovement.create({
-            data: {
-              locationId: location.id,
-              resourceId: line.resourceId,
-              quantity: alloc.quantity,
-              type: 'OUT',
-              referenceType: 'DELIVERY_CHALLAN',
-              referenceId: dc.id,
-              notes: `Dispatch ${dc.dcNumber} (lot ${alloc.batchCode})`,
-              unitCost: Number(res?.avgCost ?? 0),
-              inventoryValue: Math.round(Number(res?.avgCost ?? 0) * alloc.quantity * 100) / 100,
-              batchCode: alloc.batchCode,
-            },
-          });
-        }
-      } else {
-        await tx.stockBalance.update({
-          where: { id: balance.id },
-          data: { quantity: { decrement: stockQty } },
-        });
-        await tx.stockMovement.create({
-          data: {
-            locationId: location.id,
-            resourceId: line.resourceId,
-            quantity: stockQty,
-            type: 'OUT',
-            referenceType: 'DELIVERY_CHALLAN',
-            referenceId: dc.id,
-            notes: `Dispatch ${dc.dcNumber}`,
-            // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.2): cost at WAC.
-            unitCost: Number(res?.avgCost ?? 0),
-            inventoryValue: Math.round(Number(res?.avgCost ?? 0) * stockQty * 100) / 100,
-            // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.3): optional batch / lot code.
-            batchCode: line.batchCode,
-          },
-        });
-      }
-      if (line.salesOrderLineId) {
-        await tx.salesOrderLine.update({
-          where: { id: line.salesOrderLineId },
-          data: { deliveredQty: { increment: lineQty } },
-        });
-      }
-    }
     const dispatched = await tx.deliveryChallan.update({
       where: { id: dc.id },
       data: { status: 'DISPATCHED', dispatchedAt: new Date() },
       include: { lines: true },
     });
-
-    // If every SO line is now fully delivered, move the SO to DELIVERED.
     if (dc.salesOrderId) {
-      const soLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: dc.salesOrderId } });
-      const allDelivered = soLines.every((l) => Number(l.deliveredQty) >= Number(l.quantity) - 0.0001);
-      if (allDelivered) {
-        await tx.salesOrder.update({ where: { id: dc.salesOrderId }, data: { status: 'DELIVERED' } });
-      }
+      await markSalesOrdersDeliveredIfComplete(tx, [dc.salesOrderId]);
     }
     return dispatched;
   });

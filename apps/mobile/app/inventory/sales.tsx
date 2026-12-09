@@ -7,6 +7,7 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   useSalesOrders, useCreateSalesOrder, useSalesOrderAction, useInvoiceFromSalesOrder,
   useDeliveryChallans, useCreateDeliveryChallan, useChallanTransition, useChallanReturn,
+  useDeliveryRuns, useDeliveryRunAction, type DeliveryRun,
   useSalesReturns, useCreateSalesReturn, useApproveSalesReturn,
   usePurchaseReturns, useCreatePurchaseReturn,
   useCreditNotes, useDebitNotes, useIssueCreditNote, useIssueDebitNote,
@@ -15,6 +16,7 @@ import {
 import {
   NewSalesOrderModal, NewChallanModal, SalesReturnModal, PurchaseReturnModal, DispatchChallanSheet, ChallanReturnModal,
 } from '@/components/inventory/TransactionModals';
+import { DispatchRunModal } from '@/components/inventory/DispatchRunModal';
 import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
 import { useCompany } from '@/services/settings.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
@@ -48,14 +50,15 @@ type SoInvoiceConfirm = {
   focusDeliveryId?: string;
 };
 
-type Tab = 'orders' | 'schedule' | 'deliveries' | 'returns' | 'notes' | 'cash';
+type Tab = 'orders' | 'schedule' | 'deliveries' | 'runs' | 'returns' | 'notes' | 'cash';
 /** Tabs rendered by the shared filtered list (schedule + cash have their own panels). */
 type ListTab = Exclude<Tab, 'cash' | 'schedule'>;
 
 const BASE_TABS: readonly SegmentedTab<Tab>[] = [
   { value: 'orders', label: 'Sales orders' },
   { value: 'schedule', label: 'Schedule' },
-  { value: 'deliveries', label: 'Deliveries' },
+  { value: 'deliveries', label: 'Challans' },
+  { value: 'runs', label: 'Dispatch runs' },
   { value: 'returns', label: 'Returns' },
   { value: 'notes', label: 'Credit/Debit notes' },
 ];
@@ -71,6 +74,13 @@ const STATUS_TABS: Record<ListTab, readonly SegmentedTab<string>[]> = {
     { value: 'CANCELLED', label: 'Cancelled' },
   ],
   deliveries: [
+    { value: 'ALL', label: 'All' },
+    { value: 'DRAFT', label: 'Draft' },
+    { value: 'DISPATCHED', label: 'Dispatched' },
+    { value: 'DELIVERED', label: 'Delivered' },
+    { value: 'CANCELLED', label: 'Cancelled' },
+  ],
+  runs: [
     { value: 'ALL', label: 'All' },
     { value: 'DRAFT', label: 'Draft' },
     { value: 'DISPATCHED', label: 'Dispatched' },
@@ -121,6 +131,7 @@ function returnSourceHref(item: SalesReturn | PurchaseReturn): string {
 const SEARCH_PLACEHOLDER: Record<ListTab, string> = {
   orders: 'Search SO #, customer, notes…',
   deliveries: 'Search challan #, customer, SO #…',
+  runs: 'Search run #, notes…',
   returns: 'Search return #, party, reason…',
   notes: 'Search note #, party…',
 };
@@ -162,6 +173,7 @@ export default function InventorySalesScreen() {
   const setTab = filters.setTab;
   const [soOpen, setSoOpen] = useState(false);
   const [challanOpen, setChallanOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState(false);
   const [dispatchChallan, setDispatchChallan] = useState<DeliveryChallan | null>(null);
   const [returnChallan, setReturnChallan] = useState<DeliveryChallan | null>(null);
   const [salesReturnOpen, setSalesReturnOpen] = useState(false);
@@ -176,6 +188,8 @@ export default function InventorySalesScreen() {
 
   const orders = useSalesOrders();
   const challans = useDeliveryChallans();
+  const deliveryRuns = useDeliveryRuns();
+  const deliveryRunAction = useDeliveryRunAction();
   const salesReturns = useSalesReturns();
   const purchaseReturns = usePurchaseReturns();
   const creditNotes = useCreditNotes();
@@ -241,8 +255,10 @@ export default function InventorySalesScreen() {
   const headerAction = () => {
     if (tab === 'orders') setSoOpen(true);
     else if (tab === 'deliveries') setChallanOpen(true);
+    else if (tab === 'runs') setRunOpen(true);
   };
-  const headerLabel = tab === 'orders' ? 'New order' : tab === 'deliveries' ? 'New challan' : undefined;
+  const headerLabel =
+    tab === 'orders' ? 'New order' : tab === 'deliveries' ? 'New challan' : tab === 'runs' ? 'New dispatch run' : undefined;
 
   const orderLines = (item: SalesOrder): PreviewLine[] =>
     item.lines.map((l) => ({
@@ -741,6 +757,7 @@ export default function InventorySalesScreen() {
   const loading =
     (tab === 'orders' && orders.isLoading) ||
     (tab === 'deliveries' && challans.isLoading) ||
+    (tab === 'runs' && deliveryRuns.isLoading) ||
     (tab === 'returns' && (salesReturns.isLoading || purchaseReturns.isLoading)) ||
     (tab === 'notes' && (creditNotes.isLoading || debitNotes.isLoading));
 
@@ -751,6 +768,8 @@ export default function InventorySalesScreen() {
         ? (orders.data ?? [])
         : tab === 'deliveries'
           ? (challans.data ?? [])
+          : tab === 'runs'
+            ? (deliveryRuns.data ?? [])
           : tab === 'returns'
             ? [...(salesReturns.data ?? []), ...(purchaseReturns.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             : [...creditRows, ...debitRows].sort((a, b) => b.id.localeCompare(a.id));
@@ -759,6 +778,7 @@ export default function InventorySalesScreen() {
   const haystack = (row: any): Array<string | null | undefined> => {
     if (tab === 'orders') return [row.soNumber, row.customerName, row.notes];
     if (tab === 'deliveries') return [row.dcNumber, row.customerName, row.salesOrder?.soNumber, row.notes];
+    if (tab === 'runs') return [row.runNumber, row.notes];
     if (tab === 'returns') return [row.returnNumber, row.customerName, row.vendorName, row.reason];
     return [row.number, row.party];
   };
@@ -780,9 +800,70 @@ export default function InventorySalesScreen() {
     clearFocus: filters.clearFocus,
   });
 
+  const renderRun = ({ item }: { item: DeliveryRun }) => (
+    <Card className={`mx-4 mb-2 p-4 ${focusedClassName(item.id)}`}>
+      <View className="flex-row items-start justify-between gap-2">
+        <View className="flex-1 min-w-0">
+          <Text className="text-sm font-semibold text-text">{item.runNumber}</Text>
+          <Text className="text-xs text-muted mt-0.5">
+            {item.vehicles.length} vehicle{item.vehicles.length === 1 ? '' : 's'} · {item.lines.length} line
+            {item.lines.length === 1 ? '' : 's'}
+            {item.challans?.length ? ` · ${item.challans.length} challan(s)` : ''}
+          </Text>
+        </View>
+        <Badge label={item.status} color={STATUS_COLOR[item.status] ?? 'neutral'} />
+      </View>
+      <View className="flex-row flex-wrap gap-2 mt-3">
+        {item.status === 'DRAFT' ? (
+          <>
+            <Button
+              label="Dispatch"
+              size="sm"
+              variant="accent"
+              disabled={busy}
+              onPress={() => {
+                void run(async () => {
+                  await deliveryRunAction.mutateAsync({ id: item.id, action: 'dispatch' });
+                  toast.success('Run dispatched');
+                });
+              }}
+            />
+            <Button
+              label="Cancel"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => {
+                void run(async () => {
+                  await deliveryRunAction.mutateAsync({ id: item.id, action: 'cancel' });
+                  toast.success('Run cancelled');
+                });
+              }}
+            />
+          </>
+        ) : null}
+        {item.status === 'DISPATCHED' ? (
+          <Button
+            label="Mark delivered"
+            size="sm"
+            variant="accent"
+            disabled={busy}
+            onPress={() => {
+              void run(async () => {
+                await deliveryRunAction.mutateAsync({ id: item.id, action: 'deliver' });
+                toast.success('Run delivered');
+              });
+            }}
+          />
+        ) : null}
+      </View>
+    </Card>
+  );
+
   const renderRow = ({ item }: { item: any }) => {
     if (tab === 'orders') return renderOrder({ item: item as SalesOrder });
     if (tab === 'deliveries') return renderChallan({ item: item as DeliveryChallan });
+    if (tab === 'runs') return renderRun({ item: item as DeliveryRun });
     if (tab === 'returns') return renderReturn({ item: item as SalesReturn | PurchaseReturn });
     return renderNote({ item });
   };
@@ -917,12 +998,14 @@ export default function InventorySalesScreen() {
                 title={
                   tab === 'orders' ? 'No sales orders yet'
                   : tab === 'deliveries' ? 'No delivery challans yet'
+                  : tab === 'runs' ? 'No dispatch runs yet'
                   : tab === 'returns' ? 'No returns yet'
                   : 'No credit/debit notes yet'
                 }
                 description={
                   tab === 'orders' ? 'Issue stock from Stock/materials to create a counter sale, or tap New order for the formal flow.'
                   : tab === 'deliveries' ? 'Confirm a sales order, then create a challan.'
+                  : tab === 'runs' ? 'Ship partial qtys across customers and vehicles with New dispatch run.'
                   : tab === 'returns' ? 'Record a return against an invoice or bill.'
                   : 'Notes are created automatically from returns.'
                 }
@@ -958,6 +1041,7 @@ export default function InventorySalesScreen() {
           }}
         />
       ) : null}
+      {runOpen ? <DispatchRunModal open={runOpen} onClose={() => setRunOpen(false)} /> : null}
       {dispatchChallan ? (
         <DispatchChallanSheet
           open
