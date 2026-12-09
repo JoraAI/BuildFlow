@@ -1,5 +1,5 @@
 /**
- * Keep ice-cream / inventory owner chrome fresh without a hard refresh.
+ * Keep inventory owner chrome fresh without a hard refresh.
  * Polls the unread bell; when a new notification arrives (e.g. B2B order),
  * immediately refetch stock, sales, and dashboard. Also refetches on app/tab focus.
  */

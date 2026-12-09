@@ -41,8 +41,8 @@ import {
   useRegenerateBuyerInvite,
   type BuyerInviteRow,
   type BuyerUserRow,
-} from '@/services/ice-cream.queries';
-import { useBuyerInviteFeatures, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
+} from '@/services/b2b-buyer.queries';
+import { useBuyerInviteFeatures, useRoleBasedPricing } from '@/hooks/useInventoryVertical';
 
 type Kind = 'customer' | 'vendor';
 

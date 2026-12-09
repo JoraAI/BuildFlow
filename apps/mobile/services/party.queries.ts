@@ -121,7 +121,7 @@ export function useDeleteCustomer() {
       apiFetch<PartyRow>(`/inventory/parties/customers/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: partyKeys.customers });
-      void qc.invalidateQueries({ queryKey: ['ice-cream', 'buyers'] });
+      void qc.invalidateQueries({ queryKey: ['b2b', 'buyers'] });
     },
   });
 }

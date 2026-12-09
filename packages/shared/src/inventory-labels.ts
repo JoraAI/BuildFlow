@@ -71,7 +71,7 @@ export function usesEventLightingCopy(
   return profile === 'EQUIPMENT';
 }
 
-/** Manufacturer vertical: recipes, production batches. */
+/** Manufacturer vertical: recipes, production, B2B buyer catalog (for now). */
 export function usesManufacturerFeatures(vertical?: string | null): boolean {
   return vertical === 'MANUFACTURER';
 }
@@ -82,11 +82,11 @@ export function usesIceCreamManufacturerCopy(vertical?: string | null): boolean 
 }
 
 /**
- * B2B buyer-app invites (publish catalog / invite buyers).
- * Manufacturer today; wholesaler/super-distributor on enterprise IM (semantics evolve later).
+ * B2B buyer-app invites — manufacturer-only until a dedicated wholesaler/distributor pass.
+ * Kept as a named helper so call sites do not re-check the string.
  */
 export function usesBuyerInviteFeatures(vertical?: string | null): boolean {
-  return vertical === 'WHOLESALER' || usesManufacturerFeatures(vertical);
+  return usesManufacturerFeatures(vertical);
 }
 
 /** Wholesaler + manufacturer: distributor / customer sell prices. */

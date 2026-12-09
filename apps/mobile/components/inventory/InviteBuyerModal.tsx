@@ -9,7 +9,7 @@ import {
   useInviteBuyer,
   useRegenerateBuyerInvite,
   type BuyerInviteCreated,
-} from '@/services/ice-cream.queries';
+} from '@/services/b2b-buyer.queries';
 import type { PartyRow } from '@/services/party.queries';
 
 export function InviteBuyerModal({

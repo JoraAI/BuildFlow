@@ -6,7 +6,7 @@ import React from 'react';
 import { View, Text, ScrollView, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useRouter } from 'expo-router';
-import { useManufacturerVertical } from '@/hooks/useIceCreamVertical';
+import { useManufacturerVertical } from '@/hooks/useInventoryVertical';
 import { useViewport } from '@/hooks/useViewport';
 import {
   INVENTORY_ACCENT,

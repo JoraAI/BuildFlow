@@ -67,23 +67,12 @@ export async function assertInventoryFeature(
     );
   }
   if (
-    (flag === 'recipes' || flag === 'production_batches') &&
+    (flag === 'recipes' || flag === 'production_batches' || flag === 'b2b_buyer_app') &&
     company.inventoryVertical !== 'MANUFACTURER'
   ) {
     throw new ApiError(
       'FORBIDDEN',
       'This feature is available only to Manufacturer vertical tenants (Settings → Shop vertical).',
-    );
-  }
-  // Buyer invites: manufacturer + wholesaler (super-distributor); retailer excluded.
-  if (
-    flag === 'b2b_buyer_app' &&
-    company.inventoryVertical !== 'MANUFACTURER' &&
-    company.inventoryVertical !== 'WHOLESALER'
-  ) {
-    throw new ApiError(
-      'FORBIDDEN',
-      'Buyer invites are available to Wholesaler and Manufacturer verticals (Settings → Shop vertical).',
     );
   }
 }

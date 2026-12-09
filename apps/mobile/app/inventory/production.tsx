@@ -25,7 +25,7 @@ import {
   useSalesDashboard,
   type RecipeRow,
   type ProductionRow,
-} from '@/services/ice-cream.queries';
+} from '@/services/b2b-buyer.queries';
 import { formatINR } from '@/utils/format';
 import { confirmAsync } from '@/utils/confirm';
 import { useRouter } from 'expo-router';

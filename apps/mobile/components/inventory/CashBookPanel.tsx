@@ -19,7 +19,7 @@ import {
   useUpdateCashBookCategory,
   type CashBookCategory,
   type CashBookEntry,
-} from '@/services/ice-cream.queries';
+} from '@/services/b2b-buyer.queries';
 
 function shiftDate(dateOnly: string, days: number): string {
   const next = parseDateOnlyToLocalDate(dateOnly);

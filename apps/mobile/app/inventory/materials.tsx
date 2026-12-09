@@ -18,7 +18,7 @@ import {
   useUploadMaterialImage,
   type Resource,
 } from '@/services/estimate.queries';
-import { useSetB2bPublished } from '@/services/ice-cream.queries';
+import { useSetB2bPublished } from '@/services/b2b-buyer.queries';
 import {
   useQuickVendorReceipt,
   useStockSummary,
@@ -49,7 +49,7 @@ import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import { inventoryProcurementHref } from '@/utils/navigation-paths';
-import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
+import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useInventoryVertical';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import { INVENTORY_ACCENT } from '@/components/navigation/InventoryTabBar';
 import { InventoryScreenList, inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';

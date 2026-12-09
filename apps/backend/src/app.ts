@@ -35,7 +35,7 @@ import { inventoryAiRouter } from './routes/inventory-ai.routes';
 import { inventoryGtmRouter } from './routes/inventory-gtm.routes';
 import { inventoryCatalogRouter } from './routes/inventory-catalog.routes';
 import { companyUnitRouter } from './routes/company-unit.routes';
-import { buyerPublicRouter, iceCreamStaffRouter } from './routes/ice-cream.routes';
+import { buyerPublicRouter, b2bStaffRouter } from './routes/b2b.routes';
 import { cashBookRouter } from './routes/cash-book.routes';
 import { inventoryActivityRouter } from './routes/inventory-activity.routes';
 import { inventoryBackupRouter } from './routes/inventory-backup.routes';
@@ -151,7 +151,8 @@ app.use('/api/inventory/auditor', auditorRouter);
 app.use('/api/inventory/activity', inventoryActivityRouter);
 app.use('/api/inventory/backup', inventoryBackupRouter);
 app.use('/api/inventory/cash-book', cashBookRouter);
-app.use('/api/inventory/ice-cream', iceCreamStaffRouter);
+app.use('/api/inventory/b2b', b2bStaffRouter);
+app.use('/api/inventory/ice-cream', b2bStaffRouter); // alias
 app.use('/api/inventory/reorder', reorderRouter);
 app.use('/api/inventory/analytics', inventoryAnalyticsRouter);
 app.use('/api/inventory/ai', inventoryAiRouter);
