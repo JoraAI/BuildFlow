@@ -1,6 +1,6 @@
 /**
  * B2B staff + buyer public routes (enterprise rename from ice-cream).
- * Staff: /api/inventory/b2b/* (alias /api/inventory/ice-cream/*)
+ * Staff: /api/inventory/b2b/*
  * Buyer public: /api/buyer/*
  */
 import { Router } from 'express';

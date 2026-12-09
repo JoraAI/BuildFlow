@@ -15,7 +15,7 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 - Construction ERP is **removed** on this branch (routes, screens, Prisma models).
 - Buyer-app / invites remain manufacturer-gated for now (wholesaler/distributor invite pass later).
 - Hide manufacturer **Production** tab; retailer-only kirana overlays stay gated off for WHOLESALER.
-- Naming: staff B2B API is `/api/inventory/b2b` (alias `/api/inventory/ice-cream`); mobile uses `b2b-buyer.queries` + `useInventoryVertical`.
+- Naming: staff B2B API is `/api/inventory/b2b` only; mobile uses `b2b-buyer.queries` + `useInventoryVertical`.
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
 - **Migration history on this branch is IM-only** (single baseline after squash). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
 

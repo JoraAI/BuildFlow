@@ -152,7 +152,6 @@ app.use('/api/inventory/activity', inventoryActivityRouter);
 app.use('/api/inventory/backup', inventoryBackupRouter);
 app.use('/api/inventory/cash-book', cashBookRouter);
 app.use('/api/inventory/b2b', b2bStaffRouter);
-app.use('/api/inventory/ice-cream', b2bStaffRouter); // alias
 app.use('/api/inventory/reorder', reorderRouter);
 app.use('/api/inventory/analytics', inventoryAnalyticsRouter);
 app.use('/api/inventory/ai', inventoryAiRouter);
