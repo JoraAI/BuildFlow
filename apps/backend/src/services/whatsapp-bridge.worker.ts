@@ -1,6 +1,9 @@
 /**
  * Unofficial WhatsApp linked-device bridge (Baileys) for inbound customer POs.
  * Not Meta Cloud API / Twilio. Sessions can expire; against Meta ToS.
+ *
+ * After a successful QR scan WhatsApp closes the socket with status 515
+ * (restartRequired). That is expected — reconnect immediately with saved creds.
  */
 import fs from 'fs';
 import os from 'os';
@@ -12,12 +15,16 @@ import { ingestInboundMessage } from './inbound-order.service';
 
 type BridgeSock = {
   end: (err?: Error) => void;
+  logout?: () => Promise<void>;
   ev: { on: (event: string, cb: (...args: unknown[]) => void) => void };
   user?: { id?: string };
 };
 
 const sockets = new Map<string, BridgeSock>();
 const authDirs = new Map<string, string>();
+/** Skip auto-reconnect when we intentionally tear down a socket. */
+const intentionalClose = new Set<string>();
+const reconnectTimer = new Map<string, ReturnType<typeof setTimeout>>();
 
 function authDirFor(companyId: string): string {
   const dir = path.join(os.tmpdir(), `buildflow-wa-${companyId}`);
@@ -73,6 +80,33 @@ function snapshotAuthFiles(companyId: string): Record<string, string> {
   return out;
 }
 
+function clearReconnectTimer(companyId: string) {
+  const t = reconnectTimer.get(companyId);
+  if (t) clearTimeout(t);
+  reconnectTimer.delete(companyId);
+}
+
+function scheduleReconnect(companyId: string, delayMs: number) {
+  clearReconnectTimer(companyId);
+  reconnectTimer.set(
+    companyId,
+    setTimeout(() => {
+      reconnectTimer.delete(companyId);
+      void ensureWhatsAppBridgeForCompany(companyId, { force: true });
+    }, delayMs),
+  );
+}
+
+function disconnectStatusCode(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const e = err as {
+    output?: { statusCode?: number };
+    data?: { statusCode?: number };
+    statusCode?: number;
+  };
+  return e.output?.statusCode ?? e.data?.statusCode ?? e.statusCode;
+}
+
 function looksLikeOrder(text: string): boolean {
   return /(purchase\s*order|\bpo\b|\border\b|qty|quantity|please\s+supply|pcs|kg|nos)/i.test(text);
 }
@@ -95,8 +129,6 @@ async function handleIncomingMessage(companyId: string, msg: {
     '';
 
   const attachments: Array<{ filename: string; contentType: string; base64: string }> = [];
-  // Media download requires live socket helpers; text/caption path is always handled.
-  // When image/document buffers are attached by the socket layer, they arrive as base64 in message.__bfMedia.
   const media = message.__bfMedia as
     | { filename: string; contentType: string; base64: string }
     | undefined;
@@ -119,8 +151,30 @@ async function handleIncomingMessage(companyId: string, msg: {
   });
 }
 
-export async function ensureWhatsAppBridgeForCompany(companyId: string): Promise<void> {
-  if (sockets.has(companyId)) return;
+async function endSocket(companyId: string, sock: BridgeSock | undefined, logout = false) {
+  if (!sock) return;
+  intentionalClose.add(companyId);
+  try {
+    if (logout && typeof sock.logout === 'function') {
+      await sock.logout().catch(() => undefined);
+    } else {
+      sock.end();
+    }
+  } catch {
+    /* ignore */
+  }
+  sockets.delete(companyId);
+  intentionalClose.delete(companyId);
+}
+
+export async function ensureWhatsAppBridgeForCompany(
+  companyId: string,
+  opts?: { force?: boolean },
+): Promise<void> {
+  if (sockets.has(companyId)) {
+    if (!opts?.force) return;
+    await endSocket(companyId, sockets.get(companyId));
+  }
 
   let baileys: typeof import('@whiskeysockets/baileys');
   try {
@@ -147,24 +201,42 @@ export async function ensureWhatsAppBridgeForCompany(companyId: string): Promise
     version: waVersion,
     printQRInTerminal: false,
     syncFullHistory: false,
+    markOnlineOnConnect: false,
   }) as unknown as BridgeSock & {
     downloadMediaMessage?: (msg: unknown) => Promise<Buffer>;
   };
 
   sockets.set(companyId, sock);
+  await writeSettings(companyId, {
+    status: state.creds?.registered ? 'CONNECTING' : 'QR',
+    lastError: null,
+  });
 
   sock.ev.on('connection.update', (...args: unknown[]) => {
     const update = (args[0] || {}) as {
       connection?: string;
-      lastDisconnect?: { error?: { output?: { statusCode?: number } } };
+      lastDisconnect?: { error?: unknown };
       qr?: string;
+      isNewLogin?: boolean;
     };
     void (async () => {
       if (update.qr) {
         await writeSettings(companyId, { status: 'QR', qr: update.qr, lastError: null });
       }
+      if (update.isNewLogin) {
+        // Pairing succeeded; WhatsApp will close with 515 and we must reopen.
+        await saveCreds();
+        await writeSettings(companyId, {
+          status: 'RECONNECTING',
+          qr: null,
+          lastError: null,
+          authState: snapshotAuthFiles(companyId),
+        });
+      }
       if (update.connection === 'open') {
+        clearReconnectTimer(companyId);
         const phone = sock.user?.id?.replace(/:.*/, '').replace(/@.*/, '') || null;
+        await saveCreds();
         await writeSettings(companyId, {
           status: 'CONNECTED',
           qr: null,
@@ -177,19 +249,53 @@ export async function ensureWhatsAppBridgeForCompany(companyId: string): Promise
       }
       if (update.connection === 'close') {
         sockets.delete(companyId);
-        const code = update.lastDisconnect?.error?.output?.statusCode;
-        const loggedOut = code === baileys.DisconnectReason.loggedOut;
-        await writeSettings(companyId, {
-          status: loggedOut ? 'DISCONNECTED' : 'RECONNECTING',
-          qr: null,
-          lastError: loggedOut ? 'Logged out from WhatsApp' : `Disconnected (${code ?? 'unknown'})`,
-          authState: snapshotAuthFiles(companyId),
-        });
-        if (!loggedOut) {
-          setTimeout(() => {
-            void ensureWhatsAppBridgeForCompany(companyId);
-          }, 5_000);
+        if (intentionalClose.has(companyId)) return;
+
+        try {
+          await saveCreds();
+        } catch {
+          /* ignore */
         }
+        const authState = snapshotAuthFiles(companyId);
+        const code = disconnectStatusCode(update.lastDisconnect?.error);
+        const loggedOut = code === baileys.DisconnectReason.loggedOut;
+        const restartRequired = code === baileys.DisconnectReason.restartRequired; // 515
+        const replaced = code === baileys.DisconnectReason.connectionReplaced;
+
+        if (loggedOut) {
+          clearReconnectTimer(companyId);
+          await writeSettings(companyId, {
+            status: 'DISCONNECTED',
+            qr: null,
+            phone: null,
+            lastError: 'Logged out from WhatsApp — scan QR again',
+            authState: null,
+            enabled: false,
+          });
+          return;
+        }
+
+        if (replaced) {
+          clearReconnectTimer(companyId);
+          await writeSettings(companyId, {
+            status: 'DISCONNECTED',
+            qr: null,
+            lastError: 'Session replaced by another linked device / connection',
+            authState,
+          });
+          return;
+        }
+
+        // 515 after QR pair is normal — phone already shows the device as linked.
+        await writeSettings(companyId, {
+          status: 'RECONNECTING',
+          qr: null,
+          lastError: restartRequired
+            ? null
+            : `Temporary disconnect (${code ?? 'unknown'}) — reconnecting…`,
+          authState,
+        });
+        scheduleReconnect(companyId, restartRequired ? 250 : 3_000);
       }
     })();
   });
@@ -234,15 +340,8 @@ export async function ensureWhatsAppBridgeForCompany(companyId: string): Promise
 }
 
 export async function disconnectWhatsAppBridgeForCompany(companyId: string): Promise<void> {
-  const sock = sockets.get(companyId);
-  if (sock) {
-    try {
-      sock.end();
-    } catch {
-      /* ignore */
-    }
-    sockets.delete(companyId);
-  }
+  clearReconnectTimer(companyId);
+  await endSocket(companyId, sockets.get(companyId), true);
   const dir = authDirs.get(companyId);
   if (dir && fs.existsSync(dir)) {
     try {
@@ -263,7 +362,7 @@ export async function startWhatsAppBridges(): Promise<void> {
     if (s.enabled === false) continue;
     if (s.status === 'DISCONNECTED' && !s.authState) continue;
     try {
-      await ensureWhatsAppBridgeForCompany(row.companyId);
+      await ensureWhatsAppBridgeForCompany(row.companyId, { force: true });
     } catch (err) {
       logger.warn('WhatsApp bridge start failed', { companyId: row.companyId, error: String(err) });
     }

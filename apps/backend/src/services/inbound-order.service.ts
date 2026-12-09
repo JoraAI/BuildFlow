@@ -800,22 +800,31 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
 export async function requestWhatsAppQr(companyId: string, userId: string, role: string) {
   await resolveProject(companyId, userId, role);
   if (role !== 'OWNER') throw ApiError.forbidden('Only the owner can link WhatsApp');
+
+  const existing = await prisma.companyIntegration.findUnique({
+    where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
+  });
+  const prev = ((existing?.settings ?? {}) as Record<string, unknown>) || {};
+
+  // Already linked and live — do not tear down / re-show QR.
+  if (prev.status === 'CONNECTED') {
+    const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
+    await ensureWhatsAppBridgeForCompany(companyId);
+    return getWhatsAppBridgeStatus(companyId, userId, role);
+  }
+
   await prisma.companyIntegration.upsert({
     where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
     create: {
       id: randomUUID(),
       companyId,
       provider: 'WHATSAPP_BRIDGE',
-      settings: { status: 'CONNECTING', enabled: true, authState: null, qr: null },
+      settings: { status: 'CONNECTING', enabled: true, authState: null, qr: null, lastError: null },
       configuredBy: userId,
     },
     update: {
       settings: {
-        ...(((
-          await prisma.companyIntegration.findUnique({
-            where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
-          })
-        )?.settings ?? {}) as object),
+        ...prev,
         status: 'CONNECTING',
         enabled: true,
         qr: null,
@@ -825,7 +834,8 @@ export async function requestWhatsAppQr(companyId: string, userId: string, role:
     },
   });
   const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
-  await ensureWhatsAppBridgeForCompany(companyId);
+  // Force recreate so a stuck RECONNECTING socket cannot block a new QR / restart.
+  await ensureWhatsAppBridgeForCompany(companyId, { force: true });
   return getWhatsAppBridgeStatus(companyId, userId, role);
 }
 

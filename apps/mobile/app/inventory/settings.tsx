@@ -1355,7 +1355,17 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
         Status: {wa.data?.status ?? '…'}
         {wa.data?.phone ? ` · ${wa.data.phone}` : ''}
       </Text>
-      {wa.data?.qr ? (
+      {wa.data?.status === 'RECONNECTING' || wa.data?.status === 'CONNECTING' ? (
+        <Text className="text-[11px] text-muted mb-2">
+          Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED shortly.
+        </Text>
+      ) : null}
+      {wa.data?.status === 'CONNECTED' ? (
+        <Text className="text-[11px] text-muted mb-2">
+          Linked. Incoming PO chats to this number will be drafted for review.
+        </Text>
+      ) : null}
+      {wa.data?.qr && wa.data?.status !== 'CONNECTED' ? (
         <View className="mb-3 items-center">
           <Text className="text-[11px] text-muted mb-2 self-start">
             Scan in WhatsApp → Linked devices → Link a device
@@ -1364,35 +1374,54 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
             <QRCode value={wa.data.qr} size={220} bgColor="#FFFFFF" fgColor="#111111" />
           </View>
           <Text className="text-[10px] text-muted mt-2 text-center">
-            QR refreshes if it expires — tap Connect / show QR again
+            After scan, WhatsApp briefly restarts the link (code 515) — wait for CONNECTED
           </Text>
         </View>
       ) : null}
       {wa.data?.lastError ? <Text className="text-xs text-danger mb-2">{wa.data.lastError}</Text> : null}
       {isOwner ? (
         <View className="flex-row gap-2 flex-wrap">
-          <Button
-            label="Connect / show QR"
-            variant="accent"
-            size="sm"
-            onPress={() => {
-              void run(async () => {
-                await requestQr.mutateAsync();
-                toast.success('WhatsApp bridge starting — refresh for QR');
-              });
-            }}
-          />
-          <Button
-            label="Disconnect"
-            variant="secondary"
-            size="sm"
-            onPress={() => {
-              void run(async () => {
-                await disconnectWa.mutateAsync();
-                toast.success('WhatsApp disconnected');
-              });
-            }}
-          />
+          {wa.data?.status !== 'CONNECTED' &&
+          wa.data?.status !== 'CONNECTING' &&
+          wa.data?.status !== 'RECONNECTING' ? (
+            <Button
+              label={wa.data?.qr ? 'Refresh QR' : 'Connect / show QR'}
+              variant="accent"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  await requestQr.mutateAsync();
+                  toast.success('WhatsApp bridge starting — wait for QR or CONNECTED');
+                });
+              }}
+            />
+          ) : null}
+          {wa.data?.status === 'RECONNECTING' || wa.data?.status === 'CONNECTING' ? (
+            <Button
+              label="Retry connect"
+              variant="secondary"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  await requestQr.mutateAsync();
+                  toast.success('Retrying WhatsApp link…');
+                });
+              }}
+            />
+          ) : null}
+          {wa.data?.status && wa.data.status !== 'DISCONNECTED' ? (
+            <Button
+              label="Disconnect"
+              variant="secondary"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  await disconnectWa.mutateAsync();
+                  toast.success('WhatsApp disconnected');
+                });
+              }}
+            />
+          ) : null}
         </View>
       ) : null}
 
