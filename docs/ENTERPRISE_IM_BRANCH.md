@@ -15,6 +15,15 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 - Construction ERP surfaces may be removed or hard-disabled on this branch in later commits.
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
 
+## Local env profile
+
+```bash
+./scripts/use-env.sh im-sreevijayasales
+```
+
+Profile folder (outside git): `~/secrets/buildflow/im-sreevijayasales/`  
+See [scripts/ENV_PROFILES.md](../scripts/ENV_PROFILES.md). SaaS day-to-day uses `./scripts/use-env.sh saas`.
+
 ## Infra (to fill in)
 
 Separate from SaaS — do not reuse `main` Neon / host secrets:
