@@ -8,7 +8,6 @@ import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { resolveLlmConfig } from './integration.service';
 import { Decimal } from '@prisma/client/runtime/library';
-import { getEstimateVsActual } from './financial-report.service';
 import { buildPermissionAwarePrompt, buildProductMarketingPrompt } from '@buildflow/shared';
 import {
   buildOpenAiTools,
@@ -46,18 +45,6 @@ export async function buildContext(companyId: string, projectId?: string, userId
     lines.push(
       `Project: ${project.name} | Status: ${project.status} | Budget: Rs ${num(project.budget).toLocaleString('en-IN')}`,
     );
-
-    const ea = await getEstimateVsActual(companyId, projectId).catch(() => null);
-    if (ea) {
-      lines.push(`Completion: ${ea.completionPct}%`);
-      lines.push(
-        `Estimate vs Actual: estimated Rs ${ea.totalEstimated.toLocaleString('en-IN')}, actual Rs ${ea.totalActual.toLocaleString('en-IN')}, variance Rs ${ea.totalVariance.toLocaleString('en-IN')}`,
-      );
-      if (ea.flagged.length) lines.push(`Variance flags: ${ea.flagged.join('; ')}`);
-    }
-
-    const overdue = await prisma.task.count({ where: { projectId, status: 'DELAYED' } });
-    lines.push(`Overdue tasks: ${overdue}`);
 
     const outstanding = await prisma.invoice.aggregate({
       where: { projectId, status: { in: ['SENT', 'OVERDUE'] } },

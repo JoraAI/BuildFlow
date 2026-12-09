@@ -111,16 +111,10 @@ export async function getProjectAlertRecipients(
   companyId: string,
   projectId: string,
 ): Promise<string[]> {
+  void projectId;
   const users = await prisma.user.findMany({
     where: { companyId, role: { in: ['OWNER', 'PM'] } },
     select: { id: true },
   });
-  // Include the assigned supervisor of the project's tasks, if any
-  const supervisors = await prisma.task.findMany({
-    where: { projectId, assignedTo: { not: undefined } },
-    select: { assignedTo: true },
-    distinct: ['assignedTo'],
-  });
-  void companyId;
-  return [...users.map((u) => u.id), ...supervisors.map((s) => s.assignedTo).filter(Boolean)] as string[];
+  return users.map((u) => u.id);
 }

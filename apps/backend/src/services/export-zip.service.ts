@@ -1,11 +1,8 @@
 /**
- * BuildFlow - Company Data ZIP Export service.
+ * BuildFlow - Company Data ZIP Export service (IM branch).
  *
- * Gathers all company-scoped data and streams a multi-file ZIP archive.
- * Each entity type is written as a separate JSON file; a CSV summary and
- * manifest are included for quick inspection.
- *
- * Uses archiver (streaming) so memory stays flat even for large companies.
+ * Gathers company-scoped IM data and streams a multi-file ZIP archive.
+ * Construction ERP tables (WBS/tasks/estimates/BOQ/daily reports) are omitted.
  */
 import archiver from 'archiver';
 import type { Response } from 'express';
@@ -18,30 +15,20 @@ export interface ExportSnapshot {
 }
 
 /**
- * Pulls every company-scoped entity and returns an object keyed by filename.
- * Password hashes are redacted. Dates are normalized to ISO strings.
+ * Pulls every company-scoped IM entity and returns an object keyed by filename.
+ * Password hashes are redacted.
  */
 export async function gatherCompanyData(companyId: string) {
   const [
     company,
     users,
     projects,
-    wbs,
-    tasks,
-    taskPredecessors,
     resources,
     materialPriceHistory,
-    rateAnalyses,
-    estimates,
-    estimateSections,
-    estimateItems,
-    boqItems,
     invoices,
     invoiceLineItems,
     bills,
     journalEntries,
-    dailyReports,
-    materialUsages,
     notifications,
     auditLogs,
     chatMessages,
@@ -49,18 +36,8 @@ export async function gatherCompanyData(companyId: string) {
     prisma.company.findUniqueOrThrow({ where: { id: companyId } }),
     prisma.user.findMany({ where: { companyId } }),
     prisma.project.findMany({ where: { companyId } }),
-    prisma.wBSItem.findMany({ where: { project: { companyId } } }),
-    prisma.task.findMany({ where: { project: { companyId } } }),
-    prisma.taskPredecessor.findMany({
-      where: { task: { project: { companyId } } },
-    }),
     prisma.resource.findMany({ where: { companyId } }),
     prisma.materialPriceHistory.findMany({ where: { companyId } }),
-    prisma.rateAnalysis.findMany({ where: { companyId }, include: { components: true } }),
-    prisma.estimate.findMany({ where: { companyId } }),
-    prisma.estimateSection.findMany({ where: { estimate: { companyId } } }),
-    prisma.estimateItem.findMany({ where: { estimate: { companyId } } }),
-    prisma.bOQItem.findMany({ where: { project: { companyId } } }),
     prisma.invoice.findMany({ where: { companyId, status: { not: 'DRAFT' } } }),
     prisma.invoiceLineItem.findMany({
       where: { invoice: { companyId, status: { not: 'DRAFT' } } },
@@ -69,19 +46,9 @@ export async function gatherCompanyData(companyId: string) {
       where: { companyId, status: { notIn: ['DRAFT', 'REJECTED'] } },
     }),
     prisma.journalEntry.findMany({ where: { companyId } }),
-    prisma.dailyReport.findMany({ where: { project: { companyId } } }),
-    prisma.materialUsage.findMany({
-      where: { dailyReport: { project: { companyId } } },
-    }),
     prisma.notification.findMany({ where: { user: { companyId } } }),
     prisma.auditLog.findMany({ where: { companyId } }),
     prisma.chatMessage.findMany({ where: { companyId } }),
-  ]);
-
-  const [dailyReportLabourLines, dailyReportEquipmentLines, dailyReportSubcontractLines] = await Promise.all([
-    prisma.dailyReportLabourLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
-    prisma.dailyReportEquipmentLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
-    prisma.dailyReportSubcontractLine.findMany({ where: { dailyReport: { project: { companyId } } } }),
   ]);
 
   const [
@@ -116,25 +83,12 @@ export async function gatherCompanyData(companyId: string) {
     'company.json': company,
     'users.json': redactedUsers,
     'projects.json': projects,
-    'wbs.json': wbs,
-    'tasks.json': tasks,
-    'task-predecessors.json': taskPredecessors,
     'resources.json': resources,
     'material-price-history.json': materialPriceHistory,
-    'rate-analyses.json': rateAnalyses,
-    'estimates.json': estimates,
-    'estimate-sections.json': estimateSections,
-    'estimate-items.json': estimateItems,
-    'boq-items.json': boqItems,
     'invoices.json': invoices,
     'invoice-line-items.json': invoiceLineItems,
     'bills.json': bills,
     'journal-entries.json': journalEntries,
-    'daily-reports.json': dailyReports,
-    'material-usages.json': materialUsages,
-    'daily-report-labour-lines.json': dailyReportLabourLines,
-    'daily-report-equipment-lines.json': dailyReportEquipmentLines,
-    'daily-report-subcontract-lines.json': dailyReportSubcontractLines,
     'notifications.json': notifications,
     'audit-logs.json': auditLogs,
     'chat-messages.json': chatMessages,
@@ -149,17 +103,13 @@ export async function gatherCompanyData(companyId: string) {
     'goods-receipts.json': goodsReceipts,
     'goods-receipt-lines.json': goodsReceiptLines,
     'stock-locations.json': stockLocations,
-  } as Record<string, unknown>;
+  };
 }
 
-/**
- * Builds a CSV summary (one row per project with key stats) for quick preview.
- */
 function buildSummaryCsv(
   projects: Array<Record<string, unknown>>,
   invoices: Array<Record<string, unknown>>,
   bills: Array<Record<string, unknown>>,
-  estimates: Array<Record<string, unknown>>,
 ): string {
   const header = [
     'project_id',
@@ -170,7 +120,6 @@ function buildSummaryCsv(
     'end_date',
     'invoice_count',
     'bill_count',
-    'estimate_count',
   ].join(',');
   const invoiceByProject = new Map<string, number>();
   invoices.forEach((i) => {
@@ -182,11 +131,6 @@ function buildSummaryCsv(
     const pid = String(b.projectId ?? '');
     billByProject.set(pid, (billByProject.get(pid) ?? 0) + 1);
   });
-  const estByProject = new Map<string, number>();
-  estimates.forEach((e) => {
-    const pid = String(e.projectId ?? '');
-    estByProject.set(pid, (estByProject.get(pid) ?? 0) + 1);
-  });
   const rows = projects.map((p) =>
     [
       String(p.id ?? ''),
@@ -197,16 +141,11 @@ function buildSummaryCsv(
       String(p.endDate ?? ''),
       String(invoiceByProject.get(String(p.id)) ?? 0),
       String(billByProject.get(String(p.id)) ?? 0),
-      String(estByProject.get(String(p.id)) ?? 0),
     ].join(','),
   );
   return [header, ...rows].join('\n');
 }
 
-/**
- * Streams a ZIP of all company data directly to the HTTP response.
- * Resolves when the archive is fully flushed.
- */
 export async function streamCompanyZip(
   companyId: string,
   res: Response,
@@ -263,7 +202,6 @@ export async function streamCompanyZip(
       (data['projects.json'] as Array<Record<string, unknown>>) ?? [],
       (data['invoices.json'] as Array<Record<string, unknown>>) ?? [],
       (data['bills.json'] as Array<Record<string, unknown>>) ?? [],
-      (data['estimates.json'] as Array<Record<string, unknown>>) ?? [],
     );
     archive.append(csv, { name: 'project-summary.csv' });
 

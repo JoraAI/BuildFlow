@@ -141,7 +141,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   } catch {
     throw new ApiError(
       'NETWORK_ERROR',
-      'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?',
+      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
       0,
     );
   }
@@ -229,7 +229,11 @@ export async function apiFetchList<T>(
   try {
     res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
   } catch {
-    throw new ApiError('NETWORK_ERROR', 'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?', 0);
+    throw new ApiError(
+      'NETWORK_ERROR',
+      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+      0,
+    );
   }
 
   // FIX (NR-10): Route the 401 retry through the shared mutex instead of
@@ -263,7 +267,11 @@ export async function apiFetchList<T>(
       try {
         res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
       } catch {
-        throw new ApiError('NETWORK_ERROR', 'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?', 0);
+        throw new ApiError(
+          'NETWORK_ERROR',
+          `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+          0,
+        );
       }
     } else {
       await useAuthStore.getState().logout();
@@ -300,7 +308,7 @@ async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise
   } catch {
     throw new ApiError(
       'NETWORK_ERROR',
-      'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?',
+      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
       0,
     );
   }

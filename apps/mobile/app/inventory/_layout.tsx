@@ -1,9 +1,7 @@
 /**
  * Inventory shell layout (INVENTORY_PRODUCT).
  *
- * Inventory tenants land here instead of the construction app shell. The shell
- * exposes Home | Stock | Sales | Production | More - no construction
- * "Projects" navigator. Construction users are redirected to /dashboard.
+ * Inventory tenants land here. Enterprise IM branch: no construction shell.
  */
 import React from 'react';
 import { Redirect, Stack, usePathname } from 'expo-router';
@@ -52,11 +50,7 @@ function InventoryLayoutBody() {
     return <WrongProductScreen />;
   }
 
-  // Web / matching native: construction tenants leave the inventory shell.
-  if (user.productMode !== 'inventory') {
-    return <Redirect href="/dashboard" />;
-  }
-
+  // Enterprise IM: non-inventory productMode still uses this shell (ERP removed).
   const isAuditor = user.role === 'AUDITOR';
   if (isAuditor && !pathname.startsWith('/inventory/auditor')) {
     return <Redirect href="/inventory/auditor" />;

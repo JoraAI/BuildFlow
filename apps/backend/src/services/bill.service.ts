@@ -205,45 +205,9 @@ async function buildBillSnapshot(opts: {
       };
     }
   }
-  if (opts.workOrderId) {
-    const wo = await prisma.subcontractWorkOrder.findUnique({
-      where: { id: opts.workOrderId },
-      select: {
-        woNumber: true,
-        scope: true,
-        contractValue: true,
-        retentionPct: true,
-        status: true,
-        subcontractor: { select: { name: true, gstin: true, defaultTdsRate: true } },
-      },
-    });
-    if (wo) {
-      snapshot.workOrder = {
-        woNumber: wo.woNumber,
-        scope: wo.scope,
-        contractValue: Number(wo.contractValue),
-        retentionPct: Number(wo.retentionPct),
-        status: wo.status,
-        subcontractor: {
-          name: wo.subcontractor.name,
-          gstin: wo.subcontractor.gstin,
-          defaultTdsRate: Number(wo.subcontractor.defaultTdsRate),
-        },
-      };
-    }
-  }
-  if (opts.measurementId) {
-    const m = await prisma.subcontractMeasurement.findUnique({
-      where: { id: opts.measurementId },
-      select: { periodLabel: true, totalAmount: true, status: true },
-    });
-    if (m) {
-      snapshot.measurement = {
-        periodLabel: m.periodLabel,
-        totalAmount: Number(m.totalAmount),
-        status: m.status,
-      };
-    }
+  // Subcontract work orders / measurements are construction ERP-only (not on IM branch).
+  if (opts.workOrderId || opts.measurementId) {
+    throw new Error('Not available on enterprise IM branch');
   }
 
   return Object.keys(snapshot).length > 1 ? snapshot : null;

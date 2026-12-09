@@ -314,50 +314,9 @@ export async function executeAssistantTool(
       if (updated.count === 0) throw new Error('Resource not found');
       return { success: true, resourceId, newRate: rate };
     }
-    case 'list_rate_analyses': {
-      guard(identity, 'settings.rate_analysis');
-      const { search, limit = 50 } = args as { search?: string; limit?: number };
-      const where: Record<string, unknown> = { companyId: identity.companyId };
-      if (search) where.name = { contains: search, mode: 'insensitive' };
-      return serialize(
-        await prisma.rateAnalysis.findMany({
-          where,
-          select: { id: true, name: true, unit: true, totalRate: true, stale: true },
-          take: Math.min(Number(limit) || 50, 200),
-          orderBy: { name: 'asc' },
-        }),
-      );
-    }
-    case 'duplicate_rate_analysis': {
-      guard(identity, 'settings.rate_analysis');
-      const { rateAnalysisId } = args as { rateAnalysisId: string };
-      const source = await prisma.rateAnalysis.findFirstOrThrow({
-        where: { id: rateAnalysisId, companyId: identity.companyId },
-        include: { components: true },
-      });
-      const dup = await prisma.rateAnalysis.create({
-        data: {
-          companyId: identity.companyId,
-          name: `${source.name} (Copy)`,
-          unit: source.unit,
-          description: source.description,
-          totalRate: source.totalRate,
-          stale: source.stale,
-          components: {
-            create: source.components.map((c) => ({
-              resourceId: c.resourceId,
-              miscName: c.miscName,
-              quantityPerUnit: c.quantityPerUnit,
-              unit: c.unit,
-              rate: c.rate,
-              amount: c.amount,
-              type: c.type,
-            })),
-          },
-        },
-      });
-      return { success: true, id: dup.id, name: dup.name };
-    }
+    case 'list_rate_analyses':
+    case 'duplicate_rate_analysis':
+      throw new Error('Not available on enterprise IM branch');
     case 'list_projects': {
       guard(identity, 'project.view');
       const { status } = args as { status?: string };
@@ -390,38 +349,9 @@ export async function executeAssistantTool(
       });
       return serialize({ success: true, projectId: updated.id, name: updated.name, status: updated.status });
     }
-    case 'list_proposals': {
-      guard(identity, 'proposal.view');
-      const { status } = args as { status?: string };
-      return serialize(
-        await prisma.proposal.findMany({
-          where: {
-            companyId: identity.companyId,
-            ...(status ? { status: status as never } : {}),
-          },
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            clientName: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 50,
-        }),
-      );
-    }
-    case 'list_estimates': {
-      guard(identity, 'estimate.view');
-      const { projectId } = args as { projectId: string };
-      return serialize(
-        await prisma.estimate.findMany({
-          where: { projectId, companyId: identity.companyId },
-          select: { id: true, name: true, version: true, status: true, grandTotal: true, createdAt: true },
-          orderBy: { createdAt: 'desc' },
-        }),
-      );
-    }
+    case 'list_proposals':
+    case 'list_estimates':
+      throw new Error('Not available on enterprise IM branch');
     case 'list_bills': {
       guard(identity, 'bill.view');
       const { status, projectId } = args as { status?: string; projectId?: string };
@@ -479,31 +409,8 @@ export async function executeAssistantTool(
         }),
       );
     }
-    case 'list_boq': {
-      guard(identity, 'boq.view');
-      const { projectId, category } = args as { projectId: string; category?: string };
-      return serialize(
-        await prisma.bOQItem.findMany({
-          where: {
-            projectId,
-            project: { companyId: identity.companyId },
-            ...(category ? { category } : {}),
-            isSuperseded: false,
-          },
-          select: {
-            id: true,
-            itemCode: true,
-            description: true,
-            unit: true,
-            quantity: true,
-            rate: true,
-            amount: true,
-            category: true,
-          },
-          orderBy: { itemCode: 'asc' },
-        }),
-      );
-    }
+    case 'list_boq':
+      throw new Error('Not available on enterprise IM branch');
     case 'get_low_stock': {
       guard(identity, 'stock.view');
       const { limit = 20 } = args as { limit?: number };

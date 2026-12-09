@@ -1,6 +1,6 @@
 /**
  * Root layout - hydrates auth from SecureStore, sets up providers,
- * and routes between (auth) and (app) based on authentication state.
+ * and routes between (auth) and inventory based on authentication state.
  */
 import '../global.css';
 import React, { useEffect } from 'react';
@@ -81,7 +81,6 @@ export default function RootLayout() {
             <Stack.Screen name="index" />
             <Stack.Screen name="(public)" />
             <Stack.Screen name="(auth)" />
-            <Stack.Screen name="(app)" />
             <Stack.Screen name="inventory" />
             <Stack.Screen name="platform" />
             <Stack.Screen name="portal" options={{ headerShown: false }} />

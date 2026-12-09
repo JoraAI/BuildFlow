@@ -31,8 +31,6 @@ import {
   getAccessibleProjectIds,
 } from '../middleware/project-access.middleware';
 
-const QTY_EPS = 0.001;
-
 export type ProjectAccessCtx = { userId: string; role: Role };
 
 /**
@@ -359,39 +357,11 @@ async function assertRaLinesWithinBillable(
     ...new Set(lines.map((l) => l.boqItemId).filter((id): id is string => Boolean(id))),
   ];
   if (boqIds.length === 0) return;
-
-  const items = await prisma.bOQItem.findMany({
-    where: { id: { in: boqIds }, projectId, isSuperseded: false },
-    select: { id: true, executedQty: true, itemCode: true },
-  });
-  if (items.length !== boqIds.length) {
-    throw ApiError.badRequest(
-      'One or more RA lines reference a missing or superseded BOQ item. Use live BOQ lines only.',
-    );
-  }
-  const byId = new Map(items.map((i) => [i.id, i]));
-  const billedByBoq = await getRaBilledQtyByBoq(companyId, projectId, boqIds, excludeInvoiceId);
-
-  for (const li of lines) {
-    if (!li.boqItemId) continue;
-    const item = byId.get(li.boqItemId)!;
-    const currentQty = li.currentQty ?? li.quantity;
-    const executed = Number(item.executedQty);
-    const billed = billedByBoq.get(li.boqItemId) ?? 0;
-    const billable = Math.max(0, executed - billed);
-    if (currentQty > billable + QTY_EPS) {
-      throw ApiError.unprocessable(
-        `RA qty ${currentQty} exceeds billable ${round2(billable)} for BOQ ${item.itemCode} ` +
-          `(executed ${executed}, already billed ${billed}). Record more measurement first.`,
-      );
-    }
-    const cumulative = li.cumulativeQty ?? billed + currentQty;
-    if (cumulative > executed + QTY_EPS) {
-      throw ApiError.unprocessable(
-        `Cumulative qty ${cumulative} exceeds executed ${executed} for BOQ ${item.itemCode}.`,
-      );
-    }
-  }
+  // RA / BOQ billable checks are construction ERP-only.
+  void companyId;
+  void projectId;
+  void excludeInvoiceId;
+  throw new Error('Not available on enterprise IM branch');
 }
 
 export interface InvoiceListItem {

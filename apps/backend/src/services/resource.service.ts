@@ -496,23 +496,10 @@ export async function updateResource(
       },
     });
 
-    // Flag dependent rate analyses as stale
-    const affected = await prisma.rateAnalysisComponent.findMany({
-      where: { resourceId: id },
-      select: { rateAnalysisId: true },
-      distinct: ['rateAnalysisId'],
-    });
-    if (affected.length > 0) {
-      await prisma.rateAnalysis.updateMany({
-        where: { id: { in: affected.map((a) => a.rateAnalysisId) } },
-        data: { stale: true },
-      });
-    }
   }
 
-  // Resource mutation invalidates list cache + this item (rate analyses may change too).
+  // Resource mutation invalidates list cache + this item.
   await invalidatePattern(`cache:${companyId}:resources:*`);
-  await invalidatePattern(`cache:${companyId}:rate-analysis:*`);
 
   await recordAudit({
     companyId,
@@ -545,9 +532,7 @@ export async function deleteResource(
   //     PO are historical and do NOT block. Historical PO lines never block:
   //     FKs stay valid under soft-delete, so once stock is zero and no open
   //     indent lines remain, the material may be soft-deleted.
-  const [rateAnalysisRefs, estimateItemRefs, openIndentLines, stockBalances] = await Promise.all([
-    prisma.rateAnalysisComponent.count({ where: { resourceId: id } }),
-    prisma.estimateItem.count({ where: { resourceId: id } }),
+  const [openIndentLines, stockBalances] = await Promise.all([
     prisma.materialRequisitionLine.count({
       where: {
         resourceId: id,
@@ -565,10 +550,8 @@ export async function deleteResource(
     }),
   ]);
 
-  if (rateAnalysisRefs > 0 || estimateItemRefs > 0 || openIndentLines > 0 || stockBalances > 0) {
+  if (openIndentLines > 0 || stockBalances > 0) {
     const parts: string[] = [];
-    if (rateAnalysisRefs > 0) parts.push(`${rateAnalysisRefs} rate analysis component(s)`);
-    if (estimateItemRefs > 0) parts.push(`${estimateItemRefs} estimate line item(s)`);
     if (openIndentLines > 0) parts.push(`${openIndentLines} open indent line(s)`);
     if (stockBalances > 0) parts.push(`on-hand stock (${stockBalances} item(s))`);
     throw ApiError.conflict(
@@ -594,18 +577,9 @@ export async function deleteResource(
 /* Price History                                                       */
 /* ------------------------------------------------------------------ */
 
-async function flagStaleRateAnalyses(resourceId: string) {
-  const affected = await prisma.rateAnalysisComponent.findMany({
-    where: { resourceId },
-    select: { rateAnalysisId: true },
-    distinct: ['rateAnalysisId'],
-  });
-  if (affected.length > 0) {
-    await prisma.rateAnalysis.updateMany({
-      where: { id: { in: affected.map((a) => a.rateAnalysisId) } },
-      data: { stale: true },
-    });
-  }
+/** No-op on IM branch (rate analyses removed). */
+async function flagStaleRateAnalyses(_resourceId: string) {
+  /* construction ERP only */
 }
 
 /** Apply the latest due scheduled rate to the master resource record. */

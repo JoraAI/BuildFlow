@@ -17,7 +17,7 @@ export default function PublicLayout() {
     pathname === '/delete-account';
 
   if (isAuthenticated && !isLegalPage) {
-    return <Redirect href="/dashboard" />;
+    return <Redirect href="/inventory" />;
   }
 
   return (

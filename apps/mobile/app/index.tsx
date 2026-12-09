@@ -1,7 +1,6 @@
 /**
  * Root entry redirect - Expo Router has no implicit `/` route when all
- * screens live inside route groups. Web: construction → `/dashboard`,
- * inventory → `/inventory`. Native locked variants refuse the wrong product.
+ * screens live inside route groups. Enterprise IM → `/inventory`.
  */
 import { Redirect } from 'expo-router';
 import { useAuthStore } from '@/stores/auth.store';

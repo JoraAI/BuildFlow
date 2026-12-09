@@ -42,10 +42,9 @@ import {
   getReportSettings,
   updateReportSettings,
 } from '../controllers/settings.controller';
-import * as rateRegionController from '../controllers/rate-region.controller';
 import * as permissionController from '../controllers/permission.controller';
 import { authenticateToken } from '../middleware/auth';
-import { requirePermission, requireAnyPermission } from '../middleware/permission';
+import { requirePermission } from '../middleware/permission';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
 import { auditLog } from '../middleware/audit';
@@ -70,10 +69,6 @@ import {
   updateReportSettingsSchema,
   saasCheckoutSchema,
   saasIntervalSchema,
-  createRateRegionSchema,
-  updateRateRegionSchema,
-  rateRegionParamsSchema,
-  bulkUpsertRegionalRatesSchema,
 } from '@buildflow/shared';
 
 const router = Router();
@@ -272,44 +267,6 @@ router.post(
 // Data Export
 router.get('/export', authenticateToken, requirePermission('settings.export'), exportData);
 router.get('/export/zip', authenticateToken, requirePermission('settings.export'), exportDataZip);
-
-// Rate regions (regional material rate books)
-router.get('/rate-regions', authenticateToken, requireAnyPermission(['settings.rate_regions', 'settings.material_prices']), rateRegionController.listRateRegions);
-router.post(
-  '/rate-regions',
-  authenticateToken,
-  requirePermission('settings.rate_regions'),
-  validate({ body: createRateRegionSchema }),
-  rateRegionController.createRateRegion,
-);
-router.put(
-  '/rate-regions/:regionId',
-  authenticateToken,
-  requirePermission('settings.rate_regions'),
-  validate({ params: rateRegionParamsSchema, body: updateRateRegionSchema }),
-  rateRegionController.updateRateRegion,
-);
-router.delete(
-  '/rate-regions/:regionId',
-  authenticateToken,
-  requirePermission('settings.rate_regions'),
-  validate({ params: rateRegionParamsSchema }),
-  rateRegionController.deleteRateRegion,
-);
-router.get(
-  '/rate-regions/:regionId/rates',
-  authenticateToken,
-  requireAnyPermission(['settings.rate_regions', 'settings.material_prices']),
-  validate({ params: rateRegionParamsSchema }),
-  rateRegionController.listRegionalRates,
-);
-router.put(
-  '/rate-regions/:regionId/rates',
-  authenticateToken,
-  requirePermission('settings.rate_regions'),
-  validate({ params: rateRegionParamsSchema, body: bulkUpsertRegionalRatesSchema }),
-  rateRegionController.upsertRegionalRates,
-);
 
 // ── Role Permissions (company-customizable) ──────────────────────────
 router.get(

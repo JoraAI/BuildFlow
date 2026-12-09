@@ -54,17 +54,12 @@ export {
   PDF_RED,
   PDF_GREEN,
 } from './pdf-layout';
-import {
-  getProfitLoss,
-  getEstimateVsActual,
-  getGstReport,
-  getTdsReport,
-} from './financial-report.service';
-import { RATE_VARIANCE_ALERT_PCT } from '@buildflow/shared';
-import { getEstimateWithSummary } from './estimate.service';
-import { listMaterialRateVariance } from './material-rate-variance.service';
-import { getProject } from './project.service';
 import { resolveLogoDisplayUrl } from './settings.service';
+
+const ERP_UNAVAILABLE = 'Not available on enterprise IM branch';
+function erpUnavailable(): never {
+  throw new Error(ERP_UNAVAILABLE);
+}
 
 function num(d: Decimal | number | null | undefined): number {
   if (d === null || d === undefined) return 0;
@@ -81,8 +76,6 @@ const AMBER = '#F59E0B';
 const MUTED = '#64748B';
 const BORDER = '#E2E8F0';
 const ROW_ALT = '#F8FAFC';
-const RED = '#EF4444';
-const GREEN = '#10B981';
 
 export interface PdfResult {
   buffer: Buffer;
@@ -274,9 +267,6 @@ function summaryLine(doc: PDFKit.PDFDocument, label: string, value: string, bold
   doc.moveDown(0.5);
 }
 
-function fmtDate(d: Date | null | undefined): string {
-  return d ? d.toISOString().slice(0, 10) : '-';
-}
 
 /**
  * RPT-C1b: Load company for PDF with resolved logo URL + report settings.
@@ -466,221 +456,15 @@ function drawBrandedFooter(doc: PDFKit.PDFDocument, company?: PdfCompany | null)
 // ===========================================================================
 // 1. PROJECT PROGRESS REPORT
 // ===========================================================================
-export async function reportProjectProgress(companyId: string, projectId: string): Promise<PdfResult> {
-  const [project, company, tasks, counts] = await Promise.all([
-    prisma.project.findFirstOrThrow({ where: { id: projectId, companyId } }),
-    loadCompanyForPdf(companyId),
-    prisma.task.findMany({
-      where: { projectId },
-      orderBy: { startDate: 'asc' },
-      select: { id: true, name: true, status: true, progressPct: true, startDate: true, endDate: true },
-    }),
-    prisma.task.groupBy({ by: ['status'], where: { projectId }, _count: true }),
-  ]);
-
-  const avgProgress = tasks.length
-    ? Math.round(tasks.reduce((s, t) => s + num(t.progressPct), 0) / tasks.length)
-    : 0;
-  const overdue = tasks.filter(
-    (t) => t.status === 'DELAYED' || (t.status !== 'COMPLETED' && t.endDate && t.endDate < new Date()),
-  ).length;
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Project Progress Report', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(project.name, MARGIN);
-  doc.font('Helvetica').fillColor(MUTED).fontSize(9).text(`Code: ${project.code} | Status: ${project.status}`);
-  doc.moveDown(1);
-
-  summaryLine(doc, 'Average Progress', `${avgProgress}%`);
-  summaryLine(doc, 'Total Tasks', `${tasks.length}`);
-  summaryLine(doc, 'Overdue Tasks', `${overdue}`, overdue > 0);
-  summaryLine(doc, 'Budget', inr(num(project.budget)));
-  summaryLine(doc, 'Start Date', fmtDate(project.startDate));
-  summaryLine(doc, 'End Date', fmtDate(project.endDate));
-  doc.moveDown(1);
-
-  // KPI box
-  doc.y = ensureSpace(doc, 60);
-  doc.rect(MARGIN, doc.y, CONTENT_W, 50).fill(ROW_ALT);
-  doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(11).text('Status Distribution', MARGIN + 10, doc.y + 8);
-  doc.font('Helvetica').fontSize(9).fillColor('#0F172A');
-  let kx = MARGIN + 10;
-  counts.forEach((c) => {
-    doc.text(`${c.status}: ${c._count}`, kx, doc.y + 22, { width: 110 });
-    kx += 110;
-  });
-  doc.y += 60;
-
-  // Task table
-  doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Task Schedule', MARGIN, doc.y + 4);
-  doc.moveDown(0.5);
-  const widths = [150, 90, 70, 70, 110];
-  let y = tableHeaders(doc, ['Task', 'Start', 'End', 'Progress', 'Status'], widths, doc.y);
-  tasks.forEach((t, i) => {
-    const col = t.status === 'DELAYED' ? RED : t.status === 'COMPLETED' ? GREEN : undefined;
-    y = tableRow(
-      doc,
-      [t.name, fmtDate(t.startDate), fmtDate(t.endDate), `${num(t.progressPct)}%`, t.status],
-      widths,
-      y,
-      i % 2 === 1,
-      col,
-    );
-  });
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `project-progress-${project.code}.pdf` };
+export async function reportProjectProgress(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 2. DAILY REPORT PDF
 // ===========================================================================
-export async function reportDailyReport(companyId: string, reportId: string): Promise<PdfResult> {
-  const report = await prisma.dailyReport.findFirstOrThrow({
-    where: { id: reportId, project: { companyId } },
-    include: {
-      project: { select: { name: true, code: true } },
-      materialUsages: { include: { resource: true } },
-      labourLines: { include: { resource: { select: { unit: true } } } },
-      equipmentLines: { include: { resource: { select: { name: true, unit: true } } } },
-      subcontractLines: { include: { workOrder: { select: { woNumber: true, subcontractor: { select: { name: true } } } } } },
-    },
-  });
-  const company = await loadCompanyForPdf(companyId);
-  const reporter = await prisma.user.findFirstOrThrow({ where: { id: report.reportedBy }, select: { name: true } });
-
-  // Load petty cash expenses logged on that day for this project
-  const expenses = await prisma.pettyCashEntry.findMany({
-    where: {
-      companyId,
-      projectId: report.projectId,
-      expenseDate: report.reportDate,
-    },
-    select: { description: true, amount: true, category: true, paidTo: true, status: true },
-    orderBy: { createdAt: 'asc' },
-  });
-  const totalExpense = expenses.reduce((sum, e) => sum + num(e.amount), 0);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Daily Site Report', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(report.project.name, MARGIN);
-  doc.font('Helvetica').fillColor(MUTED).fontSize(9).text(`Date: ${report.reportDate.toISOString().slice(0, 10)} | Reported by: ${reporter.name}`);
-  doc.moveDown(1);
-
-  summaryLine(doc, 'Weather', report.weather ?? 'N/A');
-  summaryLine(doc, 'Workers Count', `${report.workersCount ?? 0}`);
-  summaryLine(doc, 'Site Status', report.issues ? 'Issues Reported' : 'On Schedule');
-  if (expenses.length > 0) {
-    summaryLine(doc, 'Site Expenses (Petty Cash)', inr(totalExpense));
-  }
-  doc.moveDown(1);
-
-  doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Work Done', MARGIN, doc.y);
-  doc.font('Helvetica').fontSize(9).fillColor('#0F172A').text(report.workDone || '-', MARGIN, doc.y + 4, { width: CONTENT_W });
-  doc.moveDown(1);
-
-  if (report.issues) {
-    doc.font('Helvetica-Bold').fillColor(RED).text('Issues', MARGIN, doc.y);
-    doc.font('Helvetica').fillColor('#0F172A').text(report.issues, MARGIN, doc.y + 4, { width: CONTENT_W });
-    doc.moveDown(1);
-  }
-
-  if (report.materialUsages.length > 0) {
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Materials Used', MARGIN, doc.y);
-    doc.moveDown(0.5);
-    const widths = [220, 120, 120];
-    let y = tableHeaders(doc, ['Material', 'Quantity', 'Notes'], widths, doc.y);
-    report.materialUsages.forEach((m, i) => {
-      y = tableRow(
-        doc,
-        [m.resource.name, `${num(m.quantityUsed)} ${m.resource.unit ?? ''}`, m.notes ?? ''],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-  }
-
-  if (report.labourLines.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Labour', MARGIN, doc.y);
-    doc.moveDown(0.5);
-    const widths = [190, 70, 70, 100];
-    let y = tableHeaders(doc, ['Trade', 'Workers', 'Hours', 'Cost'], widths, doc.y);
-    report.labourLines.forEach((l, i) => {
-      y = tableRow(
-        doc,
-        [l.trade, `${l.workersCount}`, l.hours != null ? `${num(l.hours)}` : '-', l.amount != null ? inr(num(l.amount)) : '-'],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-  }
-
-  if (report.equipmentLines.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Equipment', MARGIN, doc.y);
-    doc.moveDown(0.5);
-    const widths = [190, 90, 70, 100];
-    let y = tableHeaders(doc, ['Equipment', 'Usage', 'Fuel (L)', 'Cost'], widths, doc.y);
-    report.equipmentLines.forEach((e, i) => {
-      y = tableRow(
-        doc,
-        [
-          e.resource.name,
-          `${num(e.quantity)} ${e.resource.unit ?? ''}`,
-          e.fuelLitres != null ? `${num(e.fuelLitres)}` : '-',
-          e.amount != null ? inr(num(e.amount)) : '-',
-        ],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-  }
-
-  if (report.subcontractLines.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Subcontract Work Reported', MARGIN, doc.y);
-    doc.moveDown(0.5);
-    const widths = [120, 150, 90, 70];
-    let y = tableHeaders(doc, ['Subcontractor / WO', 'Work', 'Quantity', 'Notes'], widths, doc.y);
-    report.subcontractLines.forEach((c, i) => {
-      y = tableRow(
-        doc,
-        [`${c.workOrder.subcontractor.name} (${c.workOrder.woNumber})`, c.description, `${num(c.quantity)} ${c.unit}`, c.notes ?? ''],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-  }
-
-  if (expenses.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Site Expenses & Petty Cash Logged', MARGIN, doc.y);
-    doc.moveDown(0.5);
-    const widths = [180, 90, 100, 90];
-    let y = tableHeaders(doc, ['Expense Description', 'Category', 'Paid To', 'Amount'], widths, doc.y);
-    expenses.forEach((e, i) => {
-      y = tableRow(
-        doc,
-        [e.description, e.category, e.paidTo, inr(num(e.amount))],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-  }
-
-  if (report.photos.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica').fillColor(MUTED).fontSize(9).text(`Photos attached: ${report.photos.length} (see app for images)`);
-  }
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `daily-report-${report.reportDate.toISOString().slice(0, 10)}.pdf` };
+export async function reportDailyReport(_companyId: string, _reportId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
@@ -1913,429 +1697,57 @@ export async function reportBill(companyId: string, billId: string): Promise<Pdf
 // ===========================================================================
 // 4. COST ESTIMATE PDF (summary)
 // ===========================================================================
-export async function reportEstimate(companyId: string, estimateId: string): Promise<PdfResult> {
-  const estimate = await getEstimateWithSummary(companyId, estimateId);
-  const project = await prisma.project.findFirstOrThrow({
-    where: { id: estimate.projectId, companyId },
-    select: { name: true, code: true },
-  });
-  const company = await loadCompanyForPdf(companyId);
-  const summary = estimate.summary;
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Project Cost Estimate', company);
-  doc.fontSize(11).font('Helvetica-Bold').fillColor(NAVY).text(project.name, MARGIN);
-  doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(`Ref: ${estimate.name} v${estimate.version} | Status: ${estimate.status}`);
-  doc.moveDown(1);
-
-  // Sections
-  for (const sec of estimate.sections) {
-    doc.y = ensureSpace(doc, 40);
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text(sec.name, MARGIN, doc.y);
-    doc.moveDown(0.3);
-    const widths = [220, 70, 70, 70, 90];
-    let y = tableHeaders(doc, ['Description', 'Unit', 'Qty', 'Rate', 'Amount'], widths, doc.y);
-    sec.items.forEach((it, i) => {
-      // FIX (EST-M8): Show rate analysis name in the description when linked.
-      const desc = it.rateAnalysisName
-        ? `${it.description} [RA: ${it.rateAnalysisName}]`
-        : it.description;
-      y = tableRow(
-        doc,
-        [desc, it.unit, `${it.quantity}`, it.rate.toLocaleString('en-IN'), it.amount.toLocaleString('en-IN')],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-    doc.moveDown(0.5);
-  }
-
-  // FIX (EST-M8): Append linked rate analyses with their component breakdowns
-  // so the exported estimate includes the full composition of composite items.
-  const linkedRAIds = estimate.sections
-    .flatMap((s) => s.items)
-    .filter((it) => it.rateAnalysisId)
-    .map((it) => it.rateAnalysisId as string);
-  if (linkedRAIds.length > 0) {
-    const rateAnalyses = await prisma.rateAnalysis.findMany({
-      where: { id: { in: linkedRAIds }, companyId },
-      include: {
-        components: {
-          include: { resource: { select: { name: true, unit: true } } },
-        },
-      },
-    });
-    doc.addPage();
-    doc.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text('Rate Analysis Annexure', MARGIN, MARGIN + 60);
-    doc.moveDown(1);
-    for (const ra of rateAnalyses) {
-      doc.y = ensureSpace(doc, 60);
-      doc.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text(`${ra.name} (Total: ${inr(Number(ra.totalRate))})`, MARGIN, doc.y);
-      doc.moveDown(0.2);
-      const raWidths = [220, 70, 70, 70, 90];
-      let raY = tableHeaders(doc, ['Component', 'Unit', 'Qty/Unit', 'Rate', 'Amount'], raWidths, doc.y);
-      ra.components.forEach((c, i) => {
-        const name = c.resource?.name ?? c.miscName ?? 'Misc';
-        raY = tableRow(
-          doc,
-          [name, c.unit, String(Number(c.quantityPerUnit)), Number(c.rate).toLocaleString('en-IN'), Number(c.amount).toLocaleString('en-IN')],
-          raWidths,
-          raY,
-          i % 2 === 1,
-        );
-      });
-      doc.moveDown(0.5);
-    }
-  }
-
-  doc.moveDown(1);
-  summaryLine(doc, 'Subtotal', inr(summary.subtotal));
-  summaryLine(doc, `Overhead (${summary.overheadPct}%)`, inr(summary.overheadAmount));
-  summaryLine(doc, `Contingency (${summary.contingencyPct}%)`, inr(summary.contingencyAmount));
-  summaryLine(doc, `Profit (${summary.profitMarginPct}%)`, inr(summary.profitMarginAmount));
-  summaryLine(doc, 'GST', inr(summary.gstAmount));
-  doc.strokeColor(NAVY).lineWidth(1.5).moveTo(MARGIN, doc.y).lineTo(PAGE_W - MARGIN, doc.y).stroke();
-  summaryLine(doc, 'GRAND TOTAL', inr(summary.grandTotal), true);
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `estimate-${project.code}-v${estimate.version}.pdf` };
+export async function reportEstimate(_companyId: string, _estimateId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 5. ESTIMATE COMPARISON REPORT
 // ===========================================================================
-export async function reportEstimateComparison(
-  companyId: string,
-  estimateIdA: string,
-  estimateIdB: string,
-): Promise<PdfResult> {
-  const [a, b, company] = await Promise.all([
-    prisma.estimate.findFirstOrThrow({
-      where: { id: estimateIdA, companyId },
-      include: { sections: { include: { items: true } } },
-    }),
-    prisma.estimate.findFirstOrThrow({
-      where: { id: estimateIdB, companyId },
-      include: { sections: { include: { items: true } } },
-    }),
-    loadCompanyForPdf(companyId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Estimate Comparison Report', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica').text(`Version A: ${a.name} v${a.version} (Rs ${num(a.grandTotal).toLocaleString('en-IN')})`);
-  doc.text(`Version B: ${b.name} v${b.version} (Rs ${num(b.grandTotal).toLocaleString('en-IN')})`);
-  doc.moveDown(1);
-
-  const sectionTotals = (e: typeof a) =>
-    Object.fromEntries(e.sections.map((s) => [s.name, s.items.reduce((sum, i) => sum + num(i.amount), 0)]));
-  const ta = sectionTotals(a);
-  const tb = sectionTotals(b);
-  const allSections = Array.from(new Set([...Object.keys(ta), ...Object.keys(tb)]));
-
-  const widths = [160, 110, 110, 110, 75];
-  let y = tableHeaders(doc, ['Section', 'Version A', 'Version B', 'Difference', '% Change'], widths, doc.y);
-  allSections.forEach((secName, i) => {
-    const va = ta[secName] ?? 0;
-    const vb = tb[secName] ?? 0;
-    const diff = vb - va;
-    const pct = va ? (diff / va) * 100 : 0;
-    y = tableRow(
-      doc,
-      [secName, inr(va), inr(vb), `${diff >= 0 ? '+' : ''}${inr(diff)}`, `${pct.toFixed(1)}%`],
-      widths,
-      y,
-      i % 2 === 1,
-      diff > 0 ? RED : diff < 0 ? GREEN : undefined,
-    );
-  });
-  doc.moveDown(1);
-  const totalDiff = num(b.grandTotal) - num(a.grandTotal);
-  const totalPct = num(a.grandTotal) ? (totalDiff / num(a.grandTotal)) * 100 : 0;
-  summaryLine(doc, 'Version A Grand Total', inr(num(a.grandTotal)));
-  summaryLine(doc, 'Version B Grand Total', inr(num(b.grandTotal)));
-  summaryLine(doc, 'Total Difference', `${totalDiff >= 0 ? '+' : ''}${inr(totalDiff)} (${totalPct.toFixed(1)}%)`, true);
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `estimate-comparison-v${a.version}-v${b.version}.pdf` };
+export async function reportEstimateComparison(_companyId: string, _estimateIdA: string, _estimateIdB: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 6. ESTIMATE VS ACTUAL REPORT
 // ===========================================================================
-export async function reportEstimateVsActual(companyId: string, projectId: string): Promise<PdfResult> {
-  const [data, company] = await Promise.all([
-    getEstimateVsActual(companyId, projectId),
-    loadCompanyForPdf(companyId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Estimate vs Actual Report', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(data.projectName, MARGIN);
-  doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(`Project Completion: ${data.completionPct}%`);
-  doc.moveDown(1);
-
-  const widths = [150, 90, 90, 90, 90];
-  let y = tableHeaders(doc, ['Section', 'Estimated', 'Actual', 'Variance', 'Variance %'], widths, doc.y);
-  data.sections.forEach((s, i) => {
-    y = tableRow(
-      doc,
-      [s.section, inr(s.estimated), inr(s.actual), `${s.variance >= 0 ? '+' : ''}${inr(s.variance)}`, `${s.variancePct.toFixed(1)}%`],
-      widths,
-      y,
-      i % 2 === 1,
-      s.variance > 0 ? RED : s.variance < 0 ? GREEN : undefined,
-    );
-  });
-  doc.moveDown(1);
-  summaryLine(doc, 'Total Estimated', inr(data.totalEstimated));
-  summaryLine(doc, 'Total Actual', inr(data.totalActual));
-  summaryLine(doc, 'Total Variance', `${data.totalVariance >= 0 ? '+' : ''}${inr(data.totalVariance)}`, true);
-
-  if (data.flagged.length > 0) {
-    doc.moveDown(1);
-    doc.font('Helvetica-Bold').fillColor(RED).text('Flagged Sections (>15% variance):', MARGIN, doc.y);
-    data.flagged.forEach((f) => {
-      doc.font('Helvetica').fillColor('#0F172A').text(`• ${f}`, MARGIN + 10, doc.y, { width: CONTENT_W - 10 });
-    });
-  }
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `estimate-vs-actual-${projectId}.pdf` };
+export async function reportEstimateVsActual(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 7. PROJECT P&L STATEMENT
 // ===========================================================================
-export async function reportProfitLoss(companyId: string, projectId: string): Promise<PdfResult> {
-  const [data, company] = await Promise.all([
-    getProfitLoss(companyId, projectId),
-    loadCompanyForPdf(companyId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Profit & Loss Statement', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(data.projectName, MARGIN);
-  doc.moveDown(1);
-
-  doc.font('Helvetica-Bold').fillColor(GREEN).text('INCOME', MARGIN, doc.y);
-  data.income.forEach((r) => summaryLine(doc, r.category, inr(r.amount)));
-  summaryLine(doc, 'Total Income', inr(data.totalIncome), true);
-  doc.moveDown(1);
-
-  doc.font('Helvetica-Bold').fillColor(RED).text('COSTS', MARGIN, doc.y);
-  data.costs.forEach((r) => summaryLine(doc, r.category, inr(r.amount)));
-  summaryLine(doc, 'Total Cost', inr(data.totalCost), true);
-  doc.moveDown(1);
-
-  doc.strokeColor(NAVY).lineWidth(1.5).moveTo(MARGIN, doc.y).lineTo(PAGE_W - MARGIN, doc.y).stroke();
-  summaryLine(doc, 'NET PROFIT', inr(data.netProfit), true);
-  if (data.estimateTotal > 0) {
-    summaryLine(doc, 'Approved Estimate', inr(data.estimateTotal));
-    summaryLine(doc, 'Estimate Variance', `${data.estimateVariance >= 0 ? '+' : ''}${inr(data.estimateVariance)}`, data.estimateVariance > 0);
-  }
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `pnl-${projectId}.pdf` };
+export async function reportProfitLoss(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 8. GST SUMMARY (GSTR-1 ready)
 // ===========================================================================
-export async function reportGstSummary(companyId: string, from?: string, to?: string): Promise<PdfResult> {
-  const [data, company] = await Promise.all([
-    getGstReport(companyId, from, to),
-    loadCompanyForPdf(companyId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'GST Summary (GSTR-1)', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica').text(`Period: ${data.fromDate} to ${data.toDate}`);
-  doc.moveDown(1);
-
-  const widths = [90, 70, 110, 90, 60, 60, 60, 65];
-  let y = tableHeaders(doc, ['Inv #', 'Date', 'Client GSTIN', 'Taxable', 'CGST', 'SGST', 'IGST', 'Inv Value'], widths, doc.y);
-  data.rows.forEach((r, i) => {
-    y = tableRow(
-      doc,
-      [
-        r.invoiceNumber,
-        r.invoiceDate,
-        r.clientGstin,
-        Math.round(r.taxableValue).toLocaleString('en-IN'),
-        Math.round(r.cgst).toLocaleString('en-IN'),
-        Math.round(r.sgst).toLocaleString('en-IN'),
-        Math.round(r.igst).toLocaleString('en-IN'),
-        Math.round(r.invoiceValue).toLocaleString('en-IN'),
-      ],
-      widths,
-      y,
-      i % 2 === 1,
-    );
-  });
-  doc.moveDown(1);
-  summaryLine(doc, 'Total Taxable Value', inr(data.totalTaxableValue));
-  summaryLine(doc, 'Total CGST', inr(data.totalCgst));
-  summaryLine(doc, 'Total SGST', inr(data.totalSgst));
-  summaryLine(doc, 'Total IGST', inr(data.totalIgst));
-  summaryLine(doc, 'Total Tax', inr(data.totalTax), true);
-  summaryLine(doc, 'Total Invoice Value', inr(data.totalInvoiceValue), true);
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `gst-summary-${data.fromDate}-${data.toDate}.pdf` };
+export async function reportGstSummary(_companyId: string, _from?: string, _to?: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 9. TDS REPORT (Form 16A)
 // ===========================================================================
-export async function reportTds(companyId: string, from?: string, to?: string): Promise<PdfResult> {
-  const [data, company] = await Promise.all([
-    getTdsReport(companyId, from, to),
-    loadCompanyForPdf(companyId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'TDS Report (Form 16A Data)', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica').text(`Period: ${data.fromDate} to ${data.toDate}`);
-  doc.moveDown(1);
-
-  const widths = [80, 70, 130, 80, 60, 80, 60];
-  let y = tableHeaders(doc, ['Bill #', 'Date', 'Vendor', 'Amount Paid', 'TDS %', 'TDS Amt', 'Category'], widths, doc.y);
-  data.rows.forEach((r, i) => {
-    y = tableRow(
-      doc,
-      [
-        r.billNumber,
-        r.billDate,
-        r.vendorName,
-        Math.round(r.amountPaid).toLocaleString('en-IN'),
-        `${r.tdsRate.toFixed(2)}%`,
-        Math.round(r.tdsAmount).toLocaleString('en-IN'),
-        r.category,
-      ],
-      widths,
-      y,
-      i % 2 === 1,
-    );
-  });
-  doc.moveDown(1);
-  summaryLine(doc, 'Total Amount Paid', inr(data.totalAmountPaid));
-  summaryLine(doc, 'Total TDS Deducted', inr(data.totalTdsDeducted), true);
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `tds-report-${data.fromDate}-${data.toDate}.pdf` };
+export async function reportTds(_companyId: string, _from?: string, _to?: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 10. RESOURCE UTILIZATION REPORT
 // ===========================================================================
-export async function reportResourceUtilization(companyId: string, projectId: string): Promise<PdfResult> {
-  const [company, taskResources, materialUsages] = await Promise.all([
-    loadCompanyForPdf(companyId),
-    prisma.taskResource.findMany({
-      where: { task: { projectId } },
-      include: { resource: { select: { name: true, unit: true, type: true } } },
-    }),
-    prisma.materialUsage.findMany({
-      where: { dailyReport: { projectId } },
-      include: { resource: { select: { name: true, unit: true, type: true } } },
-    }),
-  ]);
-
-  // Aggregate planned vs used by resource
-  const map = new Map<string, { name: string; unit: string; type: string; planned: number; used: number }>();
-  for (const tr of taskResources) {
-    const key = tr.resourceId;
-    const e = map.get(key) ?? { name: tr.resource.name, unit: tr.resource.unit ?? '', type: tr.resource.type, planned: 0, used: 0 };
-    e.planned += num(tr.quantity);
-    map.set(key, e);
-  }
-  for (const mu of materialUsages) {
-    const key = mu.resourceId;
-    const e = map.get(key) ?? { name: mu.resource.name, unit: mu.resource.unit ?? '', type: mu.resource.type, planned: 0, used: 0 };
-    e.used += num(mu.quantityUsed);
-    map.set(key, e);
-  }
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Resource Utilization Report', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica').text(`Project ID: ${projectId}`);
-  doc.moveDown(1);
-
-  const widths = [160, 70, 80, 80, 90, 60];
-  let y = tableHeaders(doc, ['Resource', 'Type', 'Planned', 'Used', 'Variance', '% Used'], widths, doc.y);
-  Array.from(map.values()).forEach((r, i) => {
-    const variance = r.used - r.planned;
-    const pct = r.planned ? (r.used / r.planned) * 100 : 0;
-    y = tableRow(
-      doc,
-      [
-        r.name,
-        r.type,
-        `${r.planned.toFixed(2)} ${r.unit}`,
-        `${r.used.toFixed(2)} ${r.unit}`,
-        `${variance >= 0 ? '+' : ''}${variance.toFixed(2)}`,
-        `${pct.toFixed(0)}%`,
-      ],
-      widths,
-      y,
-      i % 2 === 1,
-      variance > 0 ? RED : undefined,
-    );
-  });
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `resource-utilization-${projectId}.pdf` };
+export async function reportResourceUtilization(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 11. BOQ vs ACTUAL COMPARISON
 // ===========================================================================
-export async function reportBoqVsActual(companyId: string, projectId: string): Promise<PdfResult> {
-  const [company, boqItems, bills] = await Promise.all([
-    loadCompanyForPdf(companyId),
-    prisma.bOQItem.findMany({ where: { projectId, isSuperseded: false }, orderBy: { category: 'asc' } }),
-    prisma.bill.findMany({
-      where: { projectId, status: { in: ['APPROVED', 'PAID'] } },
-      select: { subtotal: true, category: true },
-    }),
-  ]);
-
-  const actualByCat = new Map<string, number>();
-  for (const b of bills) {
-    const cat = b.category ?? 'OTHER';
-    actualByCat.set(cat, (actualByCat.get(cat) ?? 0) + num(b.subtotal));
-  }
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'BOQ vs Actual Comparison', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica').text(`Project ID: ${projectId}`);
-  doc.moveDown(1);
-
-  const widths = [140, 90, 80, 80, 80, 60];
-  let y = tableHeaders(doc, ['Category', 'BOQ Amount', 'Actual Spend', 'Variance', 'Var %', 'Status'], widths, doc.y);
-  const boqByCat = new Map<string, number>();
-  for (const item of boqItems) {
-    const cat = item.category ?? 'OTHER';
-    boqByCat.set(cat, (boqByCat.get(cat) ?? 0) + num(item.amount));
-  }
-  Array.from(boqByCat.entries()).forEach(([cat, boqAmt], i) => {
-    const actual = actualByCat.get(cat) ?? 0;
-    const variance = actual - boqAmt;
-    const pct = boqAmt ? (variance / boqAmt) * 100 : 0;
-    y = tableRow(
-      doc,
-      [cat, inr(boqAmt), inr(actual), `${variance >= 0 ? '+' : ''}${inr(variance)}`, `${pct.toFixed(1)}%`, variance > 0 ? 'OVER' : 'OK'],
-      widths,
-      y,
-      i % 2 === 1,
-      variance > 0 ? RED : GREEN,
-    );
-  });
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `boq-vs-actual-${projectId}.pdf` };
+export async function reportBoqVsActual(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
@@ -2388,433 +1800,35 @@ export async function reportMaterialPriceHistory(companyId: string): Promise<Pdf
 // ===========================================================================
 // 15. PROJECT MATERIAL RATE SHEET
 // ===========================================================================
-const PLANNED_SOURCE_LABEL: Record<string, string> = {
-  PROJECT: 'Project',
-  BOQ: 'BOQ',
-  ESTIMATE: 'Estimate',
-  REGION: 'Regional',
-  CATALOG: 'Catalog',
-};
 
-export async function reportProjectMaterialRates(
-  companyId: string,
-  projectId: string,
-): Promise<PdfResult> {
-  const [company, project, rows] = await Promise.all([
-    loadCompanyForPdf(companyId),
-    getProject(companyId, projectId),
-    listMaterialRateVariance(companyId, projectId),
-  ]);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Project Material Rate Sheet', company);
-  doc.fontSize(9).fillColor(MUTED).font('Helvetica');
-  doc.text(`Project: ${project.name} (${project.code})`);
-  if (project.locationAddress) doc.text(`Site: ${project.locationAddress}`);
-  doc.moveDown(1);
-
-  if (rows.length === 0) {
-    doc.fontSize(10).fillColor(NAVY).text('No material rate data for this project yet.');
-  } else {
-    const alertCount = rows.filter((r) => r.overThreshold).length;
-    summaryLine(
-      doc,
-      'Materials tracked',
-      String(rows.length),
-    );
-    summaryLine(
-      doc,
-      `Over plan (>${RATE_VARIANCE_ALERT_PCT}% vs planned)`,
-      String(alertCount),
-      alertCount > 0,
-    );
-    doc.moveDown(0.5);
-
-    const widths = [110, 55, 55, 55, 55, 45, 40];
-    let y = tableHeaders(
-      doc,
-      ['Material', 'Planned', 'Source', 'Catalog', 'Last PO', 'Var %', 'Alert'],
-      widths,
-      doc.y,
-    );
-    rows.forEach((r, i) => {
-      y = tableRow(
-        doc,
-        [
-          `${r.name} (${r.unit})`,
-          inr(r.plannedRate),
-          PLANNED_SOURCE_LABEL[r.plannedSource] ?? r.plannedSource,
-          inr(r.catalogRate),
-          r.lastPoRate != null ? inr(r.lastPoRate) : '-',
-          r.variancePct != null ? `${r.variancePct > 0 ? '+' : ''}${r.variancePct}%` : '-',
-          r.overThreshold ? 'YES' : '-',
-        ],
-        widths,
-        y,
-        i % 2 === 1,
-        r.overThreshold ? RED : r.variancePct != null && r.variancePct <= 0 ? GREEN : undefined,
-      );
-    });
-  }
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `material-rates-${project.code}.pdf` };
+export async function reportProjectMaterialRates(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 13. MEASUREMENT BOOK (RA certified quantities per BOQ line)
 // ===========================================================================
-export async function reportMeasurementBook(companyId: string, projectId: string): Promise<PdfResult> {
-  const [project, company, boqItems, raInvoices] = await Promise.all([
-    prisma.project.findFirstOrThrow({
-      where: { id: projectId, companyId },
-      select: { name: true, code: true },
-    }),
-    loadCompanyForPdf(companyId),
-    prisma.bOQItem.findMany({ where: { projectId }, orderBy: { itemCode: 'asc' } }),
-    prisma.invoice.findMany({
-      where: { projectId, companyId, invoiceType: 'RUNNING_ACCOUNT', status: { not: 'DRAFT' } },
-      include: { lineItems: true },
-      orderBy: { raSequence: 'asc' },
-    }),
-  ]);
-
-  const certified = new Map<string, { previous: number; current: number; cumulative: number }>();
-  for (const inv of raInvoices) {
-    for (const li of inv.lineItems) {
-      if (!li.boqItemId) continue;
-      const prev = certified.get(li.boqItemId);
-      certified.set(li.boqItemId, {
-        previous: prev?.cumulative ?? 0,
-        current: num(li.currentQty),
-        cumulative: num(li.cumulativeQty),
-      });
-    }
-  }
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Measurement Book', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(project.name, MARGIN);
-  doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(`Project Code: ${project.code}`);
-  doc.moveDown(1);
-
-  const widths = [50, 140, 50, 55, 55, 55, 55, 70];
-  let y = tableHeaders(
-    doc,
-    ['Code', 'Description', 'Unit', 'Sanctioned', 'Previous', 'Current', 'Cumulative', 'Rate'],
-    widths,
-    doc.y,
-  );
-  boqItems.forEach((item, i) => {
-    const cert = certified.get(item.id);
-    y = tableRow(
-      doc,
-      [
-        item.itemCode,
-        item.description,
-        item.unit,
-        `${num(item.quantity)}`,
-        `${cert?.previous ?? 0}`,
-        `${cert?.current ?? 0}`,
-        `${cert?.cumulative ?? 0}`,
-        num(item.rate).toLocaleString('en-IN'),
-      ],
-      widths,
-      y,
-      i % 2 === 1,
-    );
-  });
-
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `measurement-book-${project.code}.pdf` };
+export async function reportMeasurementBook(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 14. ABSTRACT SHEET (section-wise BOQ abstract)
 // ===========================================================================
-export async function reportAbstractSheet(companyId: string, projectId: string): Promise<PdfResult> {
-  const [project, company, boqItems] = await Promise.all([
-    prisma.project.findFirstOrThrow({
-      where: { id: projectId, companyId },
-      select: { name: true, code: true },
-    }),
-    loadCompanyForPdf(companyId),
-    prisma.bOQItem.findMany({ where: { projectId }, orderBy: [{ category: 'asc' }, { itemCode: 'asc' }] }),
-  ]);
-
-  const sections = new Map<string, typeof boqItems>();
-  for (const item of boqItems) {
-    const cat = item.category ?? 'GENERAL';
-    const list = sections.get(cat) ?? [];
-    list.push(item);
-    sections.set(cat, list);
-  }
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Abstract Sheet', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(project.name, MARGIN);
-  doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(`Project Code: ${project.code}`);
-  doc.moveDown(1);
-
-  let grandTotal = 0;
-  for (const [section, items] of sections) {
-    doc.y = ensureSpace(doc, 60);
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text(section, MARGIN, doc.y);
-    doc.moveDown(0.3);
-    const widths = [50, 180, 45, 55, 65, 80];
-    let y = tableHeaders(doc, ['Code', 'Description', 'Unit', 'Qty', 'Rate', 'Amount'], widths, doc.y);
-    let sectionTotal = 0;
-    items.forEach((item, i) => {
-      const amt = num(item.amount);
-      sectionTotal += amt;
-      y = tableRow(
-        doc,
-        [
-          item.itemCode,
-          item.description,
-          item.unit,
-          `${num(item.quantity)}`,
-          num(item.rate).toLocaleString('en-IN'),
-          amt.toLocaleString('en-IN'),
-        ],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-    grandTotal += sectionTotal;
-    summaryLine(doc, `${section} Subtotal`, inr(sectionTotal));
-    doc.moveDown(0.5);
-  }
-
-  doc.strokeColor(NAVY).lineWidth(1.5).moveTo(MARGIN, doc.y).lineTo(PAGE_W - MARGIN, doc.y).stroke();
-  summaryLine(doc, 'GRAND TOTAL', inr(grandTotal), true);
-  drawBrandedFooter(doc, company);
-  return { buffer: await endBuffer(doc), filename: `abstract-sheet-${project.code}.pdf` };
+export async function reportAbstractSheet(_companyId: string, _projectId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 16. SUBCONTRACT WO MEASUREMENT BOOK
 // ===========================================================================
-export async function reportSubcontractMeasurementBook(
-  companyId: string,
-  projectId: string,
-  workOrderId: string,
-): Promise<PdfResult> {
-  const wo = await prisma.subcontractWorkOrder.findFirst({
-    where: { id: workOrderId, projectId, project: { companyId } },
-    include: {
-      subcontractor: true,
-      project: { select: { name: true, code: true } },
-      measurements: {
-        where: { status: { in: ['SUBMITTED', 'APPROVED'] } },
-        include: { lines: true },
-        orderBy: { createdAt: 'asc' },
-      },
-      materialIssues: { include: { resource: { select: { name: true, unit: true } } } },
-    },
-  });
-  if (!wo) throw new Error('Work order not found');
-
-  const company = await loadCompanyForPdf(companyId);
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Subcontract Measurement Book', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(wo.project.name, MARGIN);
-  doc
-    .font('Helvetica')
-    .fontSize(9)
-    .fillColor(MUTED)
-    .text(`WO ${wo.woNumber} - ${wo.subcontractor.name}`);
-  // SUB-C3: Supply mode label
-  const woMode = (wo as { materialSupplyMode?: string }).materialSupplyMode ?? 'NONE';
-  const supplyLabel = woMode === 'GC_SUPPLIED'
-    ? 'Material supply: General contractor (GC stock)'
-    : woMode === 'MIXED'
-      ? 'Material supply: Mixed (GC + contractor)'
-      : 'Material supply: Subcontractor (self-supplied)';
-  doc.fillColor(MUTED).fontSize(8).text(supplyLabel);
-  doc.moveDown(1);
-
-  for (const m of wo.measurements) {
-    doc.font('Helvetica-Bold').fontSize(9).fillColor(NAVY).text(`${m.periodLabel} (${m.status})`);
-    doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(`Total: ${inr(num(m.totalAmount))}`);
-    const widths = [180, 50, 45, 55, 70];
-    let y = tableHeaders(doc, ['Description', 'Qty', 'Unit', 'Rate', 'Amount'], widths, doc.y);
-    m.lines.forEach((line, i) => {
-      y = tableRow(
-        doc,
-        [
-          line.description,
-          `${num(line.quantity)}`,
-          line.unit,
-          num(line.rate).toLocaleString('en-IN'),
-          inr(num(line.amount)),
-        ],
-        widths,
-        y,
-        i % 2 === 1,
-      );
-    });
-    doc.moveDown(0.75);
-  }
-
-  // SUB-C3b: Material issues table when GC_SUPPLIED or MIXED
-  if ((woMode === 'GC_SUPPLIED' || woMode === 'MIXED') && wo.materialIssues.length > 0) {
-    doc.y = ensureSpace(doc, 80);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Materials Issued from Site Stock', MARGIN, doc.y);
-    doc.moveDown(0.3);
-    const matWidths = [110, 50, 40, 50, 60, 50, 50];
-    let matY = tableHeaders(doc, ['Resource', 'Qty', 'Unit', 'Rate', 'Amount', 'Recovered', 'Net'], matWidths, doc.y);
-    wo.materialIssues.forEach((mi, i) => {
-      matY = tableRow(
-        doc,
-        [
-          mi.resource?.name ?? 'Unknown',
-          `${num(mi.quantity)}`,
-          mi.unit,
-          num(mi.rate).toLocaleString('en-IN'),
-          inr(num(mi.amount)),
-          `${num(mi.recoveredQty)}`,
-          `${num(mi.quantity) - num(mi.recoveredQty)}`,
-        ],
-        matWidths,
-        matY,
-        i % 2 === 1,
-      );
-    });
-    const issuedTotal = wo.materialIssues.reduce((s, mi) => s + num(mi.amount), 0);
-    const recoveredTotal = wo.materialIssues.reduce((s, mi) => s + num(mi.recoveredAmount), 0);
-    summaryLine(doc, 'Total Issued', inr(issuedTotal));
-    summaryLine(doc, 'Total Recovered', inr(recoveredTotal));
-    summaryLine(doc, 'Net Material on WO', inr(issuedTotal - recoveredTotal), true);
-  }
-
-  drawBrandedFooter(doc, company);
-  return {
-    buffer: await endBuffer(doc),
-    filename: `sub-measurement-book-${wo.woNumber}.pdf`,
-  };
+export async function reportSubcontractMeasurementBook(_companyId: string, _projectId: string, _workOrderId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }
 
 // ===========================================================================
 // 17. SUBCONTRACT WO ABSTRACT SHEET
 // ===========================================================================
-export async function reportSubcontractAbstractSheet(
-  companyId: string,
-  projectId: string,
-  workOrderId: string,
-): Promise<PdfResult> {
-  const wo = await prisma.subcontractWorkOrder.findFirst({
-    where: { id: workOrderId, projectId, project: { companyId } },
-    include: {
-      subcontractor: true,
-      project: { select: { name: true, code: true } },
-      contractLines: true,
-      measurements: {
-        where: { status: 'APPROVED' },
-        include: { lines: true },
-      },
-      // SUB-C3b: Include material issues for the material table
-      materialIssues: { include: { resource: { select: { name: true, unit: true } } } },
-    },
-  });
-  if (!wo) throw new Error('Work order not found');
-
-  // SUB-C3b: Use loadCompanyForPdf for logo + settings
-  const company = await loadCompanyForPdf(companyId);
-
-  const certifiedByLine = new Map<string, number>();
-  for (const m of wo.measurements) {
-    for (const line of m.lines) {
-      if (line.workOrderLineId) {
-        certifiedByLine.set(
-          line.workOrderLineId,
-          (certifiedByLine.get(line.workOrderLineId) ?? 0) + num(line.quantity),
-        );
-      }
-    }
-  }
-
-  const doc = newDoc();
-  drawBrandedHeader(doc, 'Subcontract Abstract Sheet', company);
-  doc.fontSize(10).font('Helvetica-Bold').fillColor(NAVY).text(wo.project.name, MARGIN);
-  doc
-    .font('Helvetica')
-    .fontSize(9)
-    .fillColor(MUTED)
-    .text(`WO ${wo.woNumber} - Contract ${inr(num(wo.contractValue))}`);
-  // SUB-C3a: Supply mode label on abstract too
-  const absWoMode = (wo as { materialSupplyMode?: string }).materialSupplyMode ?? 'NONE';
-  const absSupplyLabel = absWoMode === 'GC_SUPPLIED'
-    ? 'Material supply: General contractor (GC stock)'
-    : absWoMode === 'MIXED'
-      ? 'Material supply: Mixed (GC + contractor)'
-      : 'Material supply: Subcontractor (self-supplied)';
-  doc.fillColor(MUTED).fontSize(8).text(absSupplyLabel);
-  doc.moveDown(1);
-
-  const widths = [160, 40, 55, 55, 55, 55, 70];
-  let y = tableHeaders(
-    doc,
-    ['Description', 'Unit', 'Contract', 'Certified', 'Balance', 'Rate', 'Amount'],
-    widths,
-    doc.y,
-  );
-  wo.contractLines.forEach((cl, i) => {
-    const certified = certifiedByLine.get(cl.id) ?? 0;
-    const balance = Math.max(0, num(cl.contractQty) - certified);
-    y = tableRow(
-      doc,
-      [
-        cl.description,
-        cl.unit,
-        `${num(cl.contractQty)}`,
-        `${certified}`,
-        `${balance}`,
-        num(cl.rate).toLocaleString('en-IN'),
-        inr(num(cl.amount)),
-      ],
-      widths,
-      y,
-      i % 2 === 1,
-    );
-  });
-
-  // SUB-C3b: Material issues table on abstract when GC_SUPPLIED or MIXED
-  if ((absWoMode === 'GC_SUPPLIED' || absWoMode === 'MIXED') && wo.materialIssues.length > 0) {
-    doc.y = ensureSpace(doc, 80);
-    doc.font('Helvetica-Bold').fontSize(11).fillColor(NAVY).text('Materials Issued from Site Stock', MARGIN, doc.y);
-    doc.moveDown(0.3);
-    const matWidths = [110, 50, 40, 50, 60, 50, 50];
-    let matY = tableHeaders(doc, ['Resource', 'Qty', 'Unit', 'Rate', 'Amount', 'Recovered', 'Net'], matWidths, doc.y);
-    wo.materialIssues.forEach((mi, i) => {
-      matY = tableRow(
-        doc,
-        [
-          mi.resource?.name ?? 'Unknown',
-          `${num(mi.quantity)}`,
-          mi.unit,
-          num(mi.rate).toLocaleString('en-IN'),
-          inr(num(mi.amount)),
-          `${num(mi.recoveredQty)}`,
-          `${num(mi.quantity) - num(mi.recoveredQty)}`,
-        ],
-        matWidths,
-        matY,
-        i % 2 === 1,
-      );
-    });
-    const issuedTotal = wo.materialIssues.reduce((s, mi) => s + num(mi.amount), 0);
-    const recoveredTotal = wo.materialIssues.reduce((s, mi) => s + num(mi.recoveredAmount), 0);
-    summaryLine(doc, 'Total Issued', inr(issuedTotal));
-    summaryLine(doc, 'Total Recovered', inr(recoveredTotal));
-    summaryLine(doc, 'Net Material on WO', inr(issuedTotal - recoveredTotal), true);
-  }
-
-  drawBrandedFooter(doc, company);
-  return {
-    buffer: await endBuffer(doc),
-    filename: `sub-abstract-${wo.woNumber}.pdf`,
-  };
+export async function reportSubcontractAbstractSheet(_companyId: string, _projectId: string, _workOrderId: string): Promise<PdfResult> {
+  return erpUnavailable();
 }

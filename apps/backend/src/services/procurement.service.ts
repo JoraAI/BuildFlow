@@ -19,8 +19,6 @@ import type {
   QuickVendorReceiptInput,
 } from '@buildflow/shared';
 import { StockAdjustReason } from '@buildflow/shared';
-import { resolveRequisitionLineRate } from './material-rate.service';
-import { alertOnPurchaseOrderRateVariance } from './material-rate-alert.service';
 import { createDraftBillFromGrn } from './bill.service';
 import { createDraftInvoiceFromStockIssue } from './invoice.service';
 import { updateWacOnIn } from './finance.service';
@@ -28,11 +26,8 @@ import { notifyLowStock, notifyPoRateAnomaly } from './inventory-alerts.service'
 import { applyBatchIn, allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { logger } from '../config/logger';
-import {
-  createDraftIndentsFromDemand,
-  fetchBoqMaterialDemands,
-  previewBoqShortfalls,
-} from './material-demand.service';
+
+const ERP_UNAVAILABLE = 'Not available on enterprise IM branch';
 
 function isUniqueViolation(err: unknown): boolean {
   return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
@@ -96,19 +91,8 @@ export async function getOrCreateProjectStockLocation(
 async function enrichLinesWithBoq<T extends { boqItemId: string | null }>(
   lines: T[],
 ): Promise<Array<T & { boqItem: { itemCode: string; description: string } | null }>> {
-  const boqIds = lines.map((l) => l.boqItemId).filter(Boolean) as string[];
-  if (boqIds.length === 0) {
-    return lines.map((l) => ({ ...l, boqItem: null }));
-  }
-  const boqItems = await prisma.bOQItem.findMany({
-    where: { id: { in: boqIds } },
-    select: { id: true, itemCode: true, description: true },
-  });
-  const boqById = new Map(boqItems.map((b) => [b.id, b]));
-  return lines.map((l) => ({
-    ...l,
-    boqItem: l.boqItemId ? (boqById.get(l.boqItemId) ?? null) : null,
-  }));
+  // BOQ enrichment is construction ERP-only; IM indent lines keep boqItem null.
+  return lines.map((l) => ({ ...l, boqItem: null }));
 }
 
 export async function listRequisitions(
@@ -172,34 +156,21 @@ export async function listRequisitions(
 }
 
 export async function getBoqShortfalls(
-  companyId: string,
-  userId: string,
-  role: string,
-  projectId: string,
-) {
-  await assertProjectAccess(companyId, userId, role as never, projectId);
-  return previewBoqShortfalls(companyId, projectId);
+  _companyId: string,
+  _userId: string,
+  _role: string,
+  _projectId: string,
+): Promise<unknown> {
+  throw new Error(ERP_UNAVAILABLE);
 }
 
 export async function generateIndentsFromBoq(
-  companyId: string,
-  userId: string,
-  role: string,
-  projectId: string,
-) {
-  // Route requirePermission('procurement.indent_from_boq') — membership only here.
-  await assertProjectAccess(companyId, userId, role as never, projectId);
-
-  const demands = await fetchBoqMaterialDemands(projectId, companyId);
-  const lines = demands.map(({ itemCode: _c, description: _d, ...line }) => line);
-  return createDraftIndentsFromDemand(
-    companyId,
-    userId,
-    projectId,
-    lines,
-    'BOQ_UPDATE',
-    'bulk-generate',
-  );
+  _companyId: string,
+  _userId: string,
+  _role: string,
+  _projectId: string,
+): Promise<{ created: number; reqNumbers: string[] }> {
+  throw new Error(ERP_UNAVAILABLE);
 }
 
 export async function createRequisition(
@@ -215,13 +186,9 @@ export async function createRequisition(
 
   const lineCreates = await Promise.all(
     input.lines.map(async (line) => {
-      const { expectedRate, rateSource } = await resolveRequisitionLineRate(companyId, projectId, {
-        resourceId: line.resourceId,
-        boqItemId: line.boqItemId,
-        unit: line.unit,
-        expectedRate: line.expectedRate,
-        rateSource: line.rateSource,
-      });
+      // IM branch: use client-supplied expected rate (no BOQ/regional rate resolution).
+      const expectedRate = line.expectedRate ?? 0;
+      const rateSource = line.rateSource ?? 'MANUAL';
       return {
         // FIX (NR-13): resourceId can now be null for BOQ-only lines.
         resourceId: line.resourceId ?? null,
@@ -451,19 +418,6 @@ export async function createPO(
     }
     throw err;
   }
-
-  // Fire-and-forget: rate alerts may touch Redis (Bull). Awaiting them made the
-  // HTTP response hang when Redis was slow/unreachable - PO was saved but the
-  // client never saw success (modal stuck until reload).
-  void alertOnPurchaseOrderRateVariance(
-    companyId,
-    projectId,
-    po.id,
-    po.poNumber,
-    input.lines.map((l) => ({ resourceId: l.resourceId, rate: l.rate })),
-  ).catch((err) =>
-    logger.warn('PO rate alert failed (non-fatal)', { error: String(err) }),
-  );
 
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.5): in-app anomaly alert (inventory only).
   void notifyPoRateAnomaly(companyId, {
@@ -775,61 +729,7 @@ export async function createGRN(
       }
     }
 
-    // FIX (EST-H4): Apportion GRN quantity across ALL matching requisition lines
-    // by outstanding quantity, instead of crediting the FULL quantity to the
-    // first matching line. Two requisition lines for one resource against
-    // different BOQ items should each get their proportional share.
-    if (po.requisition?.lines.length) {
-      for (const grnLine of input.lines) {
-        // Find ALL requisition lines matching this resource that have a BOQ item
-        const matchingReqLines = po.requisition.lines.filter(
-          (rl) => rl.resourceId === grnLine.resourceId && rl.boqItemId,
-        );
-        if (matchingReqLines.length === 0) continue;
-
-        // Look up outstanding (unfulfilled) qty per BOQ item to apportion
-        const boqItemIds = matchingReqLines.map((rl) => rl.boqItemId!);
-        const boqItems = await tx.bOQItem.findMany({
-          where: { id: { in: boqItemIds } },
-          select: { id: true, quantity: true, procuredQty: true },
-        });
-        const outstandingByBoq = new Map(
-          boqItems.map((b) => [
-            b.id,
-            Math.max(0, Number(b.quantity) - Number(b.procuredQty)),
-          ]),
-        );
-        const totalOutstanding = [...outstandingByBoq.values()].reduce((s, v) => s + v, 0);
-
-        if (totalOutstanding <= 0) continue;
-
-        // Apportion the GRN quantity proportionally
-        let remaining = grnLine.quantity;
-        const linesToCredit = matchingReqLines
-          .map((rl) => ({
-            boqItemId: rl.boqItemId!,
-            outstanding: outstandingByBoq.get(rl.boqItemId!) ?? 0,
-          }))
-          .filter((l) => l.outstanding > 0)
-          .sort((a, b) => b.outstanding - a.outstanding);
-
-        for (let i = 0; i < linesToCredit.length; i++) {
-          const { boqItemId, outstanding } = linesToCredit[i];
-          // Last line gets the remainder to avoid rounding gaps
-          const share = i === linesToCredit.length - 1
-            ? remaining
-            : Math.min(outstanding, grnLine.quantity * (outstanding / totalOutstanding));
-          const credit = Math.max(0, Math.min(share, remaining));
-          if (credit > 0) {
-            await tx.bOQItem.update({
-              where: { id: boqItemId },
-              data: { procuredQty: { increment: credit } },
-            });
-            remaining -= credit;
-          }
-        }
-      }
-    }
+    // BOQ procuredQty apportionment omitted on IM branch (no BOQ model).
 
     // After GRN, mark the indent FULFILLED when every resource line is fully
     // received across all POs linked to this requisition (not only this PO).
@@ -1657,56 +1557,17 @@ export async function importOpeningStock(
 
 export async function getResourceUtilization(companyId: string, projectId: string) {
   await getProject(companyId, projectId);
-
-  const [taskResources, materialUsages] = await Promise.all([
-    prisma.taskResource.findMany({
-      where: { task: { projectId } },
-      include: { resource: { select: { id: true, name: true, unit: true, type: true } } },
-    }),
-    prisma.materialUsage.findMany({
-      where: { dailyReport: { projectId } },
-      include: { resource: { select: { id: true, name: true, unit: true, type: true } } },
-    }),
-  ]);
-
-  const map = new Map<
-    string,
-    { resourceId: string; name: string; unit: string; type: string; planned: number; used: number }
-  >();
-
-  for (const tr of taskResources) {
-    const key = tr.resourceId;
-    const e = map.get(key) ?? {
-      resourceId: tr.resourceId,
-      name: tr.resource.name,
-      unit: tr.resource.unit ?? '',
-      type: tr.resource.type,
-      planned: 0,
-      used: 0,
-    };
-    e.planned += Number(tr.quantity);
-    map.set(key, e);
-  }
-
-  for (const mu of materialUsages) {
-    const key = mu.resourceId;
-    const e = map.get(key) ?? {
-      resourceId: mu.resourceId,
-      name: mu.resource.name,
-      unit: mu.resource.unit ?? '',
-      type: mu.resource.type,
-      planned: 0,
-      used: 0,
-    };
-    e.used += Number(mu.quantityUsed);
-    map.set(key, e);
-  }
-
-  return Array.from(map.values()).map((r) => ({
-    ...r,
-    variance: r.used - r.planned,
-    usedPct: r.planned > 0 ? Math.round((r.used / r.planned) * 100) : r.used > 0 ? 100 : 0,
-  }));
+  // Task/material-usage utilization is construction ERP-only.
+  return [] as Array<{
+    resourceId: string;
+    name: string;
+    unit: string;
+    type: string;
+    planned: number;
+    used: number;
+    variance: number;
+    usedPct: number;
+  }>;
 }
 
 export async function listStock(
@@ -2017,22 +1878,13 @@ export async function listStockMovements(
   ];
 
   let grns: Array<{ id: string; grnNumber: string }> = [];
-  let reports: Array<{ id: string; reportDate: Date }> = [];
   try {
-    [grns, reports] = await Promise.all([
-      grnIds.length
-        ? prisma.goodsReceiptNote.findMany({
-            where: { id: { in: grnIds } },
-            select: { id: true, grnNumber: true },
-          })
-        : [],
-      reportIds.length
-        ? prisma.dailyReport.findMany({
-            where: { id: { in: reportIds } },
-            select: { id: true, reportDate: true },
-          })
-        : [],
-    ]);
+    grns = grnIds.length
+      ? await prisma.goodsReceiptNote.findMany({
+          where: { id: { in: grnIds } },
+          select: { id: true, grnNumber: true },
+        })
+      : [];
   } catch (err) {
     logger.warn('Stock movement reference lookup failed (labels will be generic)', {
       error: String(err),
@@ -2042,9 +1894,7 @@ export async function listStockMovements(
   }
 
   const grnLabelById = new Map(grns.map((g) => [g.id, g.grnNumber]));
-  const reportLabelById = new Map(
-    reports.map((r) => [r.id, r.reportDate.toISOString().slice(0, 10)]),
-  );
+  const reportLabelById = new Map<string, string>(); // daily reports omitted on IM branch
 
   return movements.map((m) => {
     let referenceLabel: string | null = null;

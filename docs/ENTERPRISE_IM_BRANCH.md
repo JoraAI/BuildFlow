@@ -12,8 +12,31 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 ## Scope
 
 - Inventory Management (IM) only for **SreeVijayaSales**.
-- Construction ERP surfaces may be removed or hard-disabled on this branch in later commits.
+- Construction ERP is **removed** on this branch (routes, screens, Prisma models).
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
+- **Migration history on this branch is IM-only** (single baseline after squash). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
+
+## ERP vs IM cut list
+
+### Keep (API)
+
+`auth`, `health`, `platform`, `payment` (webhooks), `project` (default store project), `resource`, `party`, `company-unit`, `inventory-*`, `warehouse`, `transaction`, `reorder`, `cash-book`, `ice-cream`, `auditor`, `invoice`, `bill`, `procurement`, `pdf-report` (IM invoice/bill PDFs), `chatbot`, `notification`, `settings`, `i18n`, `accounting-export` (if used by IM), `inventory-traceability`.
+
+### Drop (API)
+
+`task`, `boq`, `rate-analysis`, `estimate`, `daily-report`, `change-order`, `subcontract*`, `portal*`, `proposal`, `petty-cash`, `punch-list`, `rfi-submittal`, `drawing`, `labour`, construction `analytics` / `financial-report` (construction dashboards).
+
+### Keep (mobile)
+
+`app/inventory/**`, `app/(auth)/**`, `app/(public)/**`, `app/platform/**`, portal/buyer only if still needed for B2B.
+
+### Drop (mobile)
+
+`app/(app)/**` construction shell (dashboard, projects, estimation, planning, proposals, reports, accounting, etc.).
+
+### Drop (Prisma models)
+
+`WBSItem`, `Task*`, `BOQ*`, `Estimate*`, `RateAnalysis*`, `RateRegion`, `RegionalMaterialRate`, `ProjectMaterialRate`, `MaterialPriceHistory`, `DailyReport*`, `MaterialUsage`, `BoqMeasurement`, `Attendance`, `ChangeOrder*`, `Subcontract*`, `Subcontractor*`, `Drawing*`, `PunchItem`, `RFI`, `Submittal`, `Proposal`, `PettyCashEntry`, `ClientPortalAccess`.
 
 ## Local env profile
 
@@ -28,17 +51,31 @@ Profile folder (outside git, shared with Windows):
 
 See [scripts/ENV_PROFILES.md](../scripts/ENV_PROFILES.md). SaaS: `./scripts/use-env.sh saas`.
 
-## Infra (to fill in)
+## Infra
 
 Separate from SaaS — do not reuse `main` Neon / host secrets:
 
 | Item | Value |
 |------|--------|
-| Neon / Postgres `DATABASE_URL` | _pending_ |
-| Backend host URL | _pending_ |
-| Mobile / web host | _pending_ |
-| `APP_PUBLIC_URL` | _pending_ |
-| Auth / JWT secrets | _pending_ |
-| Object storage (if any) | _pending_ |
+| Neon host | `ep-wandering-mountain-bidkkiq6…` (profile `im-sreevijayasales`) |
+| Backend host URL | `https://buildflow-1b7g.onrender.com` |
+| Mobile / web host | `https://buildflow-mobile.vercel.app` (Production Branch = this branch) |
+| Auth / JWT / Redis | profile secrets only — not in git |
 
-No secrets in git. Put them in the deploy environment only.
+### CORS (Render)
+
+Backend allowlist is `CORS_ORIGIN` (comma-separated exact origins). For the Vercel web app, Render must include:
+
+```text
+CORS_ORIGIN=http://localhost:3000,http://localhost:8081,http://localhost:8082,http://localhost:19006,https://buildflow-mobile.vercel.app
+```
+
+Update **Environment** on the Render service, save, and redeploy (or restart). Preview `*.vercel.app` URLs are not covered unless listed individually.
+
+## Migrations (IM-only baseline)
+
+After the ERP strip, this branch has a **single** migration:
+
+`apps/backend/prisma/migrations/20261209160000_im_baseline`
+
+Do **not** cherry-pick migration folders from `main`. Port schema changes as **new** migrations on this branch.

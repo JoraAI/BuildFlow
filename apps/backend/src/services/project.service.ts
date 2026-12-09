@@ -9,7 +9,7 @@ import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { recordAudit } from '../utils/audit';
 import { withCache, invalidateCache, cacheKeys } from '../utils/cache';
-import { Role, EstimateStatus } from '@buildflow/shared';
+import { Role } from '@buildflow/shared';
 import type {
   CreateProjectInput,
   UpdateProjectInput,
@@ -17,8 +17,9 @@ import type {
   CreateWbsItemInput,
   UpdateWbsItemInput,
 } from '@buildflow/shared';
-import { assertRateRegionForProject } from './project-material-rate.service';
 import { assertPlanAllowsProject } from './plan-enforcement.service';
+
+const ERP_UNAVAILABLE = 'Not available on enterprise IM branch';
 
 // Project summary is recomputed-heavy; cache for 2 min per spec.
 const SUMMARY_TTL = 2 * 60;
@@ -102,10 +103,6 @@ export async function createProject(
   });
   if (existing) throw ApiError.conflict('Project code already exists in this company');
 
-  if (input.rateRegionId) {
-    await assertRateRegionForProject(companyId, input.rateRegionId);
-  }
-
   const project = await prisma.project.create({
     data: {
       companyId,
@@ -121,7 +118,6 @@ export async function createProject(
       startDate: toDateOrNull(input.startDate),
       endDate: toDateOrNull(input.endDate),
       budget: input.budget ?? 0,
-      rateRegionId: input.rateRegionId ?? null,
       createdBy: userId,
     },
   });
@@ -158,10 +154,6 @@ export async function updateProject(
 ) {
   const existing = await getProject(companyId, id);
 
-  if (input.rateRegionId !== undefined && input.rateRegionId !== null) {
-    await assertRateRegionForProject(companyId, input.rateRegionId);
-  }
-
   const updated = await prisma.project.update({
     where: { id },
     data: {
@@ -177,7 +169,6 @@ export async function updateProject(
       ...(input.startDate !== undefined && { startDate: toDateOrNull(input.startDate) }),
       ...(input.endDate !== undefined && { endDate: toDateOrNull(input.endDate) }),
       ...(input.budget !== undefined && { budget: input.budget }),
-      ...(input.rateRegionId !== undefined && { rateRegionId: input.rateRegionId }),
     },
   });
 
@@ -249,62 +240,7 @@ export async function getProjectSummary(companyId: string, id: string) {
 async function loadProjectSummary(companyId: string, id: string) {
   const project = await getProject(companyId, id);
 
-  const [tasks, approvedEstimate] = await Promise.all([
-    prisma.task.findMany({
-      where: { projectId: id },
-      select: {
-        durationDays: true,
-        progressPct: true,
-        status: true,
-        startDate: true,
-        endDate: true,
-      },
-    }),
-    prisma.estimate.findFirst({
-      where: { projectId: id, companyId, status: EstimateStatus.APPROVED },
-      orderBy: { version: 'desc' },
-      select: { grandTotal: true },
-    }),
-  ]);
-
-  const taskCount = tasks.length;
-  // FIX (FIN-M5): Planned progress should be duration-weighted:
-  // Σ(dur × progress) / Σ(dur). The old formula used (100 - progressPct)
-  // which inverted the meaning and could exceed 100%.
-  const totalDuration = tasks.reduce((s, t) => s + t.durationDays, 0);
-  const plannedProgress =
-    totalDuration > 0
-      ? Math.round(tasks.reduce((s, t) => s + t.durationDays * t.progressPct, 0) / totalDuration)
-      : 0;
-  const actualProgress =
-    taskCount > 0
-      ? Math.round(tasks.reduce((s, t) => s + t.progressPct, 0) / taskCount)
-      : 0;
-
-  const now = new Date();
-  const overdueCount = tasks.filter(
-    (t) =>
-      t.endDate &&
-      t.endDate < now &&
-      t.status !== 'COMPLETED' &&
-      t.status !== 'ON_HOLD',
-  ).length;
-
-  // Schedule variance (days between project end and latest task end)
-  let scheduleVarianceDays = 0;
-  if (project.endDate) {
-    const latestTaskEnd = tasks
-      .map((t) => t.endDate)
-      .filter((d): d is Date => d !== null)
-      .sort((a, b) => b.getTime() - a.getTime())[0];
-    if (latestTaskEnd) {
-      scheduleVarianceDays = Math.round(
-        (project.endDate.getTime() - latestTaskEnd.getTime()) / (1000 * 60 * 60 * 24),
-      );
-    }
-  }
-
-  // committedSpend = approved bill obligations; paidSpend = cash actually paid out
+  // IM branch: no tasks/estimates — summary is bill/budget only.
   const billsAgg = await prisma.bill.aggregate({
     where: { projectId: id, companyId, status: { in: ['APPROVED', 'PAID'] } },
     _sum: { total: true, paidAmount: true },
@@ -314,166 +250,54 @@ async function loadProjectSummary(companyId: string, id: string) {
   const budget = Number(project.budget ?? 0);
   const budgetUtilization = budget > 0 ? Math.round((committedSpend / budget) * 100) : 0;
 
-  const approvedTotal = approvedEstimate ? Number(approvedEstimate.grandTotal) : 0;
-  const estimateVsActualVariance = approvedTotal > 0 ? committedSpend - approvedTotal : 0;
-
   return {
-    plannedProgressPct: plannedProgress,
-    actualProgressPct: actualProgress,
-    scheduleVarianceDays,
+    plannedProgressPct: 0,
+    actualProgressPct: 0,
+    scheduleVarianceDays: 0,
     budgetUtilizationPct: budgetUtilization,
-    tasksOverdueCount: overdueCount,
-    approvedEstimateTotal: approvedTotal,
-    estimateVsActualVariance,
+    tasksOverdueCount: 0,
+    approvedEstimateTotal: 0,
+    estimateVsActualVariance: 0,
     committedSpend,
     paidSpend,
   };
 }
 
 /* ------------------------------------------------------------------ */
-/* WBS                                                                 */
+/* WBS (construction ERP — stubbed on IM branch)                       */
 /* ------------------------------------------------------------------ */
 
-export async function getWbsTree(companyId: string, projectId: string) {
-  await getProject(companyId, projectId);
-
-  const items = await prisma.wBSItem.findMany({
-    where: { projectId },
-    orderBy: [{ orderIndex: 'asc' }, { code: 'asc' }],
-  });
-
-  // Build nested tree
-  const map = new Map<string, WbsNode>();
-  const roots: WbsNode[] = [];
-
-  interface WbsNode {
-    id: string;
-    projectId: string;
-    parentId: string | null;
-    code: string;
-    name: string;
-    level: number;
-    orderIndex: number;
-    children: WbsNode[];
-  }
-
-  for (const item of items) {
-    map.set(item.id, { ...item, children: [] });
-  }
-  for (const item of items) {
-    const node = map.get(item.id)!;
-    if (item.parentId && map.has(item.parentId)) {
-      map.get(item.parentId)!.children.push(node);
-    } else {
-      roots.push(node);
-    }
-  }
-
-  return roots;
+export async function getWbsTree(_companyId: string, _projectId: string): Promise<unknown[]> {
+  throw new Error(ERP_UNAVAILABLE);
 }
 
 export async function createWbsItem(
-  companyId: string,
-  userId: string,
-  projectId: string,
-  input: CreateWbsItemInput,
-  ipAddress?: string,
-) {
-  await getProject(companyId, projectId);
-
-  let level = 1;
-  if (input.parentId) {
-    const parent = await prisma.wBSItem.findFirst({
-      where: { id: input.parentId, projectId },
-      select: { level: true },
-    });
-    if (!parent) throw ApiError.notFound('Parent WBS item not found');
-    level = parent.level + 1;
-  }
-
-  const item = await prisma.wBSItem.create({
-    data: {
-      projectId,
-      parentId: input.parentId ?? null,
-      code: input.code,
-      name: input.name,
-      level,
-      orderIndex: input.orderIndex ?? 0,
-    },
-  });
-
-  await recordAudit({
-    companyId,
-    userId,
-    action: 'CREATE',
-    entityType: 'wbs_item',
-    entityId: item.id,
-    newValue: { code: item.code, name: item.name },
-    ipAddress,
-  });
-
-  return item;
+  _companyId: string,
+  _userId: string,
+  _projectId: string,
+  _input: CreateWbsItemInput,
+  _ipAddress?: string,
+): Promise<never> {
+  throw new Error(ERP_UNAVAILABLE);
 }
 
 export async function updateWbsItem(
-  companyId: string,
-  userId: string,
-  projectId: string,
-  itemId: string,
-  input: UpdateWbsItemInput,
-  ipAddress?: string,
-) {
-  await getProject(companyId, projectId);
-
-  const item = await prisma.wBSItem.findFirst({
-    where: { id: itemId, projectId },
-  });
-  if (!item) throw ApiError.notFound('WBS item not found');
-
-  const updated = await prisma.wBSItem.update({
-    where: { id: itemId },
-    data: {
-      ...(input.code !== undefined && { code: input.code }),
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.orderIndex !== undefined && { orderIndex: input.orderIndex }),
-    },
-  });
-
-  await recordAudit({
-    companyId,
-    userId,
-    action: 'UPDATE',
-    entityType: 'wbs_item',
-    entityId: itemId,
-    ipAddress,
-  });
-
-  return updated;
+  _companyId: string,
+  _userId: string,
+  _projectId: string,
+  _itemId: string,
+  _input: UpdateWbsItemInput,
+  _ipAddress?: string,
+): Promise<never> {
+  throw new Error(ERP_UNAVAILABLE);
 }
 
 export async function deleteWbsItem(
-  companyId: string,
-  userId: string,
-  projectId: string,
-  itemId: string,
-  ipAddress?: string,
-) {
-  await getProject(companyId, projectId);
-
-  const item = await prisma.wBSItem.findFirst({
-    where: { id: itemId, projectId },
-    select: { id: true },
-  });
-  if (!item) throw ApiError.notFound('WBS item not found');
-
-  await prisma.wBSItem.delete({ where: { id: itemId } });
-
-  await recordAudit({
-    companyId,
-    userId,
-    action: 'DELETE',
-    entityType: 'wbs_item',
-    entityId: itemId,
-    ipAddress,
-  });
+  _companyId: string,
+  _userId: string,
+  _projectId: string,
+  _itemId: string,
+  _ipAddress?: string,
+): Promise<void> {
+  throw new Error(ERP_UNAVAILABLE);
 }
