@@ -62,15 +62,26 @@ Separate from SaaS — do not reuse `main` Neon / host secrets:
 | Mobile / web host | `https://buildflow-mobile.vercel.app` (Production Branch = this branch) |
 | Auth / JWT / Redis | profile secrets only — not in git |
 
-### CORS (Render)
+### CORS / API URL (Vercel + Render)
 
-Backend allowlist is `CORS_ORIGIN` (comma-separated exact origins). For the Vercel web app, Render must include:
+Prefer **same-origin API** on Vercel (avoids browser CORS):
+
+1. `apps/mobile/vercel.json` rewrites `/api/*` → `https://buildflow-1b7g.onrender.com/api/*`
+2. Vercel env:
+
+```text
+EXPO_PUBLIC_API_URL=https://buildflow-mobile.vercel.app/api
+```
+
+(not the Render host). Redeploy Vercel after changing.
+
+Render still needs a sensible `CORS_ORIGIN` for direct/native clients:
 
 ```text
 CORS_ORIGIN=http://localhost:3000,http://localhost:8081,http://localhost:8082,http://localhost:19006,https://buildflow-mobile.vercel.app
 ```
 
-Update **Environment** on the Render service, save, and redeploy (or restart). Preview `*.vercel.app` URLs are not covered unless listed individually.
+Also on Render: `REDIS_URL` must be `rediss://…` (Upstash TLS), `OTP_TEST_PHONES` for demo mobiles, and working MSG91 for real SMS.
 
 ## Migrations (IM-only baseline)
 

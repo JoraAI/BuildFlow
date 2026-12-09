@@ -11,7 +11,11 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!privacy\\.html|terms\\.html|sms-opt-in\\.html|delete-account\\.html).*)",
+      "source": "/api/:path*",
+      "destination": "https://buildflow-1b7g.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!privacy\\.html|terms\\.html|sms-opt-in\\.html|delete-account\\.html|api/).*)",
       "destination": "/index.html"
     }
   ]

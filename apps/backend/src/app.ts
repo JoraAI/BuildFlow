@@ -75,6 +75,19 @@ function isLocalDevOrigin(origin: string): boolean {
   }
 }
 
+/** Enterprise / preview frontends on Vercel (exact host or deployment URLs). */
+function isVercelFrontendOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname.toLowerCase();
+    return (
+      host === 'buildflow-mobile.vercel.app' ||
+      (host.endsWith('.vercel.app') && host.includes('buildflow-mobile'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 app.use(
   cors({
     origin(origin, callback) {
@@ -84,6 +97,7 @@ app.use(
       }
       if (
         corsAllowlist.has(origin) ||
+        isVercelFrontendOrigin(origin) ||
         (env.NODE_ENV !== 'production' && isLocalDevOrigin(origin))
       ) {
         callback(null, true);
