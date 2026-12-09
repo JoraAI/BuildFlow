@@ -7,8 +7,18 @@
 #   ./scripts/use-env.sh --list
 set -euo pipefail
 
-SECRETS_ROOT="${BUILDFLOW_SECRETS_DIR:-$HOME/secrets/buildflow}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Prefer explicit override, then Windows home (WSL), then Linux ~/secrets.
+if [[ -n "${BUILDFLOW_SECRETS_DIR:-}" ]]; then
+  SECRETS_ROOT="$BUILDFLOW_SECRETS_DIR"
+elif [[ -d /mnt/c/Users/vlaks/secrets/buildflow ]]; then
+  SECRETS_ROOT="/mnt/c/Users/vlaks/secrets/buildflow"
+elif [[ -d "$HOME/secrets/buildflow" ]]; then
+  SECRETS_ROOT="$HOME/secrets/buildflow"
+else
+  SECRETS_ROOT="$HOME/secrets/buildflow"
+fi
 
 usage() {
   cat <<EOF

@@ -19,10 +19,14 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 
 ```bash
 ./scripts/use-env.sh im-sreevijayasales
+# Windows PowerShell: .\scripts\use-env.ps1 im-sreevijayasales
 ```
 
-Profile folder (outside git): `~/secrets/buildflow/im-sreevijayasales/`  
-See [scripts/ENV_PROFILES.md](../scripts/ENV_PROFILES.md). SaaS day-to-day uses `./scripts/use-env.sh saas`.
+Profile folder (outside git, shared with Windows):  
+`C:\Users\vlaks\secrets\buildflow\im-sreevijayasales\`  
+(WSL: `~/secrets/buildflow` → `/mnt/c/Users/vlaks/secrets/buildflow`)
+
+See [scripts/ENV_PROFILES.md](../scripts/ENV_PROFILES.md). SaaS: `./scripts/use-env.sh saas`.
 
 ## Infra (to fill in)
 

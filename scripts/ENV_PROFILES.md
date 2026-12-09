@@ -2,21 +2,27 @@
 
 Switch root / backend / (optional) mobile env files without committing secrets.
 
-## Layout (outside the repo)
+## Layout (single store on Windows, visible from WSL)
+
+**Windows (canonical):**
 
 ```text
-~/secrets/buildflow/          # or $BUILDFLOW_SECRETS_DIR
-  saas/
-    root.env                  # → repo .env
-    backend.env               # → apps/backend/.env
-    mobile.env                # → apps/mobile/.env (optional)
-  im-sreevijayasales/
+C:\Users\vlaks\secrets\buildflow\
+  saas\
+    root.env                  → repo .env
+    backend.env               → apps\backend\.env
+    mobile.env                → apps\mobile\.env (optional)
+  im-sreevijayasales\
     root.env
     backend.env
     mobile.env
-  # later:
-  # erp-<company>/ …
+  # later: erp-<company>\ …
 ```
+
+**WSL:** `~/secrets/buildflow` should be a symlink to  
+`/mnt/c/Users/vlaks/secrets/buildflow` so both OSes edit the same files.
+
+Override with `BUILDFLOW_SECRETS_DIR` / `$env:BUILDFLOW_SECRETS_DIR` if needed.
 
 ## Naming
 
@@ -26,47 +32,59 @@ Switch root / backend / (optional) mobile env files without committing secrets.
 | `im-<company>` | Enterprise Inventory (e.g. `im-sreevijayasales`) |
 | `erp-<company>` | Enterprise construction ERP (future) |
 
-Add a new company by copying a profile folder and editing URLs/secrets — no script change required.
+## Switch
 
-## One-time: seed `saas` from your current files
-
-```bash
-mkdir -p ~/secrets/buildflow/saas
-cp /path/to/BuildFlow/.env              ~/secrets/buildflow/saas/root.env
-cp /path/to/BuildFlow/apps/backend/.env ~/secrets/buildflow/saas/backend.env
-# if you use it:
-# cp /path/to/BuildFlow/apps/mobile/.env ~/secrets/buildflow/saas/mobile.env
-```
-
-## New enterprise profile
+**WSL / macOS / Linux**
 
 ```bash
-cp -r ~/secrets/buildflow/saas ~/secrets/buildflow/im-sreevijayasales
-# Edit im-sreevijayasales/*.env — at least:
-#   DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET,
-#   APP_PUBLIC_URL, CORS_ORIGIN, EXPO_PUBLIC_API_URL
-# Optional: S3/R2 bucket keys if images must not mix with SaaS
-```
-
-## Switch after `git checkout`
-
-```bash
-git checkout main
 ./scripts/use-env.sh saas
-
-git checkout enterprise/im-sreevijayasales
 ./scripts/use-env.sh im-sreevijayasales
-
 ./scripts/use-env.sh --list
+```
+
+**Windows PowerShell** (from the repo root)
+
+```powershell
+.\scripts\use-env.ps1 saas
+.\scripts\use-env.ps1 im-sreevijayasales
+.\scripts\use-env.ps1 -List
 ```
 
 Then **restart** the backend and Expo.
 
 Do **not** point `apps/backend/.env.test` at Neon — leave it on the local test DB.
 
+## One-time: seed `saas`
+
+```bash
+# WSL — if profiles are not set up yet
+mkdir -p /mnt/c/Users/vlaks/secrets/buildflow/saas
+cp .env              /mnt/c/Users/vlaks/secrets/buildflow/saas/root.env
+cp apps/backend/.env /mnt/c/Users/vlaks/secrets/buildflow/saas/backend.env
+ln -sfn /mnt/c/Users/vlaks/secrets/buildflow "$HOME/secrets/buildflow"
+```
+
+Or in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\secrets\buildflow\saas"
+Copy-Item .\.env "$env:USERPROFILE\secrets\buildflow\saas\root.env"
+Copy-Item .\apps\backend\.env "$env:USERPROFILE\secrets\buildflow\saas\backend.env"
+```
+
+## New enterprise profile
+
+```bash
+cp -r /mnt/c/Users/vlaks/secrets/buildflow/saas \
+      /mnt/c/Users/vlaks/secrets/buildflow/im-sreevijayasales
+# Edit im-sreevijayasales — must differ from saas:
+#   DATABASE_URL (separate Neon), JWT_* secrets,
+#   APP_PUBLIC_URL, CORS_ORIGIN, EXPO_PUBLIC_API_URL
+```
+
 ## After editing env in the working tree
 
-Copy changes back into the profile folder so the next `./scripts/use-env.sh` does not overwrite them:
+Copy back into the profile so the next switch does not overwrite your edits:
 
 ```bash
 cp .env              ~/secrets/buildflow/im-sreevijayasales/root.env
