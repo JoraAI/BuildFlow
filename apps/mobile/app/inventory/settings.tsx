@@ -5,7 +5,8 @@
  * pending invites, and logout. Tally export entry point included.
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Modal, Pressable, Linking, Alert, Platform } from 'react-native';
+import { View, Text, ScrollView, Modal, Pressable, Alert, Platform } from 'react-native';
+import QRCode from 'react-qr-code';
 import {
   Card,
   Badge,
@@ -27,8 +28,6 @@ import {
   useCompany,
   useUpdateCompany,
   useCompanyLogoUpload,
-  useCreateSubscriptionCheckout,
-  useScheduleSubscriptionInterval,
   useSubscription,
   useUsers,
   usePendingInvites,
@@ -45,8 +44,6 @@ import {
 import { downloadTallyXml } from '@/services/report-download';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/constants/i18n';
 import {
-  PLAN_ANNUAL_INR,
-  PLAN_PRICES_INR,
   INVENTORY_VERTICAL_LABELS,
   gstinSchema,
   hasInventoryFeature,
@@ -84,8 +81,6 @@ export default function InventorySettingsScreen() {
   const { data: company } = useCompany();
   const { data: reportSettings } = useReportSettings();
   const { data: subscription, refetch: refetchSubscription } = useSubscription();
-  const checkout = useCreateSubscriptionCheckout();
-  const scheduleInterval = useScheduleSubscriptionInterval();
   const { data: users } = useUsers();
   const { data: invites } = usePendingInvites();
   const createInvite = useCreateInvite();
@@ -241,53 +236,6 @@ export default function InventorySettingsScreen() {
       : 'Enter a valid 10-character PAN'
     : undefined;
 
-  const payInventory = async (interval: 'MONTHLY' | 'YEARLY') => {
-    const quote = subscription?.quotes?.[interval];
-    if (quote && !quote.requiresPayment) {
-      await run(async () => {
-        try {
-          await scheduleInterval.mutateAsync(interval);
-          toast.success(quote.message);
-        } catch (e) {
-          toast.error(e instanceof Error ? e.message : 'Could not schedule billing change');
-        }
-      });
-      return;
-    }
-    if (subscription?.billing && !subscription.billing.razorpay) {
-      toast.error('Razorpay checkout is not configured yet.');
-      return;
-    }
-    await run(async () => {
-      try {
-        const result = await checkout.mutateAsync({
-          plan: 'INVENTORY',
-          gateway: 'razorpay',
-          interval,
-        });
-        if (result.scheduled) {
-          toast.success(result.quote?.message ?? 'Monthly billing will start after this period.');
-          await refetchSubscription();
-          return;
-        }
-        if (!result.paymentUrl) {
-          toast.success(result.quote?.message ?? 'Plan updated');
-          await refetchSubscription();
-          return;
-        }
-        if (typeof window !== 'undefined') {
-          window.open(result.paymentUrl, '_blank');
-        } else {
-          const ok = await Linking.canOpenURL(result.paymentUrl);
-          if (ok) await Linking.openURL(result.paymentUrl);
-          else toast.error('Could not open Razorpay');
-        }
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : 'Could not start Razorpay checkout');
-      }
-    });
-  };
-
   const saveTaxIds = async () => {
     if (gstLiveError || panLiveError) {
       toast.error('Fix GSTIN / PAN before saving');
@@ -409,27 +357,13 @@ export default function InventorySettingsScreen() {
             />
           </View>
           <Text className="text-xs text-muted mt-1">
-            Inventory · ₹{PLAN_PRICES_INR.INVENTORY}/mo or ₹{PLAN_ANNUAL_INR.INVENTORY.toLocaleString('en-IN')}/yr
-            (+18% GST)
+            Enterprise inventory
             {subscription?.status === 'TRIAL' && subscription.daysRemaining != null
               ? ` · ${subscription.daysRemaining} day${subscription.daysRemaining === 1 ? '' : 's'} left in trial`
               : subscription?.status === 'ACTIVE'
-                ? ` · ${subscription.billingInterval === 'YEARLY' ? 'yearly' : 'monthly'} until ${
-                    subscription.trialEndsAt
-                      ? new Date(subscription.trialEndsAt).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })
-                      : 'renewal'
-                  }`
-                : ' · 14-day trial'}
+                ? ' · active'
+                : ''}
           </Text>
-          {subscription?.pendingBillingInterval === 'MONTHLY' ? (
-            <Text className="text-[11px] text-muted mt-2">
-              Switches to monthly after this yearly period. Unused yearly time is not refunded.
-            </Text>
-          ) : null}
           <View className="flex-row gap-6 mt-4">
             <View>
               <Text className="text-xs text-muted">Stores</Text>
@@ -448,56 +382,7 @@ export default function InventorySettingsScreen() {
               </Text>
             </View>
           </View>
-          {user?.role === 'OWNER' ? (
-            <View className="mt-4 gap-3">
-              {(['MONTHLY', 'YEARLY'] as const).map((interval) => {
-                const quote = subscription?.quotes?.[interval];
-                const price =
-                  interval === 'YEARLY' ? PLAN_ANNUAL_INR.INVENTORY : PLAN_PRICES_INR.INVENTORY;
-                const label = !quote
-                  ? interval === 'YEARLY'
-                    ? `Pay ₹${price.toLocaleString('en-IN')}/year`
-                    : `Pay ₹${price}/month`
-                  : quote.mode === 'schedule'
-                    ? 'Switch to monthly after this period'
-                    : quote.mode === 'extend'
-                      ? `Extend ${interval === 'YEARLY' ? 'yearly' : 'monthly'} · ₹${quote.amountInr.toLocaleString('en-IN')}`
-                      : `Pay ₹${quote.amountInr.toLocaleString('en-IN')} ${interval === 'YEARLY' ? '/year' : '/month'}`;
-                return (
-                  <View key={interval}>
-                    <Button
-                      label={label}
-                      variant={interval === 'YEARLY' ? 'accent' : 'secondary'}
-                      size="sm"
-                      loading={checkout.isPending || scheduleInterval.isPending}
-                      onPress={() => void payInventory(interval)}
-                    />
-                    {quote?.message ? (
-                      <Text className="text-[11px] text-muted mt-1">{quote.message}</Text>
-                    ) : null}
-                  </View>
-                );
-              })}
-              {subscription?.pendingBillingInterval ? (
-                <Button
-                  label="Keep yearly billing"
-                  variant="ghost"
-                  size="sm"
-                  loading={scheduleInterval.isPending}
-                  onPress={() => {
-                    void run(async () => {
-                      await scheduleInterval.mutateAsync(null);
-                      toast.success('Yearly billing kept');
-                    });
-                  }}
-                />
-              ) : null}
-              <Text className="text-[11px] text-muted">
-                Pay BuildFlow on Razorpay. Switching monthly → yearly mid-cycle credits unused days.
-                Switching yearly → monthly waits until this period ends.
-              </Text>
-            </View>
-          ) : null}
+          {/* Enterprise IM: plan payment amounts / Razorpay checkout hidden for now. */}
         </Card>
         <Card className="p-5 mb-4">
           <Text className="text-base font-bold text-text mb-1">
@@ -1471,10 +1356,17 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
         {wa.data?.phone ? ` · ${wa.data.phone}` : ''}
       </Text>
       {wa.data?.qr ? (
-        <Text className="text-[11px] text-muted mb-2" selectable>
-          Scan this QR code in WhatsApp → Linked devices:{'\n'}
-          {wa.data.qr}
-        </Text>
+        <View className="mb-3 items-center">
+          <Text className="text-[11px] text-muted mb-2 self-start">
+            Scan in WhatsApp → Linked devices → Link a device
+          </Text>
+          <View className="bg-white p-3 rounded-xl border border-border">
+            <QRCode value={wa.data.qr} size={220} bgColor="#FFFFFF" fgColor="#111111" />
+          </View>
+          <Text className="text-[10px] text-muted mt-2 text-center">
+            QR refreshes if it expires — tap Connect / show QR again
+          </Text>
+        </View>
       ) : null}
       {wa.data?.lastError ? <Text className="text-xs text-danger mb-2">{wa.data.lastError}</Text> : null}
       {isOwner ? (

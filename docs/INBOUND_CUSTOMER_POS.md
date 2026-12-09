@@ -104,9 +104,8 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 
 1. Sign in as **OWNER** → **Settings** → **Incoming customer POs** → **WhatsApp**.
 2. Click **Connect / show QR**.
-3. On the phone: WhatsApp → **Linked devices** → **Link a device** → scan the QR shown in BuildFlow.  
-   (Current UI may show the QR payload as text; if scanning is awkward, use Upload until a rendered QR image is added.)
-4. Wait until status is **CONNECTED** (phone number may appear).
+3. On the phone: WhatsApp → **Linked devices** → **Link a device** → scan the **QR image** shown in BuildFlow Settings.
+4. Wait until status is **CONNECTED** (phone number may appear). If the QR expires, tap **Connect / show QR** again.
 5. Customers send PO text, photos, or PDF documents in a direct chat to that WhatsApp number.
 
 Messages that look like orders (keywords / media) are downloaded, OCR’d if needed, extracted, and appear under **Incoming POs**.
