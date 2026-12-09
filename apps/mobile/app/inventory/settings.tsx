@@ -1250,7 +1250,8 @@ export default function InventorySettingsScreen() {
             <Text className="text-base font-bold text-text mb-1">B2B trade discounts</Text>
             <Text className="text-xs text-muted mb-3">
               Default % off MRP for role-based pricing
-              {(company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER'
+              {(company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER' ||
+              (company?.inventoryVertical ?? user?.inventoryVertical) === 'WHOLESALER'
                 ? ' and buyer app catalog'
                 : ''}
               . Per-party override wins; explicit price-list rates win over both.

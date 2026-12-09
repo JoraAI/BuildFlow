@@ -5,7 +5,11 @@
 import { useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCompany } from '@/services/settings.queries';
-import { usesManufacturerFeatures, usesRoleBasedPricing } from '@buildflow/shared';
+import {
+  usesBuyerInviteFeatures,
+  usesManufacturerFeatures,
+  usesRoleBasedPricing,
+} from '@buildflow/shared';
 
 function useCompanyVertical(): string | null {
   const user = useAuthStore((s) => s.user);
@@ -24,7 +28,7 @@ function useCompanyVertical(): string | null {
   return companyVertical ?? userVertical;
 }
 
-/** Recipes, production tab, buyer-app publish/invite. */
+/** Recipes + production tab (manufacturer only). */
 export function useManufacturerVertical(): boolean {
   return usesManufacturerFeatures(useCompanyVertical());
 }
@@ -32,6 +36,11 @@ export function useManufacturerVertical(): boolean {
 /** @deprecated use useManufacturerVertical */
 export function useIceCreamVertical(): boolean {
   return useManufacturerVertical();
+}
+
+/** Buyer-app invites (wholesaler + manufacturer). */
+export function useBuyerInviteFeatures(): boolean {
+  return usesBuyerInviteFeatures(useCompanyVertical());
 }
 
 /** Distributor + customer sell prices (wholesaler + manufacturer). */

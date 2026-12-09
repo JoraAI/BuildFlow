@@ -42,7 +42,7 @@ import {
   type BuyerInviteRow,
   type BuyerUserRow,
 } from '@/services/ice-cream.queries';
-import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
+import { useBuyerInviteFeatures, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
 
 type Kind = 'customer' | 'vendor';
 
@@ -56,7 +56,7 @@ type PartyStatus = (typeof PARTY_STATUS_TABS)[number]['value'];
 export default function InventoryPartiesScreen() {
   const { translate } = useInventoryLanguage();
   const { busy, run } = useBusy();
-  const isManufacturer = useManufacturerVertical();
+  const canInviteBuyers = useBuyerInviteFeatures();
   const rolePricing = useRoleBasedPricing();
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop/tablet table rows.
   const { isPhone, isTablet, isDesktop } = useViewport();
@@ -69,8 +69,8 @@ export default function InventoryPartiesScreen() {
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides.
   const [priceOpen, setPriceOpen] = useState(false);
   const [inviteCustomer, setInviteCustomer] = useState<PartyRow | null>(null);
-  const buyersQ = useBuyers(isManufacturer && kind === 'customer');
-  const invitesQ = useBuyerInvites(isManufacturer && kind === 'customer');
+  const buyersQ = useBuyers(canInviteBuyers && kind === 'customer');
+  const invitesQ = useBuyerInvites(canInviteBuyers && kind === 'customer');
   const revokeBuyer = useRevokeBuyer();
   const regenerateInvite = useRegenerateBuyerInvite();
 
@@ -177,8 +177,8 @@ export default function InventoryPartiesScreen() {
   };
 
   const partyActions = (item: PartyRow) => {
-    const pending = isManufacturer && kind === 'customer' ? pendingByCustomer.get(item.id) : undefined;
-    const buyer = isManufacturer && kind === 'customer' ? buyerByCustomer.get(item.id) : undefined;
+    const pending = canInviteBuyers && kind === 'customer' ? pendingByCustomer.get(item.id) : undefined;
+    const buyer = canInviteBuyers && kind === 'customer' ? buyerByCustomer.get(item.id) : undefined;
     const items: OverflowMenuItem[] = [
       {
         key: 'ledger',
@@ -197,7 +197,7 @@ export default function InventoryPartiesScreen() {
         label: pending ? 'Re-invite buyer' : 'Invite buyer',
         icon: pending ? 'send-outline' : 'person-add-outline',
         tone: 'accent',
-        hidden: !(isManufacturer && kind === 'customer' && item.isActive && !buyer),
+        hidden: !(canInviteBuyers && kind === 'customer' && item.isActive && !buyer),
         onPress: () => setInviteCustomer(item),
       },
       {
@@ -349,7 +349,7 @@ export default function InventoryPartiesScreen() {
           renderItem={({ item }) => {
             // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop row.
             const accessLabel =
-              isManufacturer && kind === 'customer'
+              canInviteBuyers && kind === 'customer'
                 ? buyerByCustomer.has(item.id)
                   ? 'Buyer active'
                   : pendingByCustomer.has(item.id)

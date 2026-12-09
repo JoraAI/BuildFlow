@@ -11,10 +11,25 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 
 ## Scope
 
-- Inventory Management (IM) only for **SreeVijayaSales**.
+- Inventory Management (IM) only for **SreeVijayaSales** as a **super-distributor** (`WHOLESALER` + `DISTRIBUTION` profile).
 - Construction ERP is **removed** on this branch (routes, screens, Prisma models).
+- Keep **buyer-invite** for wholesaler (full invite semantics for distributors come later).
+- Hide manufacturer **Production** tab; retailer-only kirana overlays stay gated off for WHOLESALER.
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
 - **Migration history on this branch is IM-only** (single baseline after squash). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
+
+## Demo login (enterprise Neon)
+
+```bash
+cd apps/backend && pnpm db:seed-sreevijaya
+```
+
+| Field | Value |
+|-------|--------|
+| Phone | `9900000020` / `+919900000020` |
+| OTP | `111111` (must be on Render `OTP_TEST_PHONES`) |
+| Email | `owner@sreevijayasales.com` |
+| Password | `Test@1234` (optional; login is OTP) |
 
 ## ERP vs IM cut list
 
