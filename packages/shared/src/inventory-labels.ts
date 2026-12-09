@@ -89,9 +89,13 @@ export function usesBuyerInviteFeatures(vertical?: string | null): boolean {
   return usesManufacturerFeatures(vertical);
 }
 
-/** Wholesaler + manufacturer: distributor / customer sell prices. */
+/**
+ * Distributor / customer dual sell prices.
+ * Enterprise IM (Sree Vijaya Sales): off for wholesaler — single sell price only.
+ * Manufacturer path kept for shared code; Production stays gated off in the shell.
+ */
 export function usesRoleBasedPricing(vertical?: string | null): boolean {
-  return vertical === 'WHOLESALER' || usesManufacturerFeatures(vertical);
+  return usesManufacturerFeatures(vertical);
 }
 
 /** Retailer: starter catalog + batch/expiry FEFO. */

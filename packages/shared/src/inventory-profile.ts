@@ -32,7 +32,7 @@ export const INVENTORY_PROFILE_VALUES: readonly InventoryBusinessProfile[] = [
  * Shop vertical - top-level IM mode.
  *
  * RETAILER     → product library + batch/expiry (FEFO)
- * WHOLESALER   → B2B dual prices (distributor / customer); generic IM
+ * WHOLESALER   → distribution / B2B stock & sales (enterprise: single sell price)
  * MANUFACTURER → recipes / production + buyer app (any manufactured goods)
  */
 export const InventoryVertical = {
@@ -56,7 +56,7 @@ export const INVENTORY_VERTICAL_LABELS: Record<InventoryVertical, string> = {
 
 export const INVENTORY_VERTICAL_HINTS: Record<InventoryVertical, string> = {
   RETAILER: 'Product library plus batch and expiry tracking',
-  WHOLESALER: 'Distributor and customer sell prices; quotes, warehouses, stock',
+  WHOLESALER: 'Quotes, warehouses, stock, and B2B sales',
   MANUFACTURER: 'Recipes, production batches, finished vs material stock, and buyer orders',
 };
 

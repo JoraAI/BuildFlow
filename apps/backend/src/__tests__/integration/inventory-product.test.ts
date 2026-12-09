@@ -460,7 +460,7 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     expect(PLAN_ANNUAL_INR.INVENTORY).toBe(7990);
     expect(PLAN_ANNUAL_INR.STARTER).toBe(19990);
     expect(PLAN_ANNUAL_INR.PROFESSIONAL).toBe(49990);
-    expect(PLAN_LIMITS.INVENTORY).toEqual({ maxProjects: 1, maxUsers: 10 });
+    expect(PLAN_LIMITS.INVENTORY).toEqual({ maxProjects: 1, maxUsers: null });
   });
 
   it('CRUDs cash book categories, records who changed them, and filters activity', async () => {

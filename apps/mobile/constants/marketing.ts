@@ -218,7 +218,7 @@ export const PRICING_COMPARISON: Array<{
   enterprise: string;
 }> = [
   { feature: 'Projects / stores', inventory: '1 store', starter: 'Up to 3', professional: '25', enterprise: 'Unlimited' },
-  { feature: 'Team members', inventory: '10', starter: '5', professional: '25', enterprise: 'Unlimited' },
+  { feature: 'Team members', inventory: 'Unlimited', starter: '5', professional: '25', enterprise: 'Unlimited' },
   { feature: 'Business profiles (retail→equipment)', inventory: 'Yes', starter: '-', professional: '-', enterprise: '-' },
   { feature: 'Warehouses & stock counts', inventory: 'Yes', starter: '-', professional: 'Site stock', enterprise: 'Site stock' },
   { feature: 'Stock & procurement', inventory: 'Yes', starter: '-', professional: 'Yes', enterprise: 'Yes' },

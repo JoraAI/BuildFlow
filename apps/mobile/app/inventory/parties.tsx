@@ -24,7 +24,6 @@ import {
 } from '@/services/party.queries';
 import { confirmAsync } from '@/utils/confirm';
 import { PartyModal } from '@/components/inventory/PartyModal';
-import { PriceListModal } from '@/components/inventory/PriceListModal';
 import { InviteBuyerModal } from '@/components/inventory/InviteBuyerModal';
 import { useViewport } from '@/hooks/useViewport';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
@@ -66,8 +65,6 @@ export default function InventoryPartiesScreen() {
   const [modal, setModal] = useState<{ kind: Kind; editing: PartyRow | null } | null>(null);
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.3): party ledger modal.
   const [ledgerParty, setLedgerParty] = useState<PartyRow | null>(null);
-  // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides.
-  const [priceOpen, setPriceOpen] = useState(false);
   const [inviteCustomer, setInviteCustomer] = useState<PartyRow | null>(null);
   const buyersQ = useBuyers(canInviteBuyers && kind === 'customer');
   const invitesQ = useBuyerInvites(canInviteBuyers && kind === 'customer');
@@ -269,35 +266,9 @@ export default function InventoryPartiesScreen() {
               accessibilityLabel={`Add ${kind === 'customer' ? 'customer' : 'vendor'}`}
               onPress={() => setModal({ kind, editing: null })}
             />
-            <OverflowMenu
-              trigger="outline"
-              title="Party tools"
-              accessibilityLabel="Party tools"
-              items={[
-                {
-                  key: 'add',
-                  label: `Add ${kind === 'customer' ? 'customer' : 'vendor'}`,
-                  icon: 'add-circle-outline',
-                  tone: 'accent',
-                  onPress: () => setModal({ kind, editing: null }),
-                },
-                {
-                  key: 'prices',
-                  label: translate('inventory.parties.priceLists', 'Price lists'),
-                  icon: 'pricetags-outline',
-                  onPress: () => setPriceOpen(true),
-                },
-              ]}
-            />
           </View>
         ) : (
           <View className="flex-row items-center gap-2 shrink-0">
-            <Button
-              label={translate('inventory.parties.priceLists', 'Price lists')}
-              variant="secondary"
-              size="sm"
-              onPress={() => setPriceOpen(true)}
-            />
             <Button
               label={`Add ${kind === 'customer' ? 'customer' : 'vendor'}`}
               variant="accent"
@@ -466,8 +437,6 @@ export default function InventoryPartiesScreen() {
         <InviteBuyerModal customer={inviteCustomer} onClose={() => setInviteCustomer(null)} />
       ) : null}
 
-      {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides. */}
-      <PriceListModal open={priceOpen} onClose={() => setPriceOpen(false)} />
     </View>
   );
 }

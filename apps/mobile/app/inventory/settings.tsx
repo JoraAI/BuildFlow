@@ -141,8 +141,6 @@ export default function InventorySettingsScreen() {
   const [gstin, setGstin] = useState('');
   const [pan, setPan] = useState('');
   const [fssaiLicenceNo, setFssaiLicenceNo] = useState('');
-  const [distributorDiscountPct, setDistributorDiscountPct] = useState('20');
-  const [customerDiscountPct, setCustomerDiscountPct] = useState('10');
 
   const [auditorIncludeNonGst, setAuditorIncludeNonGst] = useState(false);
 
@@ -200,12 +198,6 @@ export default function InventorySettingsScreen() {
     setCompanyPhone(reportSettings.companyPhone ?? '');
     setCompanyEmail(reportSettings.companyEmail ?? '');
     setFssaiLicenceNo(reportSettings.fssaiLicenceNo ?? '');
-    if (reportSettings.distributorDiscountPct != null) {
-      setDistributorDiscountPct(String(reportSettings.distributorDiscountPct));
-    }
-    if (reportSettings.customerDiscountPct != null) {
-      setCustomerDiscountPct(String(reportSettings.customerDiscountPct));
-    }
   }, [reportSettings]);
 
   const savePoApproval = async () => {
@@ -440,7 +432,11 @@ export default function InventorySettingsScreen() {
             <View>
               <Text className="text-xs text-muted">Users</Text>
               <Text className="text-lg font-bold text-primary">
-                {subscription?.usage?.userCount ?? 0} / {subscription?.usage?.maxUsers ?? 10}
+                {subscription?.usage?.userCount ?? 0}
+                {' / '}
+                {subscription?.usage?.maxUsers == null
+                  ? 'Unlimited'
+                  : subscription.usage.maxUsers}
               </Text>
             </View>
           </View>
@@ -531,8 +527,8 @@ export default function InventorySettingsScreen() {
           <Text className="text-base font-bold text-text mb-1">Shop type</Text>
           <Text className="text-xs text-muted mb-3">
             Chosen at signup and cannot be changed. Retailer: product library plus batch/expiry.
-            Wholesaler: distributor and customer sell prices. Manufacturer: recipes, production, and
-            buyer orders.
+            Wholesaler / distribution: stock, sales, and parties. Manufacturer: recipes, production,
+            and buyer orders.
           </Text>
           <Text className="text-sm font-semibold text-text">{shopTypeLabel}</Text>
         </Card>
@@ -1244,56 +1240,7 @@ export default function InventorySettingsScreen() {
           </View>
         </Card>
 
-        {(company?.inventoryVertical ?? user?.inventoryVertical) === 'WHOLESALER' ||
-        (company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER' ? (
-          <Card className="p-5 mb-4">
-            <Text className="text-base font-bold text-text mb-1">B2B trade discounts</Text>
-            <Text className="text-xs text-muted mb-3">
-              Default % off MRP for role-based pricing
-              {(company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER'
-                ? ' and buyer app catalog'
-                : ''}
-              . Per-party override wins; explicit price-list rates win over both.
-            </Text>
-            <Input
-              label="Distributor discount %"
-              value={distributorDiscountPct}
-              onChangeText={setDistributorDiscountPct}
-              keyboardType="decimal-pad"
-            />
-            <View className="h-2" />
-            <Input
-              label="Customer discount %"
-              value={customerDiscountPct}
-              onChangeText={setCustomerDiscountPct}
-              keyboardType="decimal-pad"
-            />
-            {user?.role === 'OWNER' || user?.role === 'INVENTORY_MANAGER' ? (
-              <View className="mt-3">
-                <Button
-                  label="Save trade discounts"
-                  variant="secondary"
-                  loading={updateReportSettings.isPending}
-                  onPress={() => {
-                    void run(async () => {
-                      const d = Number(distributorDiscountPct);
-                      const c = Number(customerDiscountPct);
-                      if (!Number.isFinite(d) || d < 0 || d > 100 || !Number.isFinite(c) || c < 0 || c > 100) {
-                        toast.error('Enter discount % between 0 and 100');
-                        return;
-                      }
-                      await updateReportSettings.mutateAsync({
-                        distributorDiscountPct: d,
-                        customerDiscountPct: c,
-                      });
-                      toast.success('Trade discounts saved');
-                    });
-                  }}
-                />
-              </View>
-            ) : null}
-          </Card>
-        ) : null}
+        {/* Enterprise IM: Dist/Cust trade-discount section removed for super-distributor. */}
 
         {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 6): analytics reports entry. */}
         <Card className="p-5 mb-4">

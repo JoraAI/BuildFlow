@@ -73,8 +73,8 @@ async function usesRolePricing(companyId: string): Promise<boolean> {
     where: { id: companyId },
     select: { inventoryVertical: true },
   });
-  const v = company?.inventoryVertical;
-  return v === 'WHOLESALER' || v === 'MANUFACTURER';
+  // Enterprise IM: wholesaler uses a single sell price (no Dist/Cust requirement).
+  return company?.inventoryVertical === 'MANUFACTURER';
 }
 
 async function isManufacturerCompany(companyId: string): Promise<boolean> {
@@ -106,7 +106,7 @@ async function resolveManufactureItemKind(
 }
 
 /**
- * Wholesaler + manufacturer: distributor + customer sell prices are mandatory;
+ * Manufacturer: distributor + customer sell prices are mandatory;
  * catalog `rate` is kept in sync with customerRate for legacy dependents.
  */
 function assertIceCreamRoleRates(opts: {
