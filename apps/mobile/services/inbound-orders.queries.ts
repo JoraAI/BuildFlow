@@ -1,0 +1,231 @@
+/**
+ * Inbound customer POs → draft Sales Orders.
+ */
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '@/lib/api-client';
+
+export type InboundOrderChannel = 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
+export type InboundOrderStatus =
+  | 'RECEIVED'
+  | 'EXTRACTING'
+  | 'NEEDS_REVIEW'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'FAILED';
+
+export type InboundOrderLine = {
+  description: string;
+  sku?: string | null;
+  quantity: number;
+  unit?: string | null;
+  rate?: number | null;
+  gstRate?: number | null;
+  resourceId?: string | null;
+  resourceName?: string | null;
+  confidence?: number | null;
+  unmatchedReason?: string | null;
+  keep?: boolean;
+};
+
+export type InboundOrderExtract = {
+  customerName?: string | null;
+  customerPhone?: string | null;
+  customerEmail?: string | null;
+  customerGstin?: string | null;
+  customerId?: string | null;
+  externalPoNumber?: string | null;
+  orderDate?: string | null;
+  expectedDelivery?: string | null;
+  notes?: string | null;
+  confidence?: number;
+  lines: InboundOrderLine[];
+};
+
+export type InboundOrderMessage = {
+  id: string;
+  channel: InboundOrderChannel;
+  externalId: string;
+  fromAddress?: string | null;
+  fromPhone?: string | null;
+  subject?: string | null;
+  receivedAt: string;
+  rawText?: string | null;
+  status: InboundOrderStatus;
+  extractJson?: InboundOrderExtract | null;
+  errorNotes?: string | null;
+  salesOrderId?: string | null;
+  salesOrder?: {
+    id: string;
+    soNumber: string;
+    status: string;
+    customerName: string;
+    total?: number | string;
+    lines?: unknown[];
+  } | null;
+};
+
+export type EmailInboxSettings = {
+  configured: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  password: string;
+  folder: string;
+  enabled: boolean;
+  lastUid: number | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+};
+
+export type WhatsAppBridgeStatus = {
+  configured: boolean;
+  status: string;
+  phone: string | null;
+  lastSyncAt: string | null;
+  lastError: string | null;
+  qr: string | null;
+  disclaimer: string;
+};
+
+const KEY = ['inbound-orders'] as const;
+
+export function useInboundOrders(status?: InboundOrderStatus) {
+  return useQuery({
+    queryKey: [...KEY, status ?? 'all'],
+    queryFn: () =>
+      apiFetch<InboundOrderMessage[]>(
+        `/inventory/inbound-orders${status ? `?status=${status}` : ''}`,
+      ),
+  });
+}
+
+export function useInboundOrder(id: string | null) {
+  return useQuery({
+    queryKey: [...KEY, id],
+    enabled: Boolean(id),
+    queryFn: () => apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}`),
+  });
+}
+
+export function useUploadInboundOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      fileContent: string;
+      filename: string;
+      contentType: string;
+      subject?: string;
+      fromAddress?: string;
+      fromPhone?: string;
+      rawText?: string;
+    }) =>
+      apiFetch<InboundOrderMessage>('/inventory/inbound-orders/upload', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+}
+
+export function usePatchInboundOrder(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+}
+
+export function useAcceptInboundOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/accept`, { method: 'POST' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
+    },
+  });
+}
+
+export function useRejectInboundOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/reject`, { method: 'POST' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+}
+
+export function useEmailInboxSettings(enabled = true) {
+  return useQuery({
+    queryKey: [...KEY, 'email-inbox'],
+    enabled,
+    queryFn: () => apiFetch<EmailInboxSettings>('/inventory/inbound-orders/email-inbox'),
+  });
+}
+
+export function useSaveEmailInboxSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<EmailInboxSettings> & { host: string; user: string }) =>
+      apiFetch<EmailInboxSettings>('/inventory/inbound-orders/email-inbox', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, 'email-inbox'] });
+    },
+  });
+}
+
+export function useTestEmailInbox() {
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ ok: boolean; message: string }>('/inventory/inbound-orders/email-inbox/test', {
+        method: 'POST',
+      }),
+  });
+}
+
+export function useWhatsAppBridgeStatus(poll = false) {
+  return useQuery({
+    queryKey: [...KEY, 'whatsapp'],
+    queryFn: () => apiFetch<WhatsAppBridgeStatus>('/inventory/inbound-orders/whatsapp'),
+    refetchInterval: poll ? 2500 : false,
+  });
+}
+
+export function useRequestWhatsAppQr() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<WhatsAppBridgeStatus>('/inventory/inbound-orders/whatsapp/qr', { method: 'POST' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, 'whatsapp'] });
+    },
+  });
+}
+
+export function useDisconnectWhatsApp() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<WhatsAppBridgeStatus>('/inventory/inbound-orders/whatsapp/disconnect', {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, 'whatsapp'] });
+    },
+  });
+}

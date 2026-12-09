@@ -64,6 +64,14 @@ import {
 } from '@/services/auditor.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
+import {
+  useWhatsAppBridgeStatus,
+  useRequestWhatsAppQr,
+  useDisconnectWhatsApp,
+  useEmailInboxSettings,
+  useSaveEmailInboxSettings,
+  useTestEmailInbox,
+} from '@/services/inbound-orders.queries';
 
 export default function InventorySettingsScreen() {
   const { busy, run, clearBusy } = useBusy();
@@ -1242,6 +1250,8 @@ export default function InventorySettingsScreen() {
 
         {/* Enterprise IM: Dist/Cust trade-discount section removed for super-distributor. */}
 
+        <InboundChannelsCard isOwner={user?.role === 'OWNER'} />
+
         {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 6): analytics reports entry. */}
         <Card className="p-5 mb-4">
           <Text className="text-sm font-bold text-text mb-1">Reports & analytics</Text>
@@ -1406,6 +1416,152 @@ function InviteModal({
         </Pressable>
       </Pressable>
     </Modal>
+  );
+}
+
+function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
+  const router = useRouter();
+  const { busy, run } = useBusy();
+  const wa = useWhatsAppBridgeStatus(true);
+  const requestQr = useRequestWhatsAppQr();
+  const disconnectWa = useDisconnectWhatsApp();
+  const emailQ = useEmailInboxSettings(isOwner);
+  const saveEmail = useSaveEmailInboxSettings();
+  const testEmail = useTestEmailInbox();
+
+  const [host, setHost] = useState('');
+  const [port, setPort] = useState('993');
+  const [userName, setUserName] = useState('');
+  const [password, setPassword] = useState('');
+  const [folder, setFolder] = useState('INBOX');
+
+  useEffect(() => {
+    const s = emailQ.data;
+    if (!s) return;
+    setHost(s.host || '');
+    setPort(String(s.port || 993));
+    setUserName(s.user || '');
+    setPassword(s.password || '');
+    setFolder(s.folder || 'INBOX');
+  }, [emailQ.data]);
+
+  return (
+    <Card className="p-5 mb-4">
+      <BusyOverlay visible={busy} />
+      <Text className="text-base font-bold text-text mb-1">Incoming customer POs</Text>
+      <Text className="text-xs text-muted mb-3">
+        Fetch purchase orders from a normal WhatsApp account (linked device) or email inbox. AI drafts a
+        sales order for human review — never auto-confirmed.
+      </Text>
+      <Button
+        label="Open incoming orders"
+        variant="secondary"
+        size="sm"
+        onPress={() => router.push('/inventory/inbound-orders' as never)}
+      />
+
+      <View className="h-4" />
+      <Text className="text-sm font-semibold text-text mb-1">WhatsApp (linked device)</Text>
+      <Text className="text-[11px] text-muted mb-2">
+        {wa.data?.disclaimer ||
+          'Unofficial bridge (like WhatsApp Web). Against Meta ToS; sessions can drop. Upload remains the reliable fallback.'}
+      </Text>
+      <Text className="text-xs text-text mb-2">
+        Status: {wa.data?.status ?? '…'}
+        {wa.data?.phone ? ` · ${wa.data.phone}` : ''}
+      </Text>
+      {wa.data?.qr ? (
+        <Text className="text-[11px] text-muted mb-2" selectable>
+          Scan this QR code in WhatsApp → Linked devices:{'\n'}
+          {wa.data.qr}
+        </Text>
+      ) : null}
+      {wa.data?.lastError ? <Text className="text-xs text-danger mb-2">{wa.data.lastError}</Text> : null}
+      {isOwner ? (
+        <View className="flex-row gap-2 flex-wrap">
+          <Button
+            label="Connect / show QR"
+            variant="accent"
+            size="sm"
+            onPress={() => {
+              void run(async () => {
+                await requestQr.mutateAsync();
+                toast.success('WhatsApp bridge starting — refresh for QR');
+              });
+            }}
+          />
+          <Button
+            label="Disconnect"
+            variant="secondary"
+            size="sm"
+            onPress={() => {
+              void run(async () => {
+                await disconnectWa.mutateAsync();
+                toast.success('WhatsApp disconnected');
+              });
+            }}
+          />
+        </View>
+      ) : null}
+
+      <View className="h-4" />
+      <Text className="text-sm font-semibold text-text mb-1">Order email (IMAP)</Text>
+      {!isOwner ? (
+        <Text className="text-xs text-muted">Only the owner can configure the inbox.</Text>
+      ) : (
+        <>
+          <Input label="IMAP host" value={host} onChangeText={setHost} placeholder="imap.gmail.com" />
+          <View className="h-2" />
+          <Input label="Port" value={port} onChangeText={setPort} keyboardType="number-pad" />
+          <View className="h-2" />
+          <Input label="Username" value={userName} onChangeText={setUserName} autoCapitalize="none" />
+          <View className="h-2" />
+          <Input label="Password / app password" value={password} onChangeText={setPassword} secureTextEntry />
+          <View className="h-2" />
+          <Input label="Folder" value={folder} onChangeText={setFolder} />
+          {emailQ.data?.lastError ? (
+            <Text className="text-xs text-danger mt-2">{emailQ.data.lastError}</Text>
+          ) : null}
+          {emailQ.data?.lastSyncAt ? (
+            <Text className="text-[11px] text-muted mt-1">
+              Last sync {new Date(emailQ.data.lastSyncAt).toLocaleString('en-IN')}
+            </Text>
+          ) : null}
+          <View className="flex-row gap-2 flex-wrap mt-3">
+            <Button
+              label="Save inbox"
+              variant="accent"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  await saveEmail.mutateAsync({
+                    host: host.trim(),
+                    port: Number(port) || 993,
+                    secure: true,
+                    user: userName.trim(),
+                    password,
+                    folder: folder.trim() || 'INBOX',
+                    enabled: true,
+                  });
+                  toast.success('Email inbox saved');
+                });
+              }}
+            />
+            <Button
+              label="Test connection"
+              variant="secondary"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  const res = await testEmail.mutateAsync();
+                  toast.success(res.message);
+                });
+              }}
+            />
+          </View>
+        </>
+      )}
+    </Card>
   );
 }
 

@@ -28,6 +28,7 @@ export * from './transactions';
 export * from './warehouse';
 export * from './reorder';
 export * from './inventory-ai';
+export * from './inbound-orders';
 export * from './price-list';
 export * from './quote';
 export * from './inventory-catalog';

@@ -1,0 +1,48 @@
+/**
+ * Inbound customer POs — /api/inventory/inbound-orders
+ */
+import { Router } from 'express';
+import * as ctrl from '../controllers/inbound-order.controller';
+import { authenticateToken, requireRole } from '../middleware/auth';
+import { validate } from '../middleware/validate';
+import { requireInventoryFeature } from '../middleware/module-gate';
+import { Role } from '@buildflow/shared';
+import {
+  inboundOrderUploadSchema,
+  inboundOrderListQuerySchema,
+  inboundOrderIdParamsSchema,
+  patchInboundOrderSchema,
+  emailInboxSettingsSchema,
+} from '@buildflow/shared';
+
+export const inboundOrderRouter = Router();
+
+inboundOrderRouter.use(authenticateToken);
+inboundOrderRouter.use(requireInventoryFeature('stock_adjustments'));
+
+const canManage = requireRole(Role.OWNER, Role.INVENTORY_MANAGER);
+const ownerOnly = requireRole(Role.OWNER);
+
+inboundOrderRouter.get('/', canManage, validate({ query: inboundOrderListQuerySchema }), ctrl.list);
+inboundOrderRouter.get('/email-inbox', canManage, ctrl.emailSettings);
+inboundOrderRouter.put(
+  '/email-inbox',
+  ownerOnly,
+  validate({ body: emailInboxSettingsSchema }),
+  ctrl.saveEmailSettings,
+);
+inboundOrderRouter.post('/email-inbox/test', ownerOnly, ctrl.testEmail);
+inboundOrderRouter.get('/whatsapp', canManage, ctrl.waStatus);
+inboundOrderRouter.post('/whatsapp/qr', ownerOnly, ctrl.waQr);
+inboundOrderRouter.post('/whatsapp/disconnect', ownerOnly, ctrl.waDisconnect);
+
+inboundOrderRouter.post('/upload', canManage, validate({ body: inboundOrderUploadSchema }), ctrl.upload);
+inboundOrderRouter.get('/:id', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.getOne);
+inboundOrderRouter.patch(
+  '/:id',
+  canManage,
+  validate({ params: inboundOrderIdParamsSchema, body: patchInboundOrderSchema }),
+  ctrl.patch,
+);
+inboundOrderRouter.post('/:id/accept', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.accept);
+inboundOrderRouter.post('/:id/reject', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.reject);

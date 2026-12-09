@@ -137,6 +137,7 @@ function InventoryLayoutBody() {
               <Stack.Screen name="backup" />
               <Stack.Screen name="parties" />
               <Stack.Screen name="quotes" />
+              <Stack.Screen name="inbound-orders" />
               <Stack.Screen name="production" />
               <Stack.Screen name="sales" />
               <Stack.Screen name="warehouse" />

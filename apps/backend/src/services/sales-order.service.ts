@@ -85,7 +85,7 @@ export async function createSalesOrder(
   role: string,
   input: CreateSalesOrderInput,
   opts?: {
-    source?: 'MANUAL' | 'B2B_APP';
+    source?: 'MANUAL' | 'B2B_APP' | 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
     buyerUserId?: string;
     /** Skip project-access check for buyer-app orders (buyer is not a company User). */
     skipProjectAccess?: boolean;

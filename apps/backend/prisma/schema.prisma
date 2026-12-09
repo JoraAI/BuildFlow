@@ -286,6 +286,24 @@ enum ProductionBatchStatus {
 enum SalesOrderSource {
   MANUAL
   B2B_APP
+  WHATSAPP
+  EMAIL
+  UPLOAD
+}
+
+enum InboundOrderChannel {
+  WHATSAPP
+  EMAIL
+  UPLOAD
+}
+
+enum InboundOrderStatus {
+  RECEIVED
+  EXTRACTING
+  NEEDS_REVIEW
+  ACCEPTED
+  REJECTED
+  FAILED
 }
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch/expiry tracking level.
@@ -328,6 +346,10 @@ enum IntegrationProvider {
   GOOGLE_MAPS
   LLM
   S3
+  /// Unofficial WhatsApp linked-device bridge (Baileys) — not Meta Cloud API.
+  WHATSAPP_BRIDGE
+  /// IMAP inbox for inbound customer POs.
+  EMAIL_INBOX
 }
 
 enum TicketStatus {
@@ -444,6 +466,7 @@ model Company {
   gstHandoffPacks     GstHandoffPack[]
   auditorManualEntries AuditorManualEntry[]
   companyUnits        CompanyUnit[]
+  inboundOrderMessages InboundOrderMessage[]
 
   @@map("companies")
 }
@@ -1228,12 +1251,44 @@ model SalesOrder {
   invoices         Invoice[]
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.2): sales order created from an accepted quote.
   quote            Quote?             @relation("QuoteSalesOrder")
+  inboundMessages  InboundOrderMessage[]
 
   @@index([companyId])
   @@index([companyId, source])
   @@index([companyId, expectedDelivery])
   @@unique([companyId, soNumber])
   @@map("sales_orders")
+}
+
+/// Inbound customer PO (WhatsApp / email / upload) → LLM extract → draft Sales Order.
+model InboundOrderMessage {
+  id           String              @id @default(uuid()) @db.Uuid
+  companyId    String              @map("company_id") @db.Uuid
+  channel      InboundOrderChannel
+  /// Idempotency key within channel (WhatsApp msg id, IMAP UID, upload hash).
+  externalId   String              @map("external_id")
+  fromAddress  String?             @map("from_address")
+  fromPhone    String?             @map("from_phone")
+  subject      String?
+  receivedAt   DateTime            @default(now()) @map("received_at")
+  rawText      String?             @map("raw_text") @db.Text
+  /// [{ filename, contentType, storageKey?, base64? }] — base64 kept only for small uploads.
+  attachments  Json                @default("[]")
+  status       InboundOrderStatus  @default(RECEIVED)
+  /// LLM extract + per-line catalog match metadata.
+  extractJson  Json?               @map("extract_json")
+  errorNotes   String?             @map("error_notes") @db.Text
+  salesOrderId String?             @map("sales_order_id") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
+
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, channel, externalId])
+  @@index([companyId, status])
+  @@index([companyId, receivedAt])
+  @@map("inbound_order_messages")
 }
 
 model SalesOrderLine {

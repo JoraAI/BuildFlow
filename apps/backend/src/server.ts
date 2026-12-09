@@ -12,6 +12,8 @@ import { startInvoiceOverdueCron } from './jobs/invoice-overdue.cron';
 import { startReportScheduleCron } from './jobs/report-schedule.cron';
 import { startAuditLogRetentionCron } from './jobs/audit-log-retention.cron';
 import { startDeliveryReminderCron } from './jobs/delivery-reminder.cron';
+import { startEmailInboxCron } from './services/email-inbox.worker';
+import { startWhatsAppBridges } from './services/whatsapp-bridge.worker';
 
 const server = app.listen(env.PORT, () => {
   logger.info(`🚀 BuildFlow API listening on http://localhost:${env.PORT}`, {
@@ -24,6 +26,8 @@ const server = app.listen(env.PORT, () => {
   startReportScheduleCron();
   startAuditLogRetentionCron();
   startDeliveryReminderCron();
+  startEmailInboxCron();
+  void startWhatsAppBridges();
 });
 
 let shuttingDown = false;

@@ -1,0 +1,95 @@
+/**
+ * Inbound customer POs → draft Sales Orders (WhatsApp / email / upload).
+ */
+import { z } from 'zod';
+
+export const inboundOrderChannelSchema = z.enum(['WHATSAPP', 'EMAIL', 'UPLOAD']);
+export type InboundOrderChannel = z.infer<typeof inboundOrderChannelSchema>;
+
+export const inboundOrderStatusSchema = z.enum([
+  'RECEIVED',
+  'EXTRACTING',
+  'NEEDS_REVIEW',
+  'ACCEPTED',
+  'REJECTED',
+  'FAILED',
+]);
+export type InboundOrderStatus = z.infer<typeof inboundOrderStatusSchema>;
+
+export const inboundOrderLineSchema = z.object({
+  description: z.string().min(1).max(500),
+  sku: z.string().max(100).nullable().optional(),
+  quantity: z.coerce.number().positive(),
+  unit: z.string().max(40).nullable().optional(),
+  rate: z.coerce.number().nonnegative().nullable().optional(),
+  gstRate: z.coerce.number().nonnegative().nullable().optional(),
+  resourceId: z.string().uuid().nullable().optional(),
+  resourceName: z.string().max(200).nullable().optional(),
+  confidence: z.coerce.number().min(0).max(1).nullable().optional(),
+  unmatchedReason: z.string().max(300).nullable().optional(),
+  keep: z.boolean().optional().default(true),
+});
+export type InboundOrderLine = z.infer<typeof inboundOrderLineSchema>;
+
+export const inboundOrderExtractSchema = z.object({
+  customerName: z.string().max(200).nullable().optional(),
+  customerPhone: z.string().max(30).nullable().optional(),
+  customerEmail: z.string().max(200).nullable().optional(),
+  customerGstin: z.string().max(15).nullable().optional(),
+  customerId: z.string().uuid().nullable().optional(),
+  externalPoNumber: z.string().max(100).nullable().optional(),
+  orderDate: z.string().nullable().optional(),
+  expectedDelivery: z.string().nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  confidence: z.coerce.number().min(0).max(1).optional().default(0),
+  lines: z.array(inboundOrderLineSchema).default([]),
+});
+export type InboundOrderExtract = z.infer<typeof inboundOrderExtractSchema>;
+
+export const inboundOrderUploadSchema = z.object({
+  fileContent: z.string().min(1),
+  filename: z.string().min(1).max(255),
+  contentType: z.string().default('application/octet-stream'),
+  subject: z.string().max(300).optional(),
+  fromAddress: z.string().max(200).optional(),
+  fromPhone: z.string().max(30).optional(),
+  rawText: z.string().max(50_000).optional(),
+});
+export type InboundOrderUploadInput = z.infer<typeof inboundOrderUploadSchema>;
+
+export const inboundOrderListQuerySchema = z.object({
+  status: inboundOrderStatusSchema.optional(),
+  channel: inboundOrderChannelSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+});
+export type InboundOrderListQuery = z.infer<typeof inboundOrderListQuerySchema>;
+
+export const inboundOrderIdParamsSchema = z.object({
+  id: z.string().uuid(),
+});
+
+export const patchInboundOrderSchema = z.object({
+  customerId: z.string().uuid().nullable().optional(),
+  customerName: z.string().min(1).max(200).optional(),
+  customerPhone: z.string().max(30).nullable().optional(),
+  customerEmail: z.string().max(200).nullable().optional(),
+  customerGstin: z.string().max(15).nullable().optional(),
+  externalPoNumber: z.string().max(100).nullable().optional(),
+  orderDate: z.string().nullable().optional(),
+  expectedDelivery: z.string().nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  lines: z.array(inboundOrderLineSchema).min(1),
+});
+export type PatchInboundOrderInput = z.infer<typeof patchInboundOrderSchema>;
+
+export const emailInboxSettingsSchema = z.object({
+  host: z.string().min(1).max(200),
+  port: z.coerce.number().int().min(1).max(65535).default(993),
+  secure: z.boolean().default(true),
+  user: z.string().min(1).max(200),
+  /** Blank / masked keeps existing password. */
+  password: z.string().max(500).optional(),
+  folder: z.string().min(1).max(100).default('INBOX'),
+  enabled: z.boolean().default(true),
+});
+export type EmailInboxSettingsInput = z.infer<typeof emailInboxSettingsSchema>;

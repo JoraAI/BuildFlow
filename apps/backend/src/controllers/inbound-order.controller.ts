@@ -1,0 +1,150 @@
+/**
+ * Inbound customer PO controller.
+ */
+import { NextFunction, Request, Response } from 'express';
+import {
+  listInboundOrders,
+  getInboundOrder,
+  uploadInboundOrder,
+  patchInboundOrder,
+  acceptInboundOrder,
+  rejectInboundOrder,
+  getEmailInboxSettings,
+  saveEmailInboxSettings,
+  testEmailInboxConnection,
+  getWhatsAppBridgeStatus,
+  requestWhatsAppQr,
+  disconnectWhatsAppBridge,
+} from '../services/inbound-order.service';
+import { ok, created } from '../utils/response';
+import { recordAudit } from '../utils/audit';
+
+export async function list(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const rows = await listInboundOrders(companyId, userId, role, req.query as never);
+    ok(res, rows);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getOne(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await getInboundOrder(companyId, userId, role, req.params.id!);
+    ok(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function upload(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await uploadInboundOrder(companyId, userId, role, req.body);
+    await recordAudit({
+      companyId,
+      userId,
+      action: 'CREATE',
+      entityType: 'InboundOrderMessage',
+      entityId: row.id,
+      newValue: { channel: row.channel, status: row.status },
+    });
+    created(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patch(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await patchInboundOrder(companyId, userId, role, req.params.id!, req.body);
+    ok(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function accept(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await acceptInboundOrder(companyId, userId, role, req.params.id!);
+    await recordAudit({
+      companyId,
+      userId,
+      action: 'UPDATE',
+      entityType: 'InboundOrderMessage',
+      entityId: row.id,
+      newValue: { status: 'ACCEPTED', salesOrderId: row.salesOrderId },
+    });
+    ok(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reject(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await rejectInboundOrder(companyId, userId, role, req.params.id!);
+    ok(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function emailSettings(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getEmailInboxSettings(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function saveEmailSettings(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await saveEmailInboxSettings(companyId, userId, role, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function testEmail(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await testEmailInboxConnection(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function waStatus(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getWhatsAppBridgeStatus(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function waQr(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await requestWhatsAppQr(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function waDisconnect(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await disconnectWhatsAppBridge(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
