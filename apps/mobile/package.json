@@ -9,7 +9,7 @@
     "ios": "EXPO_USE_METRO_WORKSPACE_ROOT=1 expo start --ios --port 8081",
     "web": "EXPO_USE_METRO_WORKSPACE_ROOT=1 expo start --web --port 8081",
     "build": "echo 'Mobile uses Expo EAS build'",
-    "build:web": "node ./scripts/verify-expo-env.mjs && pnpm --filter @buildflow/shared build && expo export -p web",
+    "build:web": "node ./scripts/verify-expo-env.mjs && pnpm --filter @buildflow/shared build && EXPO_PUBLIC_ENTERPRISE_IM=1 EXPO_PUBLIC_APP_VARIANT=inventory expo export -p web",
     "lint": "eslint app components --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "jest --passWithNoTests",

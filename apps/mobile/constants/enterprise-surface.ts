@@ -1,6 +1,7 @@
 /**
- * Enterprise IM deploy (e.g. Sree Vijaya Sales on Vercel).
- * Gated by EXPO_PUBLIC_ENTERPRISE_IM at build time — unset keeps SaaS dual-product UI.
+ * Enterprise IM deploy (Sree Vijaya Sales). Lives on enterprise/im-sreevijayasales only.
+ * Defaults ON at build time so Vercel does not need a manual env to ship tenant UI.
+ * Set EXPO_PUBLIC_ENTERPRISE_IM=0 locally to preview dual-product SaaS copy on this branch.
  */
 import type { AppVariant } from '@/constants/app-variant';
 
@@ -20,7 +21,8 @@ export const ENTERPRISE_PROVIDER_LINE =
 
 export function isEnterpriseImSurface(): boolean {
   const raw = (process.env.EXPO_PUBLIC_ENTERPRISE_IM ?? '').trim().toLowerCase();
-  return raw === '1' || raw === 'true' || raw === 'yes';
+  if (raw === '0' || raw === 'false' || raw === 'no') return false;
+  return true;
 }
 
 /** Marketing/auth copy paths use inventory-only when enterprise. */

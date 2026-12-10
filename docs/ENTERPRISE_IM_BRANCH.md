@@ -94,7 +94,7 @@ EXPO_PUBLIC_APP_VARIANT=inventory
 EXPO_PUBLIC_ENTERPRISE_IM=1
 ```
 
-`EXPO_PUBLIC_ENTERPRISE_IM=1` switches the public/auth UI to **Sree Vijaya Sales** branding (IM-only marketing, login + invite only, no construction ERP copy). Mirror the same keys in `~/secrets/buildflow/im-sreevijayasales/mobile.env` for local web builds.
+`EXPO_PUBLIC_ENTERPRISE_IM=1` is set automatically in `pnpm build:web` on this branch. The public/auth UI shows **Sree Vijaya Sales** branding (IM-only, login + invite only). Optional override in `~/secrets/buildflow/im-sreevijayasales/mobile.env`; set `EXPO_PUBLIC_ENTERPRISE_IM=0` only if you need to preview SaaS dual-product copy locally.
 
 (not the Render host). Redeploy Vercel after changing.
 
