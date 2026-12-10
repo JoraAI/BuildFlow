@@ -2,6 +2,11 @@
  * Native install flavor. Web / unset = both products (current SPA behavior).
  * Set at build time via EXPO_PUBLIC_APP_VARIANT on EAS profiles.
  */
+import {
+  ENTERPRISE_CUSTOMER_NAME,
+  isEnterpriseImSurface,
+} from '@/constants/enterprise-surface';
+
 export type AppVariant = 'construction' | 'inventory' | 'web';
 
 export function getAppVariant(): AppVariant {
@@ -17,6 +22,7 @@ export function isNativeProductLocked(): boolean {
 }
 
 export function appDisplayName(variant: AppVariant = getAppVariant()): string {
+  if (isEnterpriseImSurface()) return ENTERPRISE_CUSTOMER_NAME;
   return variant === 'inventory' ? 'BuildFlow Inventory' : 'BuildFlow';
 }
 

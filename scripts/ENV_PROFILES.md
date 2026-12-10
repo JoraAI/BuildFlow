@@ -29,7 +29,7 @@ Override with `BUILDFLOW_SECRETS_DIR` / `$env:BUILDFLOW_SECRETS_DIR` if needed.
 | Profile | Use |
 |---------|-----|
 | `saas` | Day-to-day SaaS on `main` |
-| `im-<company>` | Enterprise Inventory (e.g. `im-sreevijayasales`) |
+| `im-<company>` | Enterprise Inventory (e.g. `im-sreevijayasales`; optional `mobile.env`: `EXPO_PUBLIC_ENTERPRISE_IM=1`, `EXPO_PUBLIC_APP_VARIANT=inventory`) |
 | `erp-<company>` | Enterprise construction ERP (future) |
 
 ## Switch

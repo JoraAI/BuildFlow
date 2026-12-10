@@ -5,6 +5,7 @@ import { Redirect, Stack } from 'expo-router';
 import { View } from 'react-native';
 import { useAuthStore } from '@/stores/auth.store';
 import { MarketingAssistantFab } from '@/components/marketing/MarketingAssistantFab';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { homeHrefForProduct, isProductMismatch } from '@/utils/product-home';
 
 export default function AuthLayout() {
@@ -21,7 +22,7 @@ export default function AuthLayout() {
   return (
     <View className="flex-1 relative">
       <Stack screenOptions={{ headerShown: false }} />
-      <MarketingAssistantFab />
+      {isEnterpriseImSurface() ? null : <MarketingAssistantFab />}
     </View>
   );
 }

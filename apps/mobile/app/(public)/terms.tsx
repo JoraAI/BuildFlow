@@ -7,6 +7,7 @@ import { Text, View } from 'react-native';
 import { MarketingPageShell } from '@/components/marketing/MarketingPageShell';
 import { MarketingSection } from '@/components/marketing/MarketingSection';
 import { Card } from '@/components/ui';
+import { ENTERPRISE_CUSTOMER_NAME, isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 const LAST_UPDATED = '7 October 2026';
 
@@ -24,6 +25,7 @@ function P({ children }: { children: React.ReactNode }) {
 }
 
 export default function TermsOfServicePage() {
+  const enterprise = isEnterpriseImSurface();
   return (
     <MarketingPageShell>
       <MarketingSection
@@ -42,9 +44,9 @@ export default function TermsOfServicePage() {
 
         <PolicyBlock title="1. The Service">
           <P>
-            StaffingPros and Jora AI provide BuildFlow business software for operations such as
-            projects, inventory, procurement, invoicing, reports, and related workforce/staffing
-            workflows. Features depend on your subscription plan and company configuration.
+            {enterprise
+              ? `StaffingPros and Jora AI provide the BuildFlow inventory platform used by ${ENTERPRISE_CUSTOMER_NAME} for stock, procurement, sales orders, dispatch, invoicing, reports, and related distribution workflows. Features depend on your company configuration.`
+              : 'StaffingPros and Jora AI provide BuildFlow business software for operations such as projects, inventory, procurement, invoicing, reports, and related workforce/staffing workflows. Features depend on your subscription plan and company configuration.'}
           </P>
         </PolicyBlock>
 

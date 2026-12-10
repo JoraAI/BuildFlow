@@ -17,6 +17,7 @@ import {
   appDisplayName,
   otherProductAppName,
 } from '@/constants/app-variant';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import type { InvitePreview } from '@/services/auth.queries';
 
 export default function SignupInviteScreen() {
@@ -142,7 +143,7 @@ export default function SignupInviteScreen() {
   return (
     <AuthScreenShell
       heroHeadline="Join your team on BuildFlow"
-      backHref="/signup"
+      backHref={isEnterpriseImSurface() ? '/login' : '/signup'}
       formWidth="wide"
       formTitle="Accept invite"
       formSubtitle={preview ? contactHint : 'Open your invite link, then verify with OTP'}

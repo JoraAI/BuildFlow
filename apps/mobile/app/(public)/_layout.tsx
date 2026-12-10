@@ -6,6 +6,7 @@ import { Redirect, Stack, usePathname } from 'expo-router';
 import { View } from 'react-native';
 import { useAuthStore } from '@/stores/auth.store';
 import { MarketingAssistantFab } from '@/components/marketing/MarketingAssistantFab';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 export default function PublicLayout() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -31,7 +32,7 @@ export default function PublicLayout() {
         <Stack.Screen name="sms-opt-in" />
         <Stack.Screen name="delete-account" />
       </Stack>
-      {!isLegalPage ? <MarketingAssistantFab /> : null}
+      {!isLegalPage && !isEnterpriseImSurface() ? <MarketingAssistantFab /> : null}
     </View>
   );
 }

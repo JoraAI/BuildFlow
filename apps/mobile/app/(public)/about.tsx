@@ -5,12 +5,71 @@ import { MarketingPageShell } from '@/components/marketing/MarketingPageShell';
 import { MarketingSection } from '@/components/marketing/MarketingSection';
 import { Card } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
-import { getAppVariant, appDisplayName } from '@/constants/app-variant';
+import { appDisplayName } from '@/constants/app-variant';
+import {
+  ENTERPRISE_CUSTOMER_URL,
+  ENTERPRISE_PROVIDER_LINE,
+  effectiveMarketingVariant,
+  isEnterpriseImSurface,
+} from '@/constants/enterprise-surface';
 
 export default function AboutPage() {
   const { isMarketingDesktop } = useViewport();
-  const variant = getAppVariant();
+  const enterprise = isEnterpriseImSurface();
+  const variant = effectiveMarketingVariant();
   const brand = appDisplayName();
+
+  if (enterprise) {
+    const values = [
+      {
+        icon: 'shield-checkmark-outline' as const,
+        title: 'Built for India',
+        text: 'GST, invoicing, and Tally export aligned with how your finance team works.',
+      },
+      {
+        icon: 'phone-portrait-outline' as const,
+        title: 'Field & office',
+        text: 'Warehouse staff and sales teams use the same system—from stock to dispatch.',
+      },
+      {
+        icon: 'bus-outline' as const,
+        title: 'Distribution focus',
+        text: 'Sales orders, delivery runs, challans, and inbound customer POs for wholesale operations.',
+      },
+    ];
+    return (
+      <MarketingPageShell>
+        <MarketingSection
+          title={`About ${brand}`}
+          subtitle="Inventory operations for distribution and wholesale teams."
+        >
+          <Text className="text-muted text-base leading-relaxed mb-4">
+            {brand} uses this workspace to run warehouses, customer orders, dispatch, invoicing, and
+            GST accounting. It is operated on the BuildFlow inventory platform.
+          </Text>
+          <Text className="text-muted text-base leading-relaxed mb-10">
+            Company website: {ENTERPRISE_CUSTOMER_URL.replace(/\/$/, '')}
+          </Text>
+          <View className={`gap-4 ${isMarketingDesktop ? 'flex-row' : ''}`}>
+            {values.map((v) => (
+              <Card key={v.title} className={isMarketingDesktop ? 'flex-1' : ''}>
+                <View className="flex-row items-start gap-3">
+                  <View className="w-10 h-10 rounded-lg bg-primary/10 items-center justify-center">
+                    <Ionicons name={v.icon} size={22} color="#1E3A5F" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-base font-bold text-text mb-1">{v.title}</Text>
+                    <Text className="text-sm text-muted leading-relaxed">{v.text}</Text>
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </View>
+          <Text className="text-xs text-muted mt-10 leading-relaxed">{ENTERPRISE_PROVIDER_LINE}</Text>
+        </MarketingSection>
+      </MarketingPageShell>
+    );
+  }
 
   const values =
     variant === 'inventory'

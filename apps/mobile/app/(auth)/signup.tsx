@@ -1,6 +1,7 @@
 /**
  * Sign up hub - Construction ERP trial, Inventory trial, or join with invite.
  * Native locked builds only offer the matching product trial (web still offers both).
+ * Enterprise IM: invite-only.
  */
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
@@ -12,14 +13,17 @@ import { FreeTrialBadge } from '@/components/marketing/FreeTrialBadge';
 import { StartFreeTrialButton } from '@/components/marketing/StartFreeTrialButton';
 import { TRIAL_BENEFITS, INVENTORY_TRIAL_BENEFITS, TRIAL_CTA } from '@/constants/marketing';
 import { appDisplayName, getAppVariant } from '@/constants/app-variant';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 export default function SignupHubScreen() {
   const router = useRouter();
+  const enterprise = isEnterpriseImSurface();
   const variant = getAppVariant();
-  const showErp = variant !== 'inventory';
-  const showInventory = variant !== 'construction';
-  const heroSubline =
-    variant === 'inventory'
+  const showErp = !enterprise && variant !== 'inventory';
+  const showInventory = !enterprise && variant !== 'construction';
+  const heroSubline = enterprise
+    ? 'Your administrator sends invite links for new team members.'
+    : variant === 'inventory'
       ? 'Start an Inventory trial or join your team with an invite.'
       : variant === 'construction'
         ? 'Start a Construction ERP trial or join your team with an invite.'
@@ -27,11 +31,11 @@ export default function SignupHubScreen() {
 
   return (
     <AuthScreenShell
-      heroHeadline={`Get started with ${appDisplayName()}`}
+      heroHeadline={enterprise ? 'Join your team' : `Get started with ${appDisplayName()}`}
       heroSubline={heroSubline}
       backHref="/"
-      formTitle="Sign up"
-      formSubtitle="How do you want to join?"
+      formTitle={enterprise ? 'Team access' : 'Sign up'}
+      formSubtitle={enterprise ? 'Accept your invite link' : 'How do you want to join?'}
     >
       {showErp ? (
         <Card className="border-2 border-accent overflow-hidden p-0 mb-4">
@@ -117,7 +121,11 @@ export default function SignupHubScreen() {
       <SignupOption
         icon="mail-outline"
         title="Join with invite"
-        description="Your company owner sent you a link. Accept the invite to create your account."
+        description={
+          enterprise
+            ? 'Open the invite link from your company administrator to create your account.'
+            : 'Your company owner sent you a link. Accept the invite to create your account.'
+        }
         onPress={() => router.push('/signup/invite')}
       />
 

@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BRAND_IMAGES } from '@/constants/navigation';
 import { BuildFlowMark } from '@/components/brand/BuildFlowMark';
 import { appDisplayName, getAppVariant } from '@/constants/app-variant';
+import { effectiveMarketingVariant, isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 const CONSTRUCTION_BENEFITS: {
   icon: keyof typeof Ionicons.glyphMap;
@@ -26,6 +27,15 @@ const INVENTORY_BENEFITS: {
   { icon: 'cash-outline', label: 'GST & Tally' },
 ];
 
+const ENTERPRISE_BENEFITS: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+}[] = [
+  { icon: 'cube-outline', label: 'Warehouses & stock' },
+  { icon: 'bus-outline', label: 'Dispatch runs' },
+  { icon: 'cash-outline', label: 'GST & Tally' },
+];
+
 export function AuthHeroPanel({
   headline,
   subline,
@@ -35,21 +45,35 @@ export function AuthHeroPanel({
   subline?: string;
   benefits?: { icon: keyof typeof Ionicons.glyphMap; label: string }[];
 }) {
-  const variant = getAppVariant();
+  const enterprise = isEnterpriseImSurface();
+  const variant = effectiveMarketingVariant();
   const brand = appDisplayName();
-  const tagline = variant === 'inventory' ? 'Inventory' : 'Construction ERP';
+  const tagline = enterprise
+    ? 'Distribution & sales'
+    : variant === 'inventory'
+      ? 'Inventory'
+      : 'Construction ERP';
   const resolvedHeadline =
     headline ??
-    (variant === 'inventory'
-      ? 'Stock, sales, and GST - built for trading businesses.'
-      : 'Plan, estimate, and account - all in one platform.');
+    (enterprise
+      ? 'Stock, orders, and dispatch for your team.'
+      : variant === 'inventory'
+        ? 'Stock, sales, and GST - built for trading businesses.'
+        : 'Plan, estimate, and account - all in one platform.');
   const resolvedSubline =
     subline ??
-    (variant === 'inventory'
-      ? 'Warehouses, parties, invoices, and Tally without construction project tools.'
-      : 'Built for contractors who need Tally-grade accounting with modern project management.');
+    (enterprise
+      ? 'Sales orders, delivery runs, inbound customer POs, invoices, and Tally.'
+      : variant === 'inventory'
+        ? 'Warehouses, parties, invoices, and Tally without construction project tools.'
+        : 'Built for contractors who need Tally-grade accounting with modern project management.');
   const resolvedBenefits =
-    benefits ?? (variant === 'inventory' ? INVENTORY_BENEFITS : CONSTRUCTION_BENEFITS);
+    benefits ??
+    (enterprise
+      ? ENTERPRISE_BENEFITS
+      : variant === 'inventory'
+        ? INVENTORY_BENEFITS
+        : CONSTRUCTION_BENEFITS);
 
   return (
     <ImageBackground source={{ uri: BRAND_IMAGES.loginHero }} className="flex-1" resizeMode="cover">

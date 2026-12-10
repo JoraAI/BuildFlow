@@ -90,7 +90,11 @@ Prefer **same-origin API** on Vercel (avoids browser CORS):
 
 ```text
 EXPO_PUBLIC_API_URL=https://buildflow-mobile.vercel.app/api
+EXPO_PUBLIC_APP_VARIANT=inventory
+EXPO_PUBLIC_ENTERPRISE_IM=1
 ```
+
+`EXPO_PUBLIC_ENTERPRISE_IM=1` switches the public/auth UI to **Sree Vijaya Sales** branding (IM-only marketing, login + invite only, no construction ERP copy). Mirror the same keys in `~/secrets/buildflow/im-sreevijayasales/mobile.env` for local web builds.
 
 (not the Render host). Redeploy Vercel after changing.
 

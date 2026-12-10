@@ -9,13 +9,17 @@ import { useViewport } from '@/hooks/useViewport';
 import { BRAND_IMAGES } from '@/constants/navigation';
 import {
   filteredHeroStats,
+  isEnterpriseImSurface,
   landingHeroCopy,
   visibleTrialCtas,
 } from '@/utils/marketing-variant';
+import { ENTERPRISE_CUSTOMER_URL } from '@/constants/enterprise-surface';
+import { Linking } from 'react-native';
 
 export function DesktopHero() {
   const router = useRouter();
   const { isMarketingDesktop } = useViewport();
+  const enterprise = isEnterpriseImSurface();
   const copy = landingHeroCopy();
   const trials = visibleTrialCtas();
   const stats = filteredHeroStats();
@@ -35,10 +39,22 @@ export function DesktopHero() {
       ))}
       <Pressable
         onPress={() => router.push('/login')}
-        className={`${size === 'lg' ? 'px-6' : 'px-5'} py-3 rounded-lg border border-white/40 active:opacity-80`}
+        className={`${size === 'lg' ? 'px-6' : 'px-5'} py-3 rounded-lg ${
+          enterprise ? 'bg-accent' : 'border border-white/40'
+        } active:opacity-80`}
       >
         <Text className={`text-white font-semibold ${size === 'lg' ? 'text-base' : ''}`}>Login</Text>
       </Pressable>
+      {enterprise ? (
+        <Pressable
+          onPress={() => void Linking.openURL(ENTERPRISE_CUSTOMER_URL)}
+          className={`${size === 'lg' ? 'px-6' : 'px-5'} py-3 rounded-lg border border-white/40 active:opacity-80`}
+        >
+          <Text className={`text-white font-semibold ${size === 'lg' ? 'text-base' : ''}`}>
+            Our website
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 
@@ -52,9 +68,11 @@ export function DesktopHero() {
           <Text className="font-bold text-white leading-tight text-3xl">{copy.titleMobile}</Text>
           <Text className="text-white/75 mt-4 leading-relaxed text-base">{copy.bodyMobile}</Text>
           {ctaRow('md')}
-          <View className="mt-4 self-start">
-            <FreeTrialBadge onDark />
-          </View>
+          {enterprise ? null : (
+            <View className="mt-4 self-start">
+              <FreeTrialBadge onDark />
+            </View>
+          )}
         </View>
       </ImageBackground>
     );
@@ -71,9 +89,11 @@ export function DesktopHero() {
             <Text className="font-bold text-white leading-tight text-5xl">{copy.titleDesktop}</Text>
             <Text className="text-white/75 mt-5 leading-relaxed text-xl max-w-xl">{copy.bodyDesktop}</Text>
             {ctaRow('lg')}
-            <View className="mt-5 max-w-md">
-              <FreeTrialBadge onDark />
-            </View>
+            {enterprise ? null : (
+              <View className="mt-5 max-w-md">
+                <FreeTrialBadge onDark />
+              </View>
+            )}
             <View className="flex-row gap-6 mt-10">
               {stats.map((s) => (
                 <View key={s.label}>

@@ -7,6 +7,7 @@ import { Text, View } from 'react-native';
 import { MarketingPageShell } from '@/components/marketing/MarketingPageShell';
 import { MarketingSection } from '@/components/marketing/MarketingSection';
 import { Card } from '@/components/ui';
+import { ENTERPRISE_CUSTOMER_NAME, isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 const LAST_UPDATED = '7 October 2026';
 
@@ -24,6 +25,7 @@ function P({ children }: { children: React.ReactNode }) {
 }
 
 export default function PrivacyPolicyPage() {
+  const enterprise = isEnterpriseImSurface();
   return (
     <MarketingPageShell>
       <MarketingSection
@@ -31,11 +33,9 @@ export default function PrivacyPolicyPage() {
         subtitle={`StaffingPros and Jora AI (“we”, “us”, “our”), operating the BuildFlow platform. Last updated: ${LAST_UPDATED}.`}
       >
         <P>
-          This Privacy Policy explains how StaffingPros and Jora AI collect, use, store, and share
-          information when you use the BuildFlow business software platform at
-          https://build-flow-frontend-jet.vercel.app/ (the “Service”), including SMS one-time
-          passcodes (OTPs) used for login and invite verification. BuildFlow is a product operated
-          by StaffingPros and Jora AI.
+          {enterprise
+            ? `This Privacy Policy explains how StaffingPros and Jora AI collect, use, store, and share information when you use the inventory workspace provided to ${ENTERPRISE_CUSTOMER_NAME} (the “Service”), including SMS one-time passcodes (OTPs) for login and invite verification. The Service is operated by StaffingPros and Jora AI on the BuildFlow platform.`
+            : `This Privacy Policy explains how StaffingPros and Jora AI collect, use, store, and share information when you use the BuildFlow business software platform at https://build-flow-frontend-jet.vercel.app/ (the “Service”), including SMS one-time passcodes (OTPs) used for login and invite verification. BuildFlow is a product operated by StaffingPros and Jora AI.`}
         </P>
 
         <View className="h-4" />
@@ -46,8 +46,9 @@ export default function PrivacyPolicyPage() {
             role, and authentication credentials.
           </P>
           <P>
-            Business / operational data you enter in the Service (for example projects, stock,
-            invoices, parties, staffing/workforce records, and related documents).
+            {enterprise
+              ? 'Business / operational data you enter in the Service (for example stock, sales orders, invoices, parties, delivery records, and related documents).'
+              : 'Business / operational data you enter in the Service (for example projects, stock, invoices, parties, staffing/workforce records, and related documents).'}
           </P>
           <P>
             Technical data such as device/browser type, IP address, app version, and logs needed to
@@ -66,8 +67,9 @@ export default function PrivacyPolicyPage() {
             acceptance screens after providing SMS consent.
           </P>
           <P>
-            To provide BuildFlow ERP / Inventory and related business features you request (stock,
-            sales, billing, reports, workforce/operations tools).
+            {enterprise
+              ? 'To provide inventory, sales, billing, dispatch, and related business features for your company workspace.'
+              : 'To provide BuildFlow ERP / Inventory and related business features you request (stock, sales, billing, reports, workforce/operations tools).'}
           </P>
           <P>To secure the Service, prevent abuse, troubleshoot issues, and meet legal obligations.</P>
           <P>We do not sell your personal information.</P>

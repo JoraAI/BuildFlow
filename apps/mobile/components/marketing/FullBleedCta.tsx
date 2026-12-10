@@ -5,11 +5,12 @@ import { MarketingContent } from '@/components/marketing/MarketingContent';
 import { FreeTrialBadge } from '@/components/marketing/FreeTrialBadge';
 import { StartFreeTrialButton } from '@/components/marketing/StartFreeTrialButton';
 import { useViewport } from '@/hooks/useViewport';
-import { landingCtaCopy, visibleTrialCtas } from '@/utils/marketing-variant';
+import { isEnterpriseImSurface, landingCtaCopy, visibleTrialCtas } from '@/utils/marketing-variant';
 
 export function FullBleedCta() {
   const router = useRouter();
   const { isMarketingDesktop } = useViewport();
+  const enterprise = isEnterpriseImSurface();
   const copy = landingCtaCopy();
   const trials = visibleTrialCtas();
 
@@ -29,9 +30,11 @@ export function FullBleedCta() {
           <Text className={`text-white/70 ${isMarketingDesktop ? 'text-lg max-w-xl' : 'text-base'}`}>
             {copy.body}
           </Text>
-          <View className={`mt-4 ${isMarketingDesktop ? 'max-w-md' : ''}`}>
-            <FreeTrialBadge onDark />
-          </View>
+          {enterprise ? null : (
+            <View className={`mt-4 ${isMarketingDesktop ? 'max-w-md' : ''}`}>
+              <FreeTrialBadge onDark />
+            </View>
+          )}
         </View>
         <View className={`${isMarketingDesktop ? 'shrink-0 items-stretch gap-3' : 'w-full gap-3'}`}>
           {trials.map((cta, i) => (

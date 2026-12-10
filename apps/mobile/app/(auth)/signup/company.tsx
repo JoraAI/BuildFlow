@@ -28,6 +28,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { FreeTrialBadge } from '@/components/marketing/FreeTrialBadge';
 import { TRIAL_HERO_BENEFITS } from '@/constants/auth';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { ApiError } from '@/lib/api-client';
 import { fetchAuthConfig } from '@/services/auth.queries';
 import {
@@ -58,6 +59,10 @@ type FormKey =
   | 'inventoryVertical';
 
 export default function SignupCompanyScreen() {
+  if (isEnterpriseImSurface()) {
+    return <Redirect href="/login" />;
+  }
+
   const router = useRouter();
   const params = useLocalSearchParams<{ product?: string }>();
   const appVariant = getAppVariant();

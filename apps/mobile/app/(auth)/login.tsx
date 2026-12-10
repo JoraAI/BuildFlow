@@ -18,6 +18,10 @@ import {
   getAppVariant,
   otherProductAppName,
 } from '@/constants/app-variant';
+import {
+  ENTERPRISE_PROVIDER_LINE,
+  isEnterpriseImSurface,
+} from '@/constants/enterprise-surface';
 
 type ContactMethod = 'email' | 'phone';
 
@@ -48,14 +52,16 @@ export default function LoginScreen() {
   const login = useAuthStore((s) => s.login);
   const { isDesktop } = useViewport();
   const variant = getAppVariant();
-  const phoneOnly = variant === 'inventory';
+  const enterprise = isEnterpriseImSurface();
+  const phoneOnly = variant === 'inventory' || enterprise;
   const [contactMethod, setContactMethod] = useState<ContactMethod>(
     phoneOnly ? 'phone' : 'email',
   );
   const emailMode = !phoneOnly && contactMethod === 'email';
   const canSendOtp = emailMode ? Boolean(email.trim()) : email.length === 10;
-  const heroSubline =
-    variant === 'inventory'
+  const heroSubline = enterprise
+    ? `Sign in to ${appDisplayName()} with your company mobile number.`
+    : variant === 'inventory'
       ? 'Sign in with your Inventory workspace account.'
       : variant === 'construction'
         ? 'Sign in with your Construction ERP account.'
@@ -169,7 +175,7 @@ export default function LoginScreen() {
           <>
             {otpSent ? signInButton : null}
             <Text className="text-center text-xs text-muted mt-4">
-              BuildFlow v2.0 - Built for the field, designed for the boardroom.
+              {enterprise ? ENTERPRISE_PROVIDER_LINE : 'BuildFlow v2.0 - Built for the field, designed for the boardroom.'}
             </Text>
           </>
         ) : undefined
@@ -264,28 +270,38 @@ export default function LoginScreen() {
         </>
       ) : null}
 
-      <TouchableOpacity onPress={() => router.push('/signup')} className="mt-6 self-center">
+      <TouchableOpacity
+        onPress={() => router.push(enterprise ? '/signup/invite' : '/signup')}
+        className="mt-6 self-center"
+      >
         <Text className="text-muted text-sm">
-          Don&apos;t have an account?{' '}
-          <Text className="text-primary font-semibold">Sign up</Text>
+          {enterprise ? 'Have an invite? ' : "Don't have an account? "}
+          <Text className="text-primary font-semibold">
+            {enterprise ? 'Accept invite' : 'Sign up'}
+          </Text>
         </Text>
       </TouchableOpacity>
 
-      <View className="mt-6 rounded-lg border border-border bg-surface px-3 py-3">
-        <Text className="text-[11px] font-semibold text-text mb-1">
-          {variant === 'web' ? 'Products' : 'This app'}
+      {enterprise ? (
+        <Text className="text-center text-[11px] text-muted mt-4 leading-relaxed">
+          {ENTERPRISE_PROVIDER_LINE}
         </Text>
-        <Text className="text-[11px] text-muted leading-relaxed">
-          {productsBlurb}
-        </Text>
-        {__DEV__ ? (
-          <Text className="text-[11px] text-muted leading-relaxed mt-2">
-            Seed demos (OTP 111111): owner@reddyconst.com · owner@luminalighting.com · owner@hydmaterials.com ·
-            owner@cityhardware.com · owner@deccanwholesale.com · owner@southdistro.com ·
-            owner@apextrading.com · owner@forgeequip.com · owner@generalstore.com · owner@kirana-demo.com
+      ) : (
+        <View className="mt-6 rounded-lg border border-border bg-surface px-3 py-3">
+          <Text className="text-[11px] font-semibold text-text mb-1">
+            {variant === 'web' ? 'Products' : 'This app'}
           </Text>
-        ) : null}
-      </View>
+          <Text className="text-[11px] text-muted leading-relaxed">{productsBlurb}</Text>
+          {__DEV__ ? (
+            <Text className="text-[11px] text-muted leading-relaxed mt-2">
+              Seed demos (OTP 111111): owner@reddyconst.com · owner@luminalighting.com ·
+              owner@hydmaterials.com · owner@cityhardware.com · owner@deccanwholesale.com ·
+              owner@southdistro.com · owner@apextrading.com · owner@forgeequip.com ·
+              owner@generalstore.com · owner@kirana-demo.com
+            </Text>
+          ) : null}
+        </View>
+      )}
     </AuthScreenShell>
   );
 }

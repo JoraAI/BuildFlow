@@ -1,8 +1,14 @@
 /**
  * Filters public marketing content for native product-locked installs.
  * Web (`getAppVariant() === 'web'`) keeps the full dual-product surface.
+ * Enterprise IM (`EXPO_PUBLIC_ENTERPRISE_IM`) forces inventory-only + tenant copy.
  */
-import { appDisplayName, getAppVariant } from '@/constants/app-variant';
+import { appDisplayName } from '@/constants/app-variant';
+import {
+  ENTERPRISE_CUSTOMER_NAME,
+  effectiveMarketingVariant,
+  isEnterpriseImSurface,
+} from '@/constants/enterprise-surface';
 import {
   HERO_STATS,
   MARKETING_FAQ,
@@ -16,19 +22,32 @@ import {
 } from '@/constants/marketing';
 
 export function showsErpMarketing(): boolean {
-  return getAppVariant() !== 'inventory';
+  return effectiveMarketingVariant() !== 'inventory';
 }
 
 export function showsInventoryMarketing(): boolean {
-  return getAppVariant() !== 'construction';
+  return effectiveMarketingVariant() !== 'construction';
 }
+
+export { isEnterpriseImSurface };
 
 export function marketingBrandName(): string {
   return appDisplayName();
 }
 
 export function landingHeroCopy() {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return {
+      eyebrow: 'Distribution & wholesale',
+      titleMobile: 'Stock, sales, and dispatch for your business.',
+      titleDesktop: 'Inventory operations for super-distributors.',
+      bodyMobile:
+        'Multi-warehouse stock, sales orders, delivery runs, inbound customer POs, parties, GST invoices, and Tally.',
+      bodyDesktop:
+        'Run warehouses, customer orders, partial dispatch across vehicles, WhatsApp and email PO intake, challans, vendor bills, and Tally export.',
+    };
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return {
       eyebrow: 'BuildFlow Inventory',
@@ -63,7 +82,13 @@ export function landingHeroCopy() {
 }
 
 export function landingCtaCopy() {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return {
+      title: `Sign in to ${ENTERPRISE_CUSTOMER_NAME}`,
+      body: 'Use your company mobile number. New team members need an invite from your administrator.',
+    };
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return {
       title: 'Ready for BuildFlow Inventory?',
@@ -83,7 +108,13 @@ export function landingCtaCopy() {
 }
 
 export function landingFeaturesSection() {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return {
+      title: 'Built for distribution teams',
+      subtitle: 'Warehouses, customer orders, dispatch, and GST accounting',
+    };
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return {
       title: 'Built for stores and trading desks',
@@ -104,7 +135,13 @@ export function landingFeaturesSection() {
 }
 
 export function landingTrustSection() {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return {
+      title: 'Built for the field and the office',
+      subtitle: `How teams run operations with ${ENTERPRISE_CUSTOMER_NAME}`,
+    };
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return {
       title: 'Trusted by stock businesses',
@@ -124,7 +161,10 @@ export function landingTrustSection() {
 }
 
 export function pricingPageSubtitle(): string {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return 'This workspace is provided to your company. Sign in or contact your administrator for access.';
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return 'Connect with our team for BuildFlow Inventory pricing. Free trial is 14 days, no credit card.';
   }
@@ -135,7 +175,10 @@ export function pricingPageSubtitle(): string {
 }
 
 export function footerBlurb(): string {
-  const v = getAppVariant();
+  if (isEnterpriseImSurface()) {
+    return 'Stock, distribution, sales orders, dispatch, and GST accounting for your team.';
+  }
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return 'Stock, sales, and GST accounting for Indian trading businesses.';
   }
@@ -146,8 +189,29 @@ export function footerBlurb(): string {
 }
 
 export function filteredFeatures() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
+    if (isEnterpriseImSurface()) {
+      return [
+        {
+          icon: 'cube-outline' as const,
+          title: 'Stock & warehouses',
+          description:
+            'Multi-warehouse on-hand, transfers, and counts across your distribution network.',
+        },
+        {
+          icon: 'cart-outline' as const,
+          title: 'Orders & dispatch',
+          description:
+            'Sales orders, delivery runs, partial ship by vehicle, challans, and inbound customer POs.',
+        },
+        {
+          icon: 'cash-outline' as const,
+          title: 'GST & Tally',
+          description: 'Invoices, vendor bills, GST, and Tally export for finance.',
+        },
+      ];
+    }
     return [
       {
         icon: 'cube-outline' as const,
@@ -182,7 +246,7 @@ export function filteredFeatures() {
 }
 
 export function filteredTestimonials() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return MARKETING_TESTIMONIALS.filter((t) => /inventory|stock|store|materials/i.test(t.quote + t.role));
   }
@@ -193,7 +257,7 @@ export function filteredTestimonials() {
 }
 
 export function filteredPricingPlans() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return MARKETING_PRICING.filter((p) => p.name === 'Inventory');
   }
@@ -204,7 +268,14 @@ export function filteredPricingPlans() {
 }
 
 export function filteredHeroStats() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
+  if (isEnterpriseImSurface()) {
+    return [
+      { value: 'SO', label: 'Sales orders' },
+      { value: 'DC', label: 'Challans & dispatch' },
+      { value: 'GST', label: 'Invoices & Tally' },
+    ];
+  }
   if (v === 'web') return HERO_STATS;
   return HERO_STATS.filter((s) => s.label !== 'Two products').concat(
     v === 'inventory'
@@ -214,7 +285,7 @@ export function filteredHeroStats() {
 }
 
 export function filteredTrustPills() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return TRUST_PILLS.filter((p) => !/BOQ|Daily reports/i.test(p));
   }
@@ -225,7 +296,7 @@ export function filteredTrustPills() {
 }
 
 export function filteredMarketingFaq() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return MARKETING_FAQ.filter(
       (item) => !/difference between Construction ERP and Inventory/i.test(item.q),
@@ -276,7 +347,7 @@ export function filteredMarketingFaq() {
 }
 
 export function filteredPricingFaq() {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return PRICING_FAQ.map((item) => {
       if (/free trial/i.test(item.q)) {
@@ -327,7 +398,7 @@ export function comparisonColumns(): {
   keys: PricingTierKey[];
   headers: string[];
 } {
-  const v = getAppVariant();
+  const v = effectiveMarketingVariant();
   if (v === 'inventory') {
     return { keys: ['inventory'], headers: ['Inventory'] };
   }
@@ -344,6 +415,7 @@ export function comparisonColumns(): {
 }
 
 export function visibleTrialCtas() {
+  if (isEnterpriseImSurface()) return [];
   const items: Array<(typeof TRIAL_CTA)['erp' | 'inventory']> = [];
   if (showsErpMarketing()) items.push(TRIAL_CTA.erp);
   if (showsInventoryMarketing()) items.push(TRIAL_CTA.inventory);

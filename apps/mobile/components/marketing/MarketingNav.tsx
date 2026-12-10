@@ -5,13 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useViewport } from '@/hooks/useViewport';
 import { StartFreeTrialButton } from '@/components/marketing/StartFreeTrialButton';
 import { BuildFlowMark } from '@/components/brand/BuildFlowMark';
-import { marketingBrandName } from '@/utils/marketing-variant';
+import { isEnterpriseImSurface, marketingBrandName } from '@/utils/marketing-variant';
+import { ENTERPRISE_CUSTOMER_URL } from '@/constants/enterprise-surface';
+import { Linking } from 'react-native';
 
 export function MarketingNav() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isDesktop } = useViewport();
   const brand = marketingBrandName();
+  const enterprise = isEnterpriseImSurface();
 
   return (
     <View
@@ -39,9 +42,18 @@ export function MarketingNav() {
               <Pressable onPress={() => router.push('/about')} className="px-3 py-2">
                 <Text className="text-white/80 text-sm font-medium">About</Text>
               </Pressable>
-              <Pressable onPress={() => router.push('/pricing')} className="px-3 py-2">
-                <Text className="text-white/80 text-sm font-medium">Talk to sales</Text>
-              </Pressable>
+              {enterprise ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(ENTERPRISE_CUSTOMER_URL)}
+                  className="px-3 py-2"
+                >
+                  <Text className="text-white/80 text-sm font-medium">Contact</Text>
+                </Pressable>
+              ) : (
+                <Pressable onPress={() => router.push('/pricing')} className="px-3 py-2">
+                  <Text className="text-white/80 text-sm font-medium">Talk to sales</Text>
+                </Pressable>
+              )}
             </>
           )}
           <Pressable
@@ -50,11 +62,13 @@ export function MarketingNav() {
           >
             <Text className="text-white text-sm font-semibold">Login</Text>
           </Pressable>
-          <StartFreeTrialButton
-            onPress={() => router.push('/signup')}
-            size="sm"
-            label="Free trial"
-          />
+          {enterprise ? null : (
+            <StartFreeTrialButton
+              onPress={() => router.push('/signup')}
+              size="sm"
+              label="Free trial"
+            />
+          )}
         </View>
       </View>
     </View>
