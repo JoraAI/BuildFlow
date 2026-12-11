@@ -6,7 +6,7 @@ import { MarketingContent } from '@/components/marketing/MarketingContent';
 import { FreeTrialBadge } from '@/components/marketing/FreeTrialBadge';
 import { StartFreeTrialButton } from '@/components/marketing/StartFreeTrialButton';
 import { useViewport } from '@/hooks/useViewport';
-import { BRAND_IMAGES } from '@/constants/navigation';
+import { marketingLoginHeroImage } from '@/utils/marketing-images';
 import {
   filteredHeroStats,
   isEnterpriseImSurface,
@@ -60,7 +60,7 @@ export function DesktopHero() {
 
   if (!isMarketingDesktop) {
     return (
-      <ImageBackground source={{ uri: BRAND_IMAGES.loginHero }} resizeMode="cover" style={{ zIndex: 20 }}>
+      <ImageBackground source={{ uri: marketingLoginHeroImage() }} resizeMode="cover" style={{ zIndex: 20 }}>
         <View className="bg-primary/85 px-4 py-14" style={{ zIndex: 20, overflow: 'visible' as const }}>
           <Text className="text-accent text-xs font-bold uppercase tracking-wider mb-3">
             {copy.eyebrow}

@@ -4,7 +4,7 @@
 import React from 'react';
 import { View, Text, ImageBackground } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { BRAND_IMAGES } from '@/constants/navigation';
+import { marketingLoginHeroImage } from '@/utils/marketing-images';
 import { BuildFlowMark } from '@/components/brand/BuildFlowMark';
 import { appDisplayName, getAppVariant } from '@/constants/app-variant';
 import { effectiveMarketingVariant, isEnterpriseImSurface } from '@/constants/enterprise-surface';
@@ -76,7 +76,7 @@ export function AuthHeroPanel({
         : CONSTRUCTION_BENEFITS);
 
   return (
-    <ImageBackground source={{ uri: BRAND_IMAGES.loginHero }} className="flex-1" resizeMode="cover">
+    <ImageBackground source={{ uri: marketingLoginHeroImage() }} className="flex-1" resizeMode="cover">
       <View className="flex-1 bg-primary/80 px-12 py-16 justify-between">
         <View>
           <View className="flex-row items-center gap-3 mb-10">
