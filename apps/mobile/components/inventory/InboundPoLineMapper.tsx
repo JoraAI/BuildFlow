@@ -63,8 +63,10 @@ export function InboundPoLineMapper({
   setLines: React.Dispatch<React.SetStateAction<InboundOrderLine[]>>;
   editable: boolean;
 }) {
-  const { isPhone, isTablet, isDesktop } = useViewport();
-  const split = isTablet || isDesktop;
+  const { isPhone, height } = useViewport();
+  /** Side-by-side from tablet width up (including desktop with nav sidebar). */
+  const split = !isPhone;
+  const paneHeight = Math.min(420, Math.max(280, Math.floor(height * 0.45)));
   const [activeIdx, setActiveIdx] = useState(0);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -319,7 +321,8 @@ export function InboundPoLineMapper({
         data={catalogRows}
         keyExtractor={(r) => r.id}
         renderItem={renderCatalog}
-        style={{ flex: 1, minHeight: split ? 320 : 280 }}
+        nestedScrollEnabled
+        style={{ flex: 1, height: split ? paneHeight : 280 }}
         getItemLayout={(_, index) => ({
           length: CATALOG_ROW_H,
           offset: CATALOG_ROW_H * index,
@@ -343,14 +346,18 @@ export function InboundPoLineMapper({
   );
 
   const linesPane = (
-    <View className={split ? 'w-[42%] pr-3 border-r border-border' : 'flex-1'}>
+    <View className={split ? 'flex-[0.4] min-w-0 pr-3 border-r border-border' : 'flex-1'}>
       <Text className="text-xs font-semibold text-muted mb-2">From customer PO</Text>
       <FlatList
         data={lines}
         keyExtractor={(_, i) => `line-${i}`}
         renderItem={renderLine}
-        style={{ flex: 1, minHeight: split ? 320 : 200 }}
+        nestedScrollEnabled
+        style={{ flex: 1, height: split ? paneHeight : 200 }}
         getItemLayout={(_, index) => ({ length: ROW_H, offset: ROW_H * index, index })}
+        ListEmptyComponent={
+          <Text className="text-xs text-muted p-3">No lines on this PO yet. Re-upload after fixing errors above.</Text>
+        }
       />
     </View>
   );
@@ -369,7 +376,7 @@ export function InboundPoLineMapper({
 
   if (split) {
     return (
-      <View className="flex-row gap-0 min-h-[360px] mb-2">
+      <View className="flex-row gap-3 mb-2 w-full" style={{ height: paneHeight }}>
         {linesPane}
         {catalogPane}
       </View>

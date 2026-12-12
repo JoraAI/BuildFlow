@@ -36,6 +36,7 @@ import {
   INBOUND_INBOX_TITLE,
   inboundChannelLabel,
   inboundStatusLabel,
+  inboundErrorNotesForDisplay,
 } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
 
@@ -137,9 +138,9 @@ export default function InboundOrdersScreen() {
                       {new Date(item.receivedAt).toLocaleString('en-IN')}
                       {item.salesOrder?.soNumber ? ` · ${item.salesOrder.soNumber}` : ''}
                     </Text>
-                    {item.errorNotes ? (
-                      <Text className="text-xs text-danger mt-1" numberOfLines={2}>
-                        {item.errorNotes}
+                    {inboundErrorNotesForDisplay(item.errorNotes) ? (
+                      <Text className="text-xs text-danger mt-1" numberOfLines={3}>
+                        {inboundErrorNotesForDisplay(item.errorNotes)}
                       </Text>
                     ) : null}
                   </Pressable>
@@ -290,15 +291,20 @@ function ReviewModal({
         onPress={busy ? undefined : onClose}
       >
         <Pressable
-          className={`bg-card flex-1 ${isPhone ? 'rounded-t-2xl max-h-[92%]' : `rounded-2xl w-full ${wideModal ? 'max-w-5xl' : 'max-w-2xl'} max-h-[90%]`}`}
+          className={`bg-card ${isPhone ? 'rounded-t-2xl max-h-[92%] w-full' : `rounded-2xl w-full ${wideModal ? 'max-w-6xl' : 'max-w-3xl'} max-h-[90vh]`} flex flex-col`}
           onPress={(e) => e.stopPropagation()}
+          style={isPhone ? undefined : { minHeight: 480, maxHeight: '90%' }}
         >
           <BusyOverlay visible={busy} />
-          <View className="px-4 pt-4 pb-2 flex-row items-center justify-between">
+          <View className="px-4 pt-4 pb-2 flex-row items-center justify-between shrink-0">
             <Text className="text-lg font-bold text-text">Check customer PO</Text>
             <Badge label={inboundStatusLabel(message.status)} color={statusColor(message.status)} />
           </View>
-          <ScrollView className="px-4" contentContainerStyle={{ paddingBottom: 24 }}>
+          <ScrollView
+            className="px-4 flex-1"
+            contentContainerStyle={{ paddingBottom: 24, flexGrow: 1 }}
+            nestedScrollEnabled
+          >
             <Text className="text-xs text-muted mb-2">
               {inboundChannelLabel(message.channel)} · {message.fromPhone || message.fromAddress || '—'}
               {extractionLabel ? ` · ${extractionLabel}` : ''}
@@ -308,7 +314,11 @@ function ReviewModal({
                 Linked draft: {message.salesOrder.soNumber} (confirmed here creates the live sales order)
               </Text>
             ) : null}
-            {message.errorNotes ? <Text className="text-xs text-danger mb-2">{message.errorNotes}</Text> : null}
+            {inboundErrorNotesForDisplay(message.errorNotes) ? (
+              <View className="bg-danger/10 border border-danger/30 rounded-lg p-3 mb-3">
+                <Text className="text-xs text-danger">{inboundErrorNotesForDisplay(message.errorNotes)}</Text>
+              </View>
+            ) : null}
             <Text className="text-xs font-semibold text-muted mb-1">Customer</Text>
             <TextInput
               className="border border-border rounded-lg px-3 py-2 text-text mb-3"

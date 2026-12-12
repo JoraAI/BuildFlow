@@ -142,6 +142,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 ## Ops checklist
 
 - [ ] Render has `LLM_API_URL` / `LLM_API_KEY` / `LLM_MODEL` (and `LLM_VISION_MODEL` if not using the default)
+- [ ] After deploy, run `prisma migrate deploy` on the enterprise DB (includes `inbound_catalog_aliases` for learned PO→catalog mappings). Until then, PO ingest still works but mappings are not saved.
 - [ ] Catalog items exist for common PO lines
 - [ ] Gmail: app password saved, Test connection OK
 - [ ] WhatsApp: linked and status CONNECTED (optional)

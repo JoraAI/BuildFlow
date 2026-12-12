@@ -20,6 +20,19 @@ export function inboundChannelLabel(channel: InboundOrderChannel | string): stri
   }
 }
 
+/** Hide raw Prisma/server dumps in the PO review UI. */
+export function inboundErrorNotesForDisplay(notes: string | null | undefined): string | null {
+  if (!notes?.trim()) return null;
+  const n = notes.trim();
+  if (n.includes('inbound_catalog_aliases') && n.includes('does not exist')) {
+    return 'Server needs the latest database migration (inbound_catalog_aliases). Redeploy the backend with migrations, then re-upload this file.';
+  }
+  if (n.includes('PrismaClientKnownRequestError') || n.startsWith('PrismaClient')) {
+    return 'We could not process this PO on the server. Try again after the app is updated, or use a clearer Excel/PDF export.';
+  }
+  return n.length > 320 ? `${n.slice(0, 320)}…` : n;
+}
+
 export function inboundStatusLabel(status: InboundOrderStatus | string): string {
   switch (status) {
     case 'RECEIVED':
