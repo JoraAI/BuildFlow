@@ -3,6 +3,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView, TextInput } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Card,
   Badge,
@@ -14,10 +15,11 @@ import {
   toast,
 } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
-import { pickImage } from '@/utils/pick-image';
+import { InboundPoUploadButtons } from '@/components/inventory/InboundPoUploadButtons';
+import { useInboundPoUpload } from '@/hooks/useInboundPoUpload';
 import {
   useInboundOrders,
-  useUploadInboundOrder,
+  useInboundOrder,
   useAcceptInboundOrder,
   useRejectInboundOrder,
   usePatchInboundOrder,
@@ -27,31 +29,6 @@ import {
 } from '@/services/inbound-orders.queries';
 import { useResources, type Resource } from '@/services/estimate.queries';
 
-function readFileAsBase64(asset: { uri: string; name?: string; mimeType?: string }) {
-  return new Promise<{ fileContent: string; filename: string; contentType: string }>((resolve, reject) => {
-    void (async () => {
-      try {
-        const res = await fetch(asset.uri);
-        const blob = await res.blob();
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const str = reader.result as string;
-          const comma = str.indexOf(',');
-          resolve({
-            fileContent: comma >= 0 ? str.slice(comma + 1) : str,
-            filename: asset.name || 'po.pdf',
-            contentType: asset.mimeType || 'application/pdf',
-          });
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      } catch (e) {
-        reject(e);
-      }
-    })();
-  });
-}
-
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
   if (status === 'ACCEPTED') return 'success';
@@ -60,51 +37,36 @@ function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutra
 }
 
 export default function InboundOrdersScreen() {
-  const { busy, run } = useBusy();
+  const router = useRouter();
+  const { review: reviewParam } = useLocalSearchParams<{ review?: string }>();
   const { isPhone } = useViewport();
   const list = useInboundOrders();
-  const upload = useUploadInboundOrder();
   const accept = useAcceptInboundOrder();
   const reject = useRejectInboundOrder();
   const [review, setReview] = useState<InboundOrderMessage | null>(null);
+  const reviewId = typeof reviewParam === 'string' ? reviewParam : null;
+  const reviewFetch = useInboundOrder(!review && reviewId ? reviewId : null);
 
   const rows = useMemo(() => list.data ?? [], [list.data]);
 
-  const uploadAsset = async (asset: { uri: string; name?: string; mimeType?: string }) => {
-    await run(async () => {
-      const file = await readFileAsBase64(asset);
-      const row = await upload.mutateAsync(file);
-      toast.success(row.status === 'NEEDS_REVIEW' ? 'Draft ready for review' : `Status: ${row.status}`);
-      if (row.status === 'NEEDS_REVIEW' || row.status === 'FAILED') setReview(row);
-    });
+  const openReviewIfNeeded = (row: InboundOrderMessage) => {
+    if (row.status === 'NEEDS_REVIEW' || row.status === 'FAILED') setReview(row);
   };
 
-  const pickUpload = async () => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { getDocumentAsync } = require('expo-document-picker');
-      const result = await getDocumentAsync({ multiple: false, type: ['application/pdf', 'image/*', 'text/*'] });
-      if (result.canceled || !result.assets?.length) return;
-      await uploadAsset(result.assets[0]);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Upload failed');
-    }
-  };
+  const { pickUpload, pickPhoto, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
 
-  const pickPhoto = async () => {
-    const result = await pickImage({ fromCamera: true, quality: 0.85 });
-    if (result.canceled || !result.assets?.[0]) return;
-    const a = result.assets[0];
-    await uploadAsset({
-      uri: a.uri,
-      name: a.fileName ?? 'po.jpg',
-      mimeType: a.mimeType ?? 'image/jpeg',
-    });
-  };
+  useEffect(() => {
+    if (!reviewId || review) return;
+    const fromList = rows.find((r: InboundOrderMessage) => r.id === reviewId);
+    const row = fromList ?? reviewFetch.data;
+    if (!row) return;
+    setReview(row);
+    router.replace('/inventory/inbound-orders' as never);
+  }, [reviewId, rows, review, reviewFetch.data, router]);
 
   return (
     <View className="flex-1 bg-surface">
-      <BusyOverlay visible={busy} />
+      <BusyOverlay visible={uploadBusy} />
       <View className="px-4 pt-4 pb-2 flex-row items-center justify-between gap-2">
         <View className="flex-1 min-w-0">
           <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>Incoming orders</Text>
@@ -112,10 +74,7 @@ export default function InboundOrdersScreen() {
             Customer POs from WhatsApp, email, or upload — review then confirm as a sales order
           </Text>
         </View>
-        <View className="flex-row gap-2 shrink-0">
-          <Button label="Photo" variant="secondary" size="sm" onPress={() => void pickPhoto()} />
-          <Button label="Upload PO" variant="accent" size="sm" onPress={() => void pickUpload()} />
-        </View>
+        <InboundPoUploadButtons pickUpload={pickUpload} pickPhoto={pickPhoto} />
       </View>
 
       {list.isLoading ? (

@@ -1335,14 +1335,21 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       <BusyOverlay visible={busy} />
       <Text className="text-base font-bold text-text mb-1">Incoming customer POs</Text>
       <Text className="text-xs text-muted mb-3">
-        Fetch purchase orders from a normal WhatsApp account (linked device) or email inbox. AI drafts a
-        sales order for human review — never auto-confirmed.
+        Connect WhatsApp or email to ingest customer POs automatically. Upload and review are under
+        Sales or More → Incoming POs.
       </Text>
       <Button
         label="Open incoming orders"
         variant="secondary"
         size="sm"
         onPress={() => router.push('/inventory/inbound-orders' as never)}
+      />
+      <View className="h-2" />
+      <Button
+        label="Go to Sales to upload"
+        variant="secondary"
+        size="sm"
+        onPress={() => router.push('/inventory/sales' as never)}
       />
 
       <View className="h-4" />

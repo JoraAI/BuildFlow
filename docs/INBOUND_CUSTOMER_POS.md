@@ -23,14 +23,15 @@ Confirm → Sales Order CONFIRMED
 
 | Channel | Mechanism |
 |---------|-----------|
-| **Upload** | More → Incoming POs → Upload / Photo (always works) |
+| **Upload** | **Sales** → **Orders** tab → **Customer purchase orders** card → **Upload PO** / **Photo**, or More → Incoming POs |
 | **Gmail / email** | IMAP poll every ~60s |
 | **WhatsApp** | Linked-device bridge (Baileys) on a **normal** WhatsApp account — **not** Twilio / Meta Cloud API |
 
 UI entry points:
 
 - **More → Incoming POs** — list, upload, review, confirm
-- **Settings → Incoming customer POs** — connect WhatsApp, configure IMAP
+- **Sales** (Orders tab) — **Customer purchase orders** card: upload / photo
+- **Settings → Incoming customer POs** — WhatsApp + email inbox only
 
 API base: `/api/inventory/inbound-orders` (auth + inventory plan required).
 

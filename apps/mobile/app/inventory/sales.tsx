@@ -39,6 +39,7 @@ import {
   InventoryScreenList,
   InventoryScrollChrome,
 } from '@/components/inventory/InventoryScreenList';
+import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCard';
 
 type SoInvoiceConfirm = {
   salesOrderId: string;
@@ -935,6 +936,11 @@ export default function InventorySalesScreen() {
           chrome={
             <>
               {pageChrome}
+              {tab === 'orders' ? (
+                <View className="px-4 pb-2">
+                  <CustomerPoUploadCard />
+                </View>
+              ) : null}
               <InventoryFilterBar
                 query={filters.query}
                 onQueryChange={filters.setQuery}
