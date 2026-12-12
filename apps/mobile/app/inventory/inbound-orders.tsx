@@ -68,16 +68,14 @@ export default function InboundOrdersScreen() {
 
   const confirmDeletePo = useCallback(
     async (item: InboundOrderMessage) => {
-      const approved = item.status === 'ACCEPTED';
+      if (item.status === 'ACCEPTED') return false;
       const ok = await confirmThenRun(
-        'Delete from PO inbox?',
-        approved
-          ? 'This removes the PO from your inbox only. The confirmed sales order stays under Sales → Orders.'
-          : 'This permanently removes this PO from the inbox. Draft sales orders linked to it will be cancelled.',
+        'Delete customer PO?',
+        'This removes the PO from the inbox and deletes the linked draft sales order.',
         async () => {
           await deleteInbound.mutateAsync(item.id);
           if (review?.id === item.id) setReview(null);
-          toast.success(approved ? 'PO removed from inbox' : 'PO deleted');
+          toast.success('Customer PO deleted');
         },
       );
       return ok;
@@ -147,13 +145,15 @@ export default function InboundOrdersScreen() {
                   </Pressable>
                   <View className="items-end gap-2">
                     <Badge label={inboundStatusLabel(item.status)} color={statusColor(item.status)} />
-                    <Pressable
-                      onPress={() => void confirmDeletePo(item)}
-                      hitSlop={8}
-                      accessibilityLabel="Delete PO from inbox"
-                    >
-                      <Ionicons name="trash-outline" size={20} color="#b91c1c" />
-                    </Pressable>
+                    {item.status !== 'ACCEPTED' ? (
+                      <Pressable
+                        onPress={() => void confirmDeletePo(item)}
+                        hitSlop={8}
+                        accessibilityLabel="Delete PO from inbox"
+                      >
+                        <Ionicons name="trash-outline" size={20} color="#b91c1c" />
+                      </Pressable>
+                    ) : null}
                   </View>
                 </View>
               </Card>
@@ -367,7 +367,9 @@ function ReviewModal({
               ) : (
                 <Button label="Close" variant="secondary" onPress={onClose} />
               )}
-              <Button label="Delete from inbox" variant="secondary" onPress={onDelete} />
+              {message.status !== 'ACCEPTED' ? (
+                <Button label="Delete from inbox" variant="secondary" onPress={onDelete} />
+              ) : null}
             </View>
           </ScrollView>
           <InboundPoAddMasterModal

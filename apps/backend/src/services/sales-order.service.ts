@@ -261,6 +261,11 @@ export async function updateSalesOrderStatus(
   if (so.notes?.includes(SCHEDULED_SALE_MARKER)) {
     return cancelScheduledOrder(companyId, userId, so, opts);
   }
+  if (so.status === 'DRAFT' && opts.removeLinkedInboundPo !== false) {
+    await prisma.inboundOrderMessage.deleteMany({
+      where: { companyId, salesOrderId: id },
+    });
+  }
   return prisma.salesOrder.update({ where: { id }, data: { status: 'CANCELLED' }, include: withLinesInclude() });
 }
 
@@ -268,6 +273,8 @@ export interface CancelAdvanceOpts {
   /** true = advance handed back to the customer; false = advance kept. */
   advanceRefunded?: boolean;
   refundMethod?: 'CASH' | 'UPI' | 'BANK';
+  /** When cancelling a draft SO (sales UI), drop linked customer PO inbox rows. Inbound reject/delete pass false. */
+  removeLinkedInboundPo?: boolean;
 }
 
 export async function listDeliveryChallans(companyId: string, userId: string, role: string) {

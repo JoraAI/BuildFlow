@@ -129,8 +129,8 @@ To unlink: **Disconnect** in Settings (clears the linked session).
 2. Open an item showing **Check items** (UI for `NEEDS_REVIEW`) or **Needs attention** (`FAILED`).
 3. Check customer name. Use the **split mapper**: PO lines on the left, stock catalog on the right (side-by-side on tablet/desktop; on phone, tap a line then pick from catalog). One catalog item per PO line (1:1); search the catalog on the right; ★ marks AI suggestions; trash drops a line; × clears a mapping.
 4. **Confirm as sales order** → if any kept line is still unmapped, you can **add it to stock master** and map it in one step, then confirm.  
-   **Ignore this PO** → rejects the inbound item and cancels any draft SO.  
-   **Delete** (trash on the list or **Delete from inbox** in review) removes the row from PO inbox; after confirm, the live sales order under **Sales → Orders** is **not** deleted.
+   **Ignore this PO** → marks the PO rejected and **cancels** the linked draft sales order (it disappears from Sales → Orders draft list).  
+   **Delete** (trash while not yet confirmed) removes the customer PO **and** cancels the linked **draft** sales order. After **Confirm**, the PO cannot be deleted from the inbox (use Sales for the live order). Deleting a **draft** on **Sales → Orders** that came from a customer PO also removes the inbox row.
 
 **Learned mappings:** When you confirm (or save mappings while reviewing), approved description/SKU → catalog links are stored company-wide. The next upload with the same wording auto-matches before fuzzy catalog scoring (no vector search in v1).
 

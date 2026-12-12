@@ -197,6 +197,7 @@ export function useSalesOrderAction() {
       }),
     onSuccess: () => {
       invalidateTransactions(qc);
+      void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
       // Cancelling an order that held an advance changes the cash book.
       void qc.invalidateQueries({ queryKey: ['b2b', 'cash-book'] });
     },

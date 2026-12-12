@@ -846,18 +846,27 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   });
 }
 
+async function cancelDraftSalesOrderLinkedToInbound(
+  companyId: string,
+  userId: string,
+  role: string,
+  salesOrderId: string | null | undefined,
+) {
+  if (!salesOrderId) return;
+  const so = await prisma.salesOrder.findFirst({
+    where: { id: salesOrderId, companyId },
+    select: { status: true },
+  });
+  if (so?.status !== 'DRAFT') return;
+  await updateSalesOrderStatus(companyId, userId, role, salesOrderId, 'cancel', {
+    removeLinkedInboundPo: false,
+  }).catch(() => undefined);
+}
+
 export async function rejectInboundOrder(companyId: string, userId: string, role: string, id: string) {
   const msg = await getInboundOrder(companyId, userId, role, id);
   if (msg.status === 'ACCEPTED') throw ApiError.badRequest('Already accepted');
-  if (msg.salesOrderId) {
-    const so = await prisma.salesOrder.findFirst({
-      where: { id: msg.salesOrderId, companyId },
-      select: { status: true },
-    });
-    if (so?.status === 'DRAFT') {
-      await updateSalesOrderStatus(companyId, userId, role, msg.salesOrderId, 'cancel').catch(() => undefined);
-    }
-  }
+  await cancelDraftSalesOrderLinkedToInbound(companyId, userId, role, msg.salesOrderId);
   return prisma.inboundOrderMessage.update({
     where: { id },
     data: { status: 'REJECTED' },
@@ -865,18 +874,13 @@ export async function rejectInboundOrder(companyId: string, userId: string, role
   });
 }
 
-/** Remove inbox row only; confirmed sales orders are kept. Cancels draft SO when present. */
+/** Remove customer PO inbox row and cancel linked draft SO. Not allowed after inbox accept. */
 export async function deleteInboundOrder(companyId: string, userId: string, role: string, id: string) {
   const msg = await getInboundOrder(companyId, userId, role, id);
-  if (msg.status !== 'ACCEPTED' && msg.salesOrderId) {
-    const so = await prisma.salesOrder.findFirst({
-      where: { id: msg.salesOrderId, companyId },
-      select: { status: true },
-    });
-    if (so?.status === 'DRAFT') {
-      await updateSalesOrderStatus(companyId, userId, role, msg.salesOrderId, 'cancel').catch(() => undefined);
-    }
+  if (msg.status === 'ACCEPTED') {
+    throw ApiError.badRequest('This customer PO was already confirmed — it cannot be deleted');
   }
+  await cancelDraftSalesOrderLinkedToInbound(companyId, userId, role, msg.salesOrderId);
   await prisma.inboundOrderMessage.delete({ where: { id: msg.id } });
   return { id: msg.id, salesOrderId: msg.salesOrderId };
 }

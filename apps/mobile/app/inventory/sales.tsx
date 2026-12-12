@@ -295,7 +295,7 @@ export default function InventorySalesScreen() {
     const ok = await confirmThenRun(
       'Delete draft order?',
       inbox
-        ? `Remove draft ${item.soNumber}? The customer PO may still show in PO inbox until you delete it there.`
+        ? `Remove draft ${item.soNumber} and delete the linked customer PO from PO inbox?`
         : `Remove draft ${item.soNumber}? This cannot be undone.`,
       async () => {
         await run(async () => {

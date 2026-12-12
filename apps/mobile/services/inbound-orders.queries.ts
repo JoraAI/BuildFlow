@@ -181,6 +181,7 @@ export function useRejectInboundOrder() {
       apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/reject`, { method: 'POST' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
     },
   });
 }
