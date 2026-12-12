@@ -9,6 +9,7 @@ import {
   patchInboundOrder,
   acceptInboundOrder,
   rejectInboundOrder,
+  deleteInboundOrder,
   getEmailInboxSettings,
   saveEmailInboxSettings,
   testEmailInboxConnection,
@@ -89,6 +90,24 @@ export async function reject(req: Request, res: Response, next: NextFunction) {
   try {
     const { companyId, id: userId, role } = req.user!;
     const row = await rejectInboundOrder(companyId, userId, role, req.params.id!);
+    ok(res, row);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function remove(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const row = await deleteInboundOrder(companyId, userId, role, req.params.id!);
+    await recordAudit({
+      companyId,
+      userId,
+      action: 'DELETE',
+      entityType: 'InboundOrderMessage',
+      entityId: row.id,
+      newValue: { salesOrderId: row.salesOrderId },
+    });
     ok(res, row);
   } catch (err) {
     next(err);

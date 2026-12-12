@@ -1,8 +1,9 @@
 /**
  * Customer PO inbox — catalog check after AI extract, then confirm as sales order.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView, TextInput } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Card,
@@ -22,6 +23,7 @@ import {
   useInboundOrder,
   useAcceptInboundOrder,
   useRejectInboundOrder,
+  useDeleteInboundOrder,
   usePatchInboundOrder,
   type InboundOrderMessage,
   type InboundOrderLine,
@@ -35,6 +37,7 @@ import {
   inboundChannelLabel,
   inboundStatusLabel,
 } from '@/utils/inbound-po-labels';
+import { confirmThenRun } from '@/utils/confirm';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -50,6 +53,7 @@ export default function InboundOrdersScreen() {
   const list = useInboundOrders();
   const accept = useAcceptInboundOrder();
   const reject = useRejectInboundOrder();
+  const deleteInbound = useDeleteInboundOrder();
   const [review, setReview] = useState<InboundOrderMessage | null>(null);
   const reviewId = typeof reviewParam === 'string' ? reviewParam : null;
   const reviewFetch = useInboundOrder(!review && reviewId ? reviewId : null);
@@ -61,6 +65,25 @@ export default function InboundOrdersScreen() {
   };
 
   const { pickUpload, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
+
+  const confirmDeletePo = useCallback(
+    async (item: InboundOrderMessage) => {
+      const approved = item.status === 'ACCEPTED';
+      const ok = await confirmThenRun(
+        'Delete from PO inbox?',
+        approved
+          ? 'This removes the PO from your inbox only. The confirmed sales order stays under Sales → Orders.'
+          : 'This permanently removes this PO from the inbox. Draft sales orders linked to it will be cancelled.',
+        async () => {
+          await deleteInbound.mutateAsync(item.id);
+          if (review?.id === item.id) setReview(null);
+          toast.success(approved ? 'PO removed from inbox' : 'PO deleted');
+        },
+      );
+      return ok;
+    },
+    [deleteInbound, review?.id],
+  );
 
   useEffect(() => {
     if (!reviewId || review) return;
@@ -99,10 +122,10 @@ export default function InboundOrdersScreen() {
       ) : (
         <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 48 }}>
           {rows.map((item: InboundOrderMessage) => (
-            <Pressable key={item.id} onPress={() => setReview(item)} className="px-4 mb-2">
+            <View key={item.id} className="px-4 mb-2">
               <Card className="p-4">
                 <View className="flex-row items-start justify-between gap-2">
-                  <View className="flex-1 min-w-0">
+                  <Pressable className="flex-1 min-w-0" onPress={() => setReview(item)}>
                     <View className="flex-row flex-wrap items-center gap-1 mb-0.5">
                       <Badge label={inboundChannelLabel(item.channel)} color="neutral" />
                       {(item.status === 'NEEDS_REVIEW' || item.status === 'FAILED') && (
@@ -121,11 +144,20 @@ export default function InboundOrdersScreen() {
                         {item.errorNotes}
                       </Text>
                     ) : null}
+                  </Pressable>
+                  <View className="items-end gap-2">
+                    <Badge label={inboundStatusLabel(item.status)} color={statusColor(item.status)} />
+                    <Pressable
+                      onPress={() => void confirmDeletePo(item)}
+                      hitSlop={8}
+                      accessibilityLabel="Delete PO from inbox"
+                    >
+                      <Ionicons name="trash-outline" size={20} color="#b91c1c" />
+                    </Pressable>
                   </View>
-                  <Badge label={inboundStatusLabel(item.status)} color={statusColor(item.status)} />
                 </View>
               </Card>
-            </Pressable>
+            </View>
           ))}
         </ScrollView>
       )}
@@ -144,6 +176,7 @@ export default function InboundOrdersScreen() {
           }}
           accept={accept}
           reject={reject}
+          onDelete={() => void confirmDeletePo(review)}
         />
       ) : null}
     </View>
@@ -157,6 +190,7 @@ function ReviewModal({
   onRejected,
   accept,
   reject,
+  onDelete,
 }: {
   message: InboundOrderMessage;
   onClose: () => void;
@@ -164,6 +198,7 @@ function ReviewModal({
   onRejected: () => void;
   accept: ReturnType<typeof useAcceptInboundOrder>;
   reject: ReturnType<typeof useRejectInboundOrder>;
+  onDelete: () => void;
 }) {
   const { isPhone, isTablet, isDesktop } = useViewport();
   const wideModal = isTablet || isDesktop;
@@ -314,23 +349,26 @@ function ReviewModal({
                 of the PO.
               </Text>
             ) : null}
-            {editable ? (
-              <View className="gap-2 mt-2">
-                <Button label="Confirm as sales order" variant="accent" onPress={() => void saveAndConfirm()} />
-                <Button
-                  label="Ignore this PO"
-                  variant="secondary"
-                  onPress={() => {
-                    void run(async () => {
-                      await reject.mutateAsync(message.id);
-                      onRejected();
-                    });
-                  }}
-                />
-              </View>
-            ) : (
-              <Button label="Close" variant="secondary" onPress={onClose} />
-            )}
+            <View className="gap-2 mt-2">
+              {editable ? (
+                <>
+                  <Button label="Confirm as sales order" variant="accent" onPress={() => void saveAndConfirm()} />
+                  <Button
+                    label="Ignore this PO"
+                    variant="secondary"
+                    onPress={() => {
+                      void run(async () => {
+                        await reject.mutateAsync(message.id);
+                        onRejected();
+                      });
+                    }}
+                  />
+                </>
+              ) : (
+                <Button label="Close" variant="secondary" onPress={onClose} />
+              )}
+              <Button label="Delete from inbox" variant="secondary" onPress={onDelete} />
+            </View>
           </ScrollView>
           <InboundPoAddMasterModal
             visible={activeCreateIdx != null}

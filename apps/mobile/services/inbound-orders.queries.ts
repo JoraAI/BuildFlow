@@ -185,6 +185,20 @@ export function useRejectInboundOrder() {
   });
 }
 
+export function useDeleteInboundOrder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ id: string; salesOrderId?: string | null }>(`/inventory/inbound-orders/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
+    },
+  });
+}
+
 export function useEmailInboxSettings(enabled = true) {
   return useQuery({
     queryKey: [...KEY, 'email-inbox'],

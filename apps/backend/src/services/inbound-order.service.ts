@@ -865,6 +865,22 @@ export async function rejectInboundOrder(companyId: string, userId: string, role
   });
 }
 
+/** Remove inbox row only; confirmed sales orders are kept. Cancels draft SO when present. */
+export async function deleteInboundOrder(companyId: string, userId: string, role: string, id: string) {
+  const msg = await getInboundOrder(companyId, userId, role, id);
+  if (msg.status !== 'ACCEPTED' && msg.salesOrderId) {
+    const so = await prisma.salesOrder.findFirst({
+      where: { id: msg.salesOrderId, companyId },
+      select: { status: true },
+    });
+    if (so?.status === 'DRAFT') {
+      await updateSalesOrderStatus(companyId, userId, role, msg.salesOrderId, 'cancel').catch(() => undefined);
+    }
+  }
+  await prisma.inboundOrderMessage.delete({ where: { id: msg.id } });
+  return { id: msg.id, salesOrderId: msg.salesOrderId };
+}
+
 /* ── Email inbox settings (CompanyIntegration EMAIL_INBOX) ─────────── */
 
 export async function getEmailInboxSettings(companyId: string, userId: string, role: string) {

@@ -46,3 +46,4 @@ inboundOrderRouter.patch(
 );
 inboundOrderRouter.post('/:id/accept', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.accept);
 inboundOrderRouter.post('/:id/reject', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.reject);
+inboundOrderRouter.delete('/:id', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.remove);
