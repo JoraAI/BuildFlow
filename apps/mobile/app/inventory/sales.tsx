@@ -42,6 +42,7 @@ import {
 import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCard';
 import { useInboundOrders } from '@/services/inbound-orders.queries';
 import { isCustomerPoSalesSource, salesOrderSourceLabel } from '@/utils/inbound-po-labels';
+import { confirmThenRun } from '@/utils/confirm';
 
 type SoInvoiceConfirm = {
   salesOrderId: string;
@@ -289,6 +290,23 @@ export default function InventorySalesScreen() {
     return { poLabel, needsInbox, inboxId: inbox?.id };
   };
 
+  const deleteDraftSalesOrder = async (item: SalesOrder) => {
+    const inbox = inboundBySalesOrderId.get(item.id);
+    const ok = await confirmThenRun(
+      'Delete draft order?',
+      inbox
+        ? `Remove draft ${item.soNumber}? The customer PO may still show in PO inbox until you delete it there.`
+        : `Remove draft ${item.soNumber}? This cannot be undone.`,
+      async () => {
+        await run(async () => {
+          await soAction.mutateAsync({ id: item.id, action: 'cancel' });
+          toast.success('Draft order deleted');
+        });
+      },
+    );
+    return ok;
+  };
+
   const renderOrder = ({ item }: { item: SalesOrder }) => {
     const { poLabel, needsInbox, inboxId } = customerPoUi(item);
     const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
@@ -327,6 +345,15 @@ export default function InventorySalesScreen() {
                 await soAction.mutateAsync({ id: item.id, action: 'confirm' });
                 toast.success('Order confirmed');
               })} />
+            ) : null}
+            {item.status === 'DRAFT' ? (
+              <Button
+                label="Delete"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onPress={() => void deleteDraftSalesOrder(item)}
+              />
             ) : null}
             {item.status === 'CONFIRMED' && hasDraftChallan ? (
               <Button label="Draft Challan" size="sm" variant="secondary" onPress={() => setTab('deliveries')} />
@@ -408,6 +435,15 @@ export default function InventorySalesScreen() {
               await soAction.mutateAsync({ id: item.id, action: 'confirm' });
               toast.success('Order confirmed');
             })} />
+          ) : null}
+          {item.status === 'DRAFT' ? (
+            <Button
+              label="Delete"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onPress={() => void deleteDraftSalesOrder(item)}
+            />
           ) : null}
           {item.status === 'CONFIRMED' && hasDraftChallan ? (
             <Button label="Draft Challan" size="sm" variant="secondary" onPress={() => setTab('deliveries')} />
