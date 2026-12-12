@@ -314,6 +314,12 @@ enum InboundOrderStatus {
   FAILED
 }
 
+/// Learned PO line text/SKU → catalog item from human-approved inbound orders.
+enum InboundCatalogAliasSource {
+  INBOUND_PO_ACCEPT
+  MANUAL
+}
+
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch/expiry tracking level.
 // NONE = aggregate only (construction + non-tracked inventory). BATCH_EXPIRY =
 // per-lot balances with manufacture/expiry + FEFO allocation (Kirana vertical).
@@ -476,6 +482,7 @@ model Company {
   auditorManualEntries AuditorManualEntry[]
   companyUnits        CompanyUnit[]
   inboundOrderMessages InboundOrderMessage[]
+  inboundCatalogAliases InboundCatalogAlias[]
 
   @@map("companies")
 }
@@ -957,6 +964,7 @@ model Resource {
   customerPrices     CustomerPrice[] @relation("CustomerPrice")
   recipesAsOutput    Recipe[]             @relation("RecipeOutput")
   recipeLinesAsInput RecipeLine[]         @relation("RecipeLineInput")
+  inboundCatalogAliases InboundCatalogAlias[]
   resourceUnits      ResourceUnit[]
 
   @@unique([companyId, name, type])
@@ -1298,6 +1306,26 @@ model InboundOrderMessage {
   @@index([companyId, status])
   @@index([companyId, receivedAt])
   @@map("inbound_order_messages")
+}
+
+/// Company-scoped alias memory for inbound PO catalog matching (description / SKU → resource).
+model InboundCatalogAlias {
+  id            String                    @id @default(uuid()) @db.Uuid
+  companyId     String                    @map("company_id") @db.Uuid
+  normalizedKey String                    @map("normalized_key")
+  skuKey        String?                   @map("sku_key")
+  resourceId    String                    @map("resource_id") @db.Uuid
+  source        InboundCatalogAliasSource @default(INBOUND_PO_ACCEPT)
+  createdAt     DateTime                  @default(now()) @map("created_at")
+  updatedAt     DateTime                  @updatedAt @map("updated_at")
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, normalizedKey])
+  @@unique([companyId, skuKey])
+  @@index([companyId])
+  @@map("inbound_catalog_aliases")
 }
 
 model SalesOrderLine {

@@ -19,7 +19,12 @@ import { ocrImageToText } from './ocr.service';
 import {
   matchLineToCatalogTopK,
   type CatalogRow,
+  type InboundAliasMaps,
 } from './inbound-catalog-match';
+import {
+  loadInboundCatalogAliasMaps,
+  upsertInboundCatalogAliasesFromLines,
+} from './inbound-catalog-alias.service';
 import {
   chooseExtractionRoute,
   collectVisionImages,
@@ -104,6 +109,7 @@ function isValidIsoDate(v: string): boolean {
 function applyCatalogAndValidation(
   parsed: Record<string, unknown>,
   resources: CatalogRow[],
+  aliases?: InboundAliasMaps,
 ): InboundOrderExtract {
   const extract = asExtract(parsed);
   const validationWarnings: string[] = [];
@@ -115,7 +121,7 @@ function applyCatalogAndValidation(
   }
 
   extract.lines = extract.lines.map((line: InboundOrderLine) => {
-    const match = matchLineToCatalogTopK(line, resources);
+    const match = matchLineToCatalogTopK(line, resources, aliases);
     const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
     const docQty = line.docQuantity;
     const quantityMismatch =
@@ -593,21 +599,24 @@ export async function processInboundMessage(
       }
     }
 
-    const resources = await prisma.resource.findMany({
-      where: { companyId: msg.companyId, isDeleted: false },
-      select: {
-        id: true,
-        name: true,
-        sku: true,
-        itemCode: true,
-        barcode: true,
-        unit: true,
-        rate: true,
-        gstRate: true,
-      },
-    });
+    const [resources, aliases] = await Promise.all([
+      prisma.resource.findMany({
+        where: { companyId: msg.companyId, isDeleted: false },
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          itemCode: true,
+          barcode: true,
+          unit: true,
+          rate: true,
+          gstRate: true,
+        },
+      }),
+      loadInboundCatalogAliasMaps(msg.companyId),
+    ]);
 
-    let extract = applyCatalogAndValidation(parsed, resources as CatalogRow[]);
+    let extract = applyCatalogAndValidation(parsed, resources as CatalogRow[], aliases);
     extract = await reconcileAmbiguousLines(msg.companyId, extract, resources as CatalogRow[]);
 
     if (msg.fromPhone && !extract.customerPhone) extract.customerPhone = msg.fromPhone;
@@ -783,6 +792,10 @@ export async function patchInboundOrder(
     msg.salesOrderId,
   );
 
+  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+    logger.warn('inbound catalog alias upsert failed on patch', { error: String(e), companyId });
+  });
+
   return prisma.inboundOrderMessage.update({
     where: { id },
     data: {
@@ -821,6 +834,8 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, salesOrderId);
   }
   if (!salesOrderId) throw ApiError.badRequest('Could not build draft sales order');
+
+  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines);
 
   await updateSalesOrderStatus(companyId, userId, role, salesOrderId, 'confirm');
 

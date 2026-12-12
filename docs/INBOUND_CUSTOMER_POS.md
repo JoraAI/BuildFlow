@@ -127,9 +127,11 @@ To unlink: **Disconnect** in Settings (clears the linked session).
 
 1. Open **More → PO inbox** (or **Settings → Open PO inbox**, or **Sales → Open PO inbox**).
 2. Open an item showing **Check items** (UI for `NEEDS_REVIEW`) or **Needs attention** (`FAILED`).
-3. Check customer name; for each line, pick the catalog item if unmatched (or Drop the line).
-4. **Confirm as sales order** → confirms the draft sales order.  
+3. Check customer name. Use the **split mapper**: PO lines on the left, stock catalog on the right (side-by-side on tablet/desktop; on phone, tap a line then pick from catalog). One catalog item per PO line (1:1); search the catalog on the right; ★ marks AI suggestions; trash drops a line; × clears a mapping.
+4. **Confirm as sales order** → if any kept line is still unmapped, you can **add it to stock master** and map it in one step, then confirm.  
    **Ignore this PO** → rejects the inbound item and cancels any draft SO.
+
+**Learned mappings:** When you confirm (or save mappings while reviewing), approved description/SKU → catalog links are stored company-wide. The next upload with the same wording auto-matches before fuzzy catalog scoring (no vector search in v1).
 
 Statuses (API): `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJECTED` | `FAILED`.  
 On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; while the inbox still needs a catalog check, **Confirm** is replaced by **Check in PO inbox**.
@@ -157,14 +159,15 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Gmail never ingests | Worker not running; mail filtered; subject doesn’t look like an order — try attachment + “PO” in subject |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
-| Lines unmatched | Add/rename catalog SKUs; map manually in PO inbox before confirming |
-| Confirm blocked | Every kept line needs a catalog `resourceId` |
+| Lines unmatched | Map in the split mapper, or confirm to **add to stock master** for that line |
+| Confirm blocked | Every kept line needs a catalog `resourceId` (map, create master, or drop the line) |
 
 ---
 
 ## Related code
 
-- Service: `apps/backend/src/services/inbound-order.service.ts`
+- Service: `apps/backend/src/services/inbound-order.service.ts`, `inbound-catalog-alias.service.ts`
+- Review UI: `apps/mobile/components/inventory/InboundPoLineMapper.tsx`
 - Email worker: `apps/backend/src/services/email-inbox.worker.ts`
 - WhatsApp worker: `apps/backend/src/services/whatsapp-bridge.worker.ts`
 - Routes: `/api/inventory/inbound-orders`

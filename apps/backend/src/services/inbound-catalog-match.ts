@@ -59,11 +59,44 @@ export type CatalogMatchResult = {
   catalogCandidates: CatalogCandidate[];
 };
 
+export type InboundAliasMaps = {
+  byDescription: Map<string, string>;
+  bySku: Map<string, string>;
+};
+
+export function resolveAliasResourceId(
+  line: { description: string; sku?: string | null },
+  aliases?: InboundAliasMaps,
+): string | null {
+  if (!aliases) return null;
+  const sku = normalizeKey(line.sku ?? '');
+  if (sku && aliases.bySku.has(sku)) return aliases.bySku.get(sku) ?? null;
+  const desc = normalizeKey(line.description);
+  if (desc && aliases.byDescription.has(desc)) return aliases.byDescription.get(desc) ?? null;
+  return null;
+}
+
 /** Auto-pick when top >= 0.9 and gap to #2 >= 0.1; ambiguous when close scores and top < 0.9. */
 export function matchLineToCatalogTopK(
   line: { description: string; sku?: string | null },
   resources: CatalogRow[],
+  aliases?: InboundAliasMaps,
 ): CatalogMatchResult {
+  const aliasId = resolveAliasResourceId(line, aliases);
+  if (aliasId) {
+    const catalog = resources.find((r) => r.id === aliasId);
+    if (catalog) {
+      const candidates = rankCatalogCandidates(line, resources, 8);
+      return {
+        resourceId: catalog.id,
+        resourceName: catalog.name,
+        confidence: 1,
+        unmatchedReason: null,
+        catalogCandidates: candidates,
+      };
+    }
+  }
+
   const candidates = rankCatalogCandidates(line, resources, 8);
   if (candidates.length === 0) {
     const bestScore = resources.reduce(

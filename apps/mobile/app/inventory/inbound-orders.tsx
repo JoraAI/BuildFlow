@@ -27,7 +27,8 @@ import {
   type InboundOrderLine,
   type InboundOrderExtract,
 } from '@/services/inbound-orders.queries';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import { InboundPoLineMapper } from '@/components/inventory/InboundPoLineMapper';
+import { InboundPoAddMasterModal } from '@/components/inventory/InboundPoAddMasterModal';
 import {
   INBOUND_INBOX_SUBTITLE,
   INBOUND_INBOX_TITLE,
@@ -164,22 +165,24 @@ function ReviewModal({
   accept: ReturnType<typeof useAcceptInboundOrder>;
   reject: ReturnType<typeof useRejectInboundOrder>;
 }) {
-  const { isPhone } = useViewport();
+  const { isPhone, isTablet, isDesktop } = useViewport();
+  const wideModal = isTablet || isDesktop;
   const { busy, run } = useBusy();
-  const resourcesQ = useResources();
   const patch = usePatchInboundOrder(message.id);
   const extract = (message.extractJson ?? { lines: [] }) as InboundOrderExtract;
   const [customerName, setCustomerName] = useState(extract.customerName ?? '');
   const [lines, setLines] = useState<InboundOrderLine[]>(extract.lines ?? []);
+  const [createQueue, setCreateQueue] = useState<number[] | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState(false);
 
   useEffect(() => {
     const e = (message.extractJson ?? { lines: [] }) as InboundOrderExtract;
     setCustomerName(e.customerName ?? '');
     setLines(e.lines ?? []);
+    setCreateQueue(null);
+    setPendingConfirm(false);
   }, [message.id, message.extractJson]);
 
-  const catalog = resourcesQ.data?.data ?? [];
-  const [catalogSearch, setCatalogSearch] = useState('');
   const editable = message.status === 'NEEDS_REVIEW' || message.status === 'FAILED';
 
   const extractionLabel = (() => {
@@ -189,8 +192,23 @@ function ReviewModal({
     return null;
   })();
 
-  const saveAndConfirm = async () => {
+  const finalizeConfirm = async (lineSnapshot: InboundOrderLine[]) => {
     await run(async () => {
+      const kept = lineSnapshot.filter((l) => l.keep !== false);
+      if (kept.length === 0) {
+        toast.error('Add at least one line or drop all lines.');
+        return;
+      }
+      const unmapped = kept.filter((l) => !l.resourceId);
+      if (unmapped.length > 0) {
+        const indices = lineSnapshot
+          .map((l, i) => ({ l, i }))
+          .filter(({ l }) => l.keep !== false && !l.resourceId)
+          .map(({ i }) => i);
+        setCreateQueue(indices);
+        setPendingConfirm(true);
+        return;
+      }
       if (editable) {
         await patch.mutateAsync({
           customerName: customerName.trim() || 'Unknown customer',
@@ -202,12 +220,32 @@ function ReviewModal({
           orderDate: extract.orderDate,
           expectedDelivery: extract.expectedDelivery,
           notes: extract.notes,
-          lines,
+          lines: lineSnapshot,
         });
       }
       await accept.mutateAsync(message.id);
       onAccepted();
     });
+  };
+
+  const saveAndConfirm = () => void finalizeConfirm(lines);
+
+  const activeCreateIdx = createQueue && createQueue.length > 0 ? createQueue[0] : null;
+  const activeCreateLine = activeCreateIdx != null ? lines[activeCreateIdx] : null;
+
+  const advanceCreateQueue = (nextLines: InboundOrderLine[]) => {
+    if (!createQueue || createQueue.length === 0) return;
+    const [, ...rest] = createQueue;
+    if (rest.length > 0) {
+      setCreateQueue(rest);
+      setLines(nextLines);
+      return;
+    }
+    setCreateQueue(null);
+    if (pendingConfirm) {
+      setPendingConfirm(false);
+      void finalizeConfirm(nextLines);
+    }
   };
 
   return (
@@ -217,7 +255,7 @@ function ReviewModal({
         onPress={busy ? undefined : onClose}
       >
         <Pressable
-          className={`bg-card ${isPhone ? 'rounded-t-2xl max-h-[92%]' : 'rounded-2xl w-full max-w-2xl max-h-[90%]'}`}
+          className={`bg-card flex-1 ${isPhone ? 'rounded-t-2xl max-h-[92%]' : `rounded-2xl w-full ${wideModal ? 'max-w-5xl' : 'max-w-2xl'} max-h-[90%]`}`}
           onPress={(e) => e.stopPropagation()}
         >
           <BusyOverlay visible={busy} />
@@ -244,132 +282,25 @@ function ReviewModal({
               onChangeText={setCustomerName}
               placeholder="Customer name"
             />
-            <Text className="text-xs font-semibold text-muted mb-2">Lines</Text>
+            <Text className="text-xs font-semibold text-muted mb-2">Map PO lines to stock</Text>
             {editable ? (
-              <TextInput
-                className="border border-border rounded-lg px-3 py-2 text-text mb-3 text-sm"
-                value={catalogSearch}
-                onChangeText={setCatalogSearch}
-                placeholder="Search catalog to map lines"
+              <InboundPoLineMapper
+                key={message.id}
+                lines={lines}
+                setLines={setLines}
+                editable
               />
-            ) : null}
-            {lines.map((line, idx) => {
-              const q = catalogSearch.trim().toLowerCase();
-              const suggestedIds = new Set((line.catalogCandidates ?? []).map((c) => c.id));
-              const suggested = (line.catalogCandidates ?? [])
-                .map((c) => catalog.find((r: Resource) => r.id === c.id))
-                .filter(Boolean) as Resource[];
-              const searchHits = q
-                ? catalog
-                    .filter(
-                      (r: Resource) =>
-                        r.name.toLowerCase().includes(q) || (r.sku ?? '').toLowerCase().includes(q),
-                    )
-                    .slice(0, 24)
-                : catalog.slice(0, 24);
-              const pickerIds = new Set<string>();
-              const pickerItems: Resource[] = [];
-              for (const r of suggested) {
-                if (!pickerIds.has(r.id)) {
-                  pickerIds.add(r.id);
-                  pickerItems.push(r);
-                }
-              }
-              for (const r of searchHits) {
-                if (!pickerIds.has(r.id)) {
-                  pickerIds.add(r.id);
-                  pickerItems.push(r);
-                }
-              }
-
-              const lineBadges: { label: string; color: 'warning' | 'danger' | 'neutral' }[] = [];
-              if (!line.resourceId && line.keep !== false) {
-                if (line.unmatchedReason?.startsWith('Ambiguous')) {
-                  lineBadges.push({ label: 'Ambiguous', color: 'warning' });
-                } else {
-                  lineBadges.push({ label: 'Not in master', color: 'warning' });
-                }
-              }
-              if (line.quantityMismatch) {
-                lineBadges.push({ label: 'Qty mismatch', color: 'danger' });
-              }
-
-              return (
-              <Card key={`${line.description}-${idx}`} className="p-3 mb-2">
-                <View className="flex-row flex-wrap gap-1 mb-1">
-                  {lineBadges.map((b) => (
-                    <Badge key={b.label} label={b.label} color={b.color} />
-                  ))}
-                </View>
-                <Text className="text-sm font-semibold text-text">{line.description}</Text>
-                <Text className="text-xs text-muted mt-0.5">
-                  Qty {line.quantity}
-                  {line.docQuantity != null ? ` (doc ${line.docQuantity})` : ''}
-                  {line.unit ? ` ${line.unit}` : ''}
-                  {line.rate != null ? ` · ₹${line.rate}` : ''}
-                  {line.confidence != null ? ` · match ${(line.confidence * 100).toFixed(0)}%` : ''}
-                </Text>
-                {line.unmatchedReason && !line.resourceId ? (
-                  <Text className="text-xs text-warning mt-1">{line.unmatchedReason}</Text>
-                ) : null}
-                {editable ? (
-                  <View className="mt-2">
-                    <Text className="text-[11px] text-muted mb-1">Catalog item</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row gap-2">
-                      <Pressable
-                        onPress={() =>
-                          setLines((prev) =>
-                            prev.map((l, i) =>
-                              i === idx
-                                ? { ...l, resourceId: null, resourceName: null, keep: false }
-                                : l,
-                            ),
-                          )
-                        }
-                        className="px-2 py-1 rounded-md border border-border mr-2"
-                      >
-                        <Text className="text-xs text-muted">Drop</Text>
-                      </Pressable>
-                      {pickerItems.map((r: Resource) => (
-                        <Pressable
-                          key={r.id}
-                          onPress={() =>
-                            setLines((prev) =>
-                              prev.map((l, i) =>
-                                i === idx
-                                  ? {
-                                      ...l,
-                                      resourceId: r.id,
-                                      resourceName: r.name,
-                                      unit: l.unit || r.unit,
-                                      keep: true,
-                                      unmatchedReason: null,
-                                    }
-                                  : l,
-                              ),
-                            )
-                          }
-                          className={`px-2 py-1 rounded-md border mr-2 ${
-                            line.resourceId === r.id ? 'border-primary bg-primary/10' : 'border-border'
-                          } ${suggestedIds.has(r.id) ? 'border-accent' : ''}`}
-                        >
-                          <Text className="text-xs text-text" numberOfLines={1}>
-                            {suggestedIds.has(r.id) ? '★ ' : ''}
-                            {r.name}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </ScrollView>
-                    <Text className="text-xs text-text mt-1">
-                      Selected: {line.resourceName || (line.keep === false ? '(dropped)' : '— none —')}
-                    </Text>
-                  </View>
-                ) : (
-                  <Text className="text-xs text-text mt-1">{line.resourceName || 'Unmapped'}</Text>
-                )}
-              </Card>
-            );
-            })}
+            ) : (
+              lines.map((line, idx) => (
+                <Card key={`${line.description}-${idx}`} className="p-3 mb-2">
+                  <Text className="text-sm font-semibold text-text">{line.description}</Text>
+                  <Text className="text-xs text-muted mt-0.5">
+                    Qty {line.quantity}
+                    {line.unit ? ` ${line.unit}` : ''} · {line.resourceName || 'Unmapped'}
+                  </Text>
+                </Card>
+              ))
+            )}
             {message.rawText && !message.rawText.trimStart().startsWith('%PDF-') ? (
               <View className="mt-2 mb-4">
                 <Text className="text-xs font-semibold text-muted mb-1">Source text</Text>
@@ -401,6 +332,40 @@ function ReviewModal({
               <Button label="Close" variant="secondary" onPress={onClose} />
             )}
           </ScrollView>
+          <InboundPoAddMasterModal
+            visible={activeCreateIdx != null}
+            line={activeCreateLine}
+            onCreated={(resourceId, resourceName) => {
+              if (activeCreateIdx == null) return;
+              const next = lines.map((l, i) =>
+                i === activeCreateIdx
+                  ? {
+                      ...l,
+                      resourceId,
+                      resourceName,
+                      keep: true,
+                      unmatchedReason: null,
+                    }
+                  : l,
+              );
+              setLines(next);
+              advanceCreateQueue(next);
+            }}
+            onSkipDrop={() => {
+              if (activeCreateIdx == null) return;
+              const next = lines.map((l, i) =>
+                i === activeCreateIdx
+                  ? { ...l, resourceId: null, resourceName: null, keep: false }
+                  : l,
+              );
+              setLines(next);
+              advanceCreateQueue(next);
+            }}
+            onCancel={() => {
+              setCreateQueue(null);
+              setPendingConfirm(false);
+            }}
+          />
         </Pressable>
       </Pressable>
     </Modal>

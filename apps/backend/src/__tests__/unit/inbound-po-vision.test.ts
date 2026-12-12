@@ -11,6 +11,7 @@ import {
   matchLineToCatalogTopK,
   rankCatalogCandidates,
   scoreMatch,
+  normalizeKey,
 } from '../../services/inbound-catalog-match';
 
 const CATALOG = [
@@ -107,6 +108,27 @@ describe('inbound-catalog-match', () => {
     expect(match.resourceId).toBeNull();
     expect(match.unmatchedReason).toContain('Ambiguous');
     expect(rankCatalogCandidates({ description: 'Philips LED Bulb', sku: null }, CATALOG).length).toBeGreaterThan(1);
+  });
+
+  it('prefers learned alias over ambiguous fuzzy match', () => {
+    const aliases = {
+      byDescription: new Map([[normalizeKey('Philips LED Bulb'), CATALOG[0]!.id]]),
+      bySku: new Map<string, string>(),
+    };
+    const match = matchLineToCatalogTopK({ description: 'Philips LED Bulb', sku: null }, CATALOG, aliases);
+    expect(match.resourceId).toBe(CATALOG[0]!.id);
+    expect(match.confidence).toBe(1);
+    expect(match.unmatchedReason).toBeNull();
+  });
+
+  it('prefers learned SKU alias', () => {
+    const aliases = {
+      byDescription: new Map<string, string>(),
+      bySku: new Map([[normalizeKey('PL12W'), CATALOG[1]!.id]]),
+    };
+    const match = matchLineToCatalogTopK({ description: 'some bulb', sku: 'PL12W' }, CATALOG, aliases);
+    expect(match.resourceId).toBe(CATALOG[1]!.id);
+    expect(match.confidence).toBe(1);
   });
 });
 
