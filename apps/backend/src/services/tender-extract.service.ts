@@ -5,7 +5,43 @@
  * Full tender BOQ matching (rateAnalysis) is not available on this branch.
  */
 import { logger } from '../config/logger';
-import { resolveLlmConfig } from './integration.service';
+import { resolveLlmConfig, resolveLlmVisionConfig, type LlmConfig } from './integration.service';
+
+const EXTRACTION_SYSTEM =
+  'You are a document extraction engine for Indian business software. ' +
+  'Return ONLY valid JSON matching the schema. No prose, markdown, or code fences.';
+
+async function postChatCompletion(
+  cfg: LlmConfig,
+  model: string,
+  messages: Array<{ role: 'system' | 'user'; content: string | unknown[] }>,
+): Promise<string | null> {
+  try {
+    const res = await fetch(`${cfg.apiUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 4000,
+        messages,
+        response_format: { type: 'json_object' },
+      }),
+    });
+    if (!res.ok) {
+      logger.warn('LLM extraction call failed', { status: res.status, model });
+      return null;
+    }
+    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    return data.choices?.[0]?.message?.content ?? null;
+  } catch (err) {
+    logger.warn('LLM extraction call error', { error: String(err), model });
+    return null;
+  }
+}
 
 export async function extractText(
   fileContentBase64: string,
@@ -86,38 +122,79 @@ export async function callLlmForExtraction(
 ): Promise<string | null> {
   const cfg = await resolveLlmConfig(companyId);
   if (!cfg) return null;
+  return postChatCompletion(cfg, cfg.model, [
+    { role: 'system', content: EXTRACTION_SYSTEM },
+    { role: 'user', content: prompt },
+  ]);
+}
 
-  try {
-    const res = await fetch(`${cfg.apiUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: cfg.model,
-        temperature: 0,
-        max_tokens: 4000,
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a document extraction engine for Indian business software. ' +
-              'Return ONLY valid JSON matching the schema. No prose, markdown, or code fences.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        response_format: { type: 'json_object' },
-      }),
+export type VisionImageInput = { mime: string; base64: string };
+
+export async function callLlmForVisionExtraction(
+  companyId: string,
+  input: { prompt: string; images: VisionImageInput[]; supplementalText?: string },
+): Promise<string | null> {
+  const cfg = await resolveLlmVisionConfig(companyId);
+  if (!cfg || input.images.length === 0) return null;
+
+  const parts: Array<{ type: string; text?: string; image_url?: { url: string } }> = [];
+  const intro =
+    (input.supplementalText?.trim()
+      ? `Supplemental OCR/text from the document:\n${input.supplementalText.trim()}\n\n`
+      : '') + input.prompt;
+  parts.push({ type: 'text', text: intro });
+
+  const maxImages = 3;
+  for (const img of input.images.slice(0, maxImages)) {
+    const mime = img.mime.startsWith('image/') ? img.mime : 'image/jpeg';
+    parts.push({
+      type: 'image_url',
+      image_url: { url: `data:${mime};base64,${img.base64}` },
     });
-    if (!res.ok) {
-      logger.warn('LLM extraction call failed', { status: res.status, companyId });
-      return null;
-    }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content ?? null;
-  } catch (err) {
-    logger.warn('LLM extraction call error', { error: String(err), companyId });
-    return null;
   }
+
+  return postChatCompletion(cfg, cfg.visionModel, [
+    { role: 'system', content: EXTRACTION_SYSTEM },
+    { role: 'user', content: parts },
+  ]);
+}
+
+export type ReconcileLineInput = {
+  index: number;
+  description: string;
+  sku: string | null;
+  quantity: number;
+  candidates: Array<{ id: string; name: string }>;
+};
+
+export async function callLlmForReconcile(
+  companyId: string,
+  input: { externalPoNumber?: string | null; lines: ReconcileLineInput[] },
+): Promise<string | null> {
+  const cfg = await resolveLlmConfig(companyId);
+  if (!cfg || input.lines.length === 0) return null;
+
+  const prompt =
+    'Match each purchase-order line to at most one catalog item from the candidates list. ' +
+    'Return STRICT JSON: {"lines":[{"index":number,"resourceId":string|null,"reason":string}]}. ' +
+    'Only use resourceId values from the candidate lists; use null when none fit.\n\n' +
+    JSON.stringify(
+      {
+        externalPoNumber: input.externalPoNumber ?? null,
+        lines: input.lines.map((l) => ({
+          index: l.index,
+          description: l.description,
+          sku: l.sku,
+          quantity: l.quantity,
+          candidates: l.candidates,
+        })),
+      },
+      null,
+      0,
+    );
+
+  return postChatCompletion(cfg, cfg.model, [
+    { role: 'system', content: EXTRACTION_SYSTEM },
+    { role: 'user', content: prompt },
+  ]);
 }

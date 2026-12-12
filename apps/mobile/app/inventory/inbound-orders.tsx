@@ -203,7 +203,15 @@ function ReviewModal({
   }, [message.id, message.extractJson]);
 
   const catalog = resourcesQ.data?.data ?? [];
+  const [catalogSearch, setCatalogSearch] = useState('');
   const editable = message.status === 'NEEDS_REVIEW' || message.status === 'FAILED';
+
+  const extractionLabel = (() => {
+    const m = extract.extractionMeta?.method;
+    if (m === 'vision' || m === 'vision+text') return 'Analyzed with vision';
+    if (m === 'text') return 'Text extract';
+    return null;
+  })();
 
   const saveAndConfirm = async () => {
     await run(async () => {
@@ -244,6 +252,7 @@ function ReviewModal({
           <ScrollView className="px-4" contentContainerStyle={{ paddingBottom: 24 }}>
             <Text className="text-xs text-muted mb-2">
               {message.channel} · {message.fromPhone || message.fromAddress || '—'}
+              {extractionLabel ? ` · ${extractionLabel}` : ''}
             </Text>
             {message.errorNotes ? <Text className="text-xs text-danger mb-2">{message.errorNotes}</Text> : null}
             <Text className="text-xs font-semibold text-muted mb-1">Customer</Text>
@@ -255,11 +264,66 @@ function ReviewModal({
               placeholder="Customer name"
             />
             <Text className="text-xs font-semibold text-muted mb-2">Lines</Text>
-            {lines.map((line, idx) => (
+            {editable ? (
+              <TextInput
+                className="border border-border rounded-lg px-3 py-2 text-text mb-3 text-sm"
+                value={catalogSearch}
+                onChangeText={setCatalogSearch}
+                placeholder="Search catalog to map lines"
+              />
+            ) : null}
+            {lines.map((line, idx) => {
+              const q = catalogSearch.trim().toLowerCase();
+              const suggestedIds = new Set((line.catalogCandidates ?? []).map((c) => c.id));
+              const suggested = (line.catalogCandidates ?? [])
+                .map((c) => catalog.find((r: Resource) => r.id === c.id))
+                .filter(Boolean) as Resource[];
+              const searchHits = q
+                ? catalog
+                    .filter(
+                      (r: Resource) =>
+                        r.name.toLowerCase().includes(q) || (r.sku ?? '').toLowerCase().includes(q),
+                    )
+                    .slice(0, 24)
+                : catalog.slice(0, 24);
+              const pickerIds = new Set<string>();
+              const pickerItems: Resource[] = [];
+              for (const r of suggested) {
+                if (!pickerIds.has(r.id)) {
+                  pickerIds.add(r.id);
+                  pickerItems.push(r);
+                }
+              }
+              for (const r of searchHits) {
+                if (!pickerIds.has(r.id)) {
+                  pickerIds.add(r.id);
+                  pickerItems.push(r);
+                }
+              }
+
+              const lineBadges: { label: string; color: 'warning' | 'danger' | 'neutral' }[] = [];
+              if (!line.resourceId && line.keep !== false) {
+                if (line.unmatchedReason?.startsWith('Ambiguous')) {
+                  lineBadges.push({ label: 'Ambiguous', color: 'warning' });
+                } else {
+                  lineBadges.push({ label: 'Not in master', color: 'warning' });
+                }
+              }
+              if (line.quantityMismatch) {
+                lineBadges.push({ label: 'Qty mismatch', color: 'danger' });
+              }
+
+              return (
               <Card key={`${line.description}-${idx}`} className="p-3 mb-2">
+                <View className="flex-row flex-wrap gap-1 mb-1">
+                  {lineBadges.map((b) => (
+                    <Badge key={b.label} label={b.label} color={b.color} />
+                  ))}
+                </View>
                 <Text className="text-sm font-semibold text-text">{line.description}</Text>
                 <Text className="text-xs text-muted mt-0.5">
                   Qty {line.quantity}
+                  {line.docQuantity != null ? ` (doc ${line.docQuantity})` : ''}
                   {line.unit ? ` ${line.unit}` : ''}
                   {line.rate != null ? ` · ₹${line.rate}` : ''}
                   {line.confidence != null ? ` · match ${(line.confidence * 100).toFixed(0)}%` : ''}
@@ -285,7 +349,7 @@ function ReviewModal({
                       >
                         <Text className="text-xs text-muted">Drop</Text>
                       </Pressable>
-                      {catalog.slice(0, 40).map((r: Resource) => (
+                      {pickerItems.map((r: Resource) => (
                         <Pressable
                           key={r.id}
                           onPress={() =>
@@ -306,9 +370,10 @@ function ReviewModal({
                           }
                           className={`px-2 py-1 rounded-md border mr-2 ${
                             line.resourceId === r.id ? 'border-primary bg-primary/10' : 'border-border'
-                          }`}
+                          } ${suggestedIds.has(r.id) ? 'border-accent' : ''}`}
                         >
                           <Text className="text-xs text-text" numberOfLines={1}>
+                            {suggestedIds.has(r.id) ? '★ ' : ''}
                             {r.name}
                           </Text>
                         </Pressable>
@@ -322,7 +387,8 @@ function ReviewModal({
                   <Text className="text-xs text-text mt-1">{line.resourceName || 'Unmapped'}</Text>
                 )}
               </Card>
-            ))}
+            );
+            })}
             {message.rawText ? (
               <View className="mt-2 mb-4">
                 <Text className="text-xs font-semibold text-muted mb-1">Source text</Text>

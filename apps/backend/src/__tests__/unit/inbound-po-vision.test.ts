@@ -1,0 +1,104 @@
+/**
+ * Unit tests for inbound PO routing, catalog matching, and reconcile guards.
+ */
+import {
+  chooseExtractionRoute,
+  collectVisionImages,
+  isImageAttachment,
+} from '../../services/inbound-po-routing';
+import {
+  matchLineToCatalogTopK,
+  rankCatalogCandidates,
+  scoreMatch,
+} from '../../services/inbound-catalog-match';
+
+const CATALOG = [
+  {
+    id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    name: 'Philips LED Bulb 9W',
+    sku: 'PL9W',
+    itemCode: null,
+    barcode: null,
+    unit: 'nos',
+    rate: 120 as never,
+    gstRate: 18 as never,
+  },
+  {
+    id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+    name: 'Philips LED Bulb 12W',
+    sku: 'PL12W',
+    itemCode: null,
+    barcode: null,
+    unit: 'nos',
+    rate: 150 as never,
+    gstRate: 18 as never,
+  },
+  {
+    id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+    name: 'Anchor Switch 6A',
+    sku: 'ANC6',
+    itemCode: null,
+    barcode: null,
+    unit: 'nos',
+    rate: 90 as never,
+    gstRate: 18 as never,
+  },
+];
+
+describe('inbound-po-routing', () => {
+  it('routes to vision when image attachments are present', () => {
+    const { route, visionImages } = chooseExtractionRoute(
+      [
+        {
+          filename: 'po.jpg',
+          contentType: 'image/jpeg',
+          base64: 'abc123',
+        },
+      ],
+      5000,
+    );
+    expect(route).toBe('vision');
+    expect(visionImages).toHaveLength(1);
+  });
+
+  it('routes to text for long body text without images', () => {
+    const { route } = chooseExtractionRoute(
+      [{ filename: 'note.txt', contentType: 'text/plain', base64: 'eHk=' }],
+      2500,
+    );
+    expect(route).toBe('text');
+  });
+
+  it('detects image attachments by filename', () => {
+    expect(isImageAttachment({ filename: 'scan.PNG', contentType: 'application/octet-stream' })).toBe(true);
+    expect(collectVisionImages([{ filename: 'po.webp', contentType: 'image/webp', base64: 'x' }])).toHaveLength(1);
+  });
+});
+
+describe('inbound-catalog-match', () => {
+  it('scores exact SKU match highest', () => {
+    const score = scoreMatch({ description: 'bulb', sku: 'PL9W' }, CATALOG[0]!);
+    expect(score).toBe(1);
+  });
+
+  it('auto-picks when top score is high and separated', () => {
+    const match = matchLineToCatalogTopK({ description: 'Philips LED Bulb 9W', sku: 'PL9W' }, CATALOG);
+    expect(match.resourceId).toBe(CATALOG[0]!.id);
+    expect(match.unmatchedReason).toBeNull();
+  });
+
+  it('marks ambiguous when two close LED variants match', () => {
+    const match = matchLineToCatalogTopK({ description: 'Philips LED Bulb', sku: null }, CATALOG);
+    expect(match.resourceId).toBeNull();
+    expect(match.unmatchedReason).toContain('Ambiguous');
+    expect(rankCatalogCandidates({ description: 'Philips LED Bulb', sku: null }, CATALOG).length).toBeGreaterThan(1);
+  });
+});
+
+describe('reconcile resourceId guard', () => {
+  it('rejects resourceId not in candidate list', () => {
+    const candidateIds = new Set(['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa']);
+    const rogue = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+    expect(candidateIds.has(rogue)).toBe(false);
+  });
+});

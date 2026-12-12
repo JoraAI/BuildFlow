@@ -16,6 +16,13 @@ export const inboundOrderStatusSchema = z.enum([
 ]);
 export type InboundOrderStatus = z.infer<typeof inboundOrderStatusSchema>;
 
+export const inboundCatalogCandidateSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().max(200),
+  score: z.coerce.number().min(0).max(1),
+});
+export type InboundCatalogCandidate = z.infer<typeof inboundCatalogCandidateSchema>;
+
 export const inboundOrderLineSchema = z.object({
   description: z.string().min(1).max(500),
   sku: z.string().max(100).nullable().optional(),
@@ -28,8 +35,20 @@ export const inboundOrderLineSchema = z.object({
   confidence: z.coerce.number().min(0).max(1).nullable().optional(),
   unmatchedReason: z.string().max(300).nullable().optional(),
   keep: z.boolean().optional().default(true),
+  catalogCandidates: z.array(inboundCatalogCandidateSchema).optional(),
+  docQuantity: z.coerce.number().positive().nullable().optional(),
+  quantityMismatch: z.boolean().optional(),
+  lineNotes: z.string().max(500).nullable().optional(),
 });
 export type InboundOrderLine = z.infer<typeof inboundOrderLineSchema>;
+
+export const inboundExtractionMetaSchema = z.object({
+  method: z.enum(['text', 'vision', 'vision+text']),
+  visionModel: z.string().max(100).optional(),
+  reconcileUsed: z.boolean().optional(),
+  validationWarnings: z.array(z.string().max(300)).optional(),
+});
+export type InboundExtractionMeta = z.infer<typeof inboundExtractionMetaSchema>;
 
 export const inboundOrderExtractSchema = z.object({
   customerName: z.string().max(200).nullable().optional(),
@@ -43,6 +62,7 @@ export const inboundOrderExtractSchema = z.object({
   notes: z.string().max(2000).nullable().optional(),
   confidence: z.coerce.number().min(0).max(1).optional().default(0),
   lines: z.array(inboundOrderLineSchema).default([]),
+  extractionMeta: inboundExtractionMetaSchema.optional(),
 });
 export type InboundOrderExtract = z.infer<typeof inboundOrderExtractSchema>;
 

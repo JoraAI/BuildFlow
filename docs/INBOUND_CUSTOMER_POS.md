@@ -41,10 +41,18 @@ API base: `/api/inventory/inbound-orders` (auth + inventory plan required).
 Extraction needs an OpenAI-compatible LLM on the enterprise backend (Render).
 
 ```text
-LLM_API_URL=https://api.openai.com/v1
-LLM_API_KEY=sk-...
-LLM_MODEL=gpt-4o-mini
+LLM_API_URL=https://api.deepseek.com
+LLM_API_KEY=...
+LLM_MODEL=deepseek-v4-flash
+LLM_VISION_MODEL=deepseek-v4-flash
 ```
+
+Any OpenAI-compatible base URL works (OpenAI, DeepSeek, etc.).
+
+- **`LLM_MODEL`** — post-login **chatbot** and text-only steps (catalog reconcile for ambiguous PO lines). Production default: **`deepseek-v4-flash`**.
+- **`LLM_VISION_MODEL`** — **inbound PO** photo / scan analysis (multimodal). Defaults to the same model; override if your provider uses a different vision-capable id.
+
+Vision runs when the message has **image** attachments, when extracted PDF text is very sparse, or when text extraction returns no line items but images are present.
 
 Redeploy after changing. Without LLM, messages may still ingest but status becomes `FAILED` with an extraction error.
 
@@ -128,7 +136,7 @@ Statuses: `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJEC
 
 ## Ops checklist
 
-- [ ] Render has `LLM_API_URL` / `LLM_API_KEY` / `LLM_MODEL`
+- [ ] Render has `LLM_API_URL` / `LLM_API_KEY` / `LLM_MODEL` (and `LLM_VISION_MODEL` if not using the default)
 - [ ] Catalog items exist for common PO lines
 - [ ] Gmail: app password saved, Test connection OK
 - [ ] WhatsApp: linked and status CONNECTED (optional)

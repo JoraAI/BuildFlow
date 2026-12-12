@@ -173,7 +173,9 @@ const envSchema = z.object({
   // Treat empty string as undefined (common .env quirk)
   LLM_API_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
   LLM_API_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().optional()),
-  LLM_MODEL: z.string().default('gpt-4o-mini'),
+  LLM_MODEL: z.string().default('deepseek-v4-flash'),
+  /** Inbound PO vision extract (multimodal); chatbot stays on LLM_MODEL. */
+  LLM_VISION_MODEL: z.string().default('deepseek-v4-flash'),
 
   // Expo push notifications - optional
   EXPO_ACCESS_TOKEN: z.string().optional(),

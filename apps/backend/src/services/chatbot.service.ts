@@ -132,7 +132,7 @@ async function callLLMOnce(
 async function resolvePlatformLlmConfig() {
   const apiUrl = process.env.LLM_API_URL;
   const apiKey = process.env.LLM_API_KEY;
-  const model = process.env.LLM_MODEL ?? 'gpt-4o-mini';
+  const model = process.env.LLM_MODEL ?? 'deepseek-v4-flash';
   if (!apiUrl || !apiKey) return null;
   return { apiUrl, apiKey, model };
 }

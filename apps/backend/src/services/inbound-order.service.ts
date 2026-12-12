@@ -8,8 +8,23 @@ import { logger } from '../config/logger';
 import { ApiError } from '../utils/errors';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
-import { extractText, callLlmForExtraction } from './tender-extract.service';
+import {
+  extractText,
+  callLlmForExtraction,
+  callLlmForVisionExtraction,
+  callLlmForReconcile,
+} from './tender-extract.service';
+import { resolveLlmVisionConfig } from './integration.service';
 import { ocrImageToText } from './ocr.service';
+import {
+  matchLineToCatalogTopK,
+  type CatalogRow,
+} from './inbound-catalog-match';
+import {
+  chooseExtractionRoute,
+  extractionMethodFromRoute,
+  isImageAttachment,
+} from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
 import { isMaskedSecret } from './integration.service';
 import type {
@@ -29,17 +44,6 @@ type AttachmentMeta = {
   base64?: string;
 };
 
-type CatalogRow = {
-  id: string;
-  name: string;
-  sku: string | null;
-  itemCode: string | null;
-  barcode: string | null;
-  unit: string;
-  rate: Prisma.Decimal;
-  gstRate: Prisma.Decimal;
-};
-
 function num(v: unknown): number {
   const n = typeof v === 'string' ? parseFloat(v) : Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -51,10 +55,6 @@ function str(v: unknown): string | null {
   return s.length > 0 ? s : null;
 }
 
-function normalizeKey(v: string): string {
-  return v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
   if (!projectId) throw ApiError.forbidden('This feature is not available on your plan.');
@@ -62,77 +62,158 @@ async function resolveProject(companyId: string, userId: string, role: string) {
   return projectId;
 }
 
+const PO_JSON_SHAPE =
+  '{\n' +
+  '  "customerName": string|null, "customerPhone": string|null, "customerEmail": string|null,\n' +
+  '  "customerGstin": string|null, "externalPoNumber": string|null,\n' +
+  '  "orderDate": "YYYY-MM-DD"|null, "expectedDelivery": "YYYY-MM-DD"|null,\n' +
+  '  "notes": string|null, "confidence": number(0-1),\n' +
+  '  "lines": [{"description": string, "sku": string|null, "quantity": number, ' +
+  '"docQuantity": number|null, "unit": string|null, "rate": number|null}]\n' +
+  '}\n';
+
 function buildPoExtractPrompt(text: string): string {
   const truncated = text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS)}\n…[truncated]` : text;
   return (
     'Extract a customer purchase order (buyer ordering from a distributor) from the text below. ' +
     'Return STRICT JSON with this shape (null when absent):\n' +
-    '{\n' +
-    '  "customerName": string|null, "customerPhone": string|null, "customerEmail": string|null,\n' +
-    '  "customerGstin": string|null, "externalPoNumber": string|null,\n' +
-    '  "orderDate": "YYYY-MM-DD"|null, "expectedDelivery": "YYYY-MM-DD"|null,\n' +
-    '  "notes": string|null, "confidence": number(0-1),\n' +
-    '  "lines": [{"description": string, "sku": string|null, "quantity": number, ' +
-    '"unit": string|null, "rate": number|null}]\n' +
-    '}\n' +
-    'List every ordered item line; do not invent SKUs. Quantities must be > 0.\n\n' +
+    PO_JSON_SHAPE +
+    'List every ordered item line; do not invent SKUs. Quantities must be > 0. ' +
+    'Set docQuantity to the quantity printed on the document when visible.\n\n' +
     `--- PURCHASE ORDER TEXT ---\n${truncated}`
   );
 }
 
-function scoreMatch(line: { description: string; sku?: string | null }, r: CatalogRow): number {
-  const desc = normalizeKey(line.description);
-  const sku = normalizeKey(line.sku ?? '');
-  const name = normalizeKey(r.name);
-  const codes = [r.sku, r.itemCode, r.barcode].filter(Boolean).map((c) => normalizeKey(String(c)));
-
-  if (sku && codes.includes(sku)) return 1;
-  if (sku && name === sku) return 0.95;
-  if (desc && name === desc) return 0.95;
-  if (desc && (desc.includes(name) || name.includes(desc)) && name.length >= 3) {
-    const overlap = Math.min(desc.length, name.length) / Math.max(desc.length, name.length);
-    return 0.55 + 0.35 * overlap;
-  }
-  for (const c of codes) {
-    if (c && desc.includes(c)) return 0.7;
-  }
-  return 0;
+function buildPoVisionExtractPrompt(): string {
+  return (
+    'Extract a customer purchase order (buyer ordering from a distributor) from the attached image(s). ' +
+    'Return STRICT JSON with this shape (null when absent):\n' +
+    PO_JSON_SHAPE +
+    'List every ordered item line from the document; do not invent SKUs. Quantities must be > 0. ' +
+    'Set docQuantity to the quantity shown on the document for each line when readable.'
+  );
 }
 
-function matchLineToCatalog(
-  line: { description: string; sku?: string | null },
+function isValidIsoDate(v: string): boolean {
+  const d = new Date(v);
+  return !Number.isNaN(d.getTime()) && /^\d{4}-\d{2}-\d{2}/.test(v);
+}
+
+function applyCatalogAndValidation(
+  parsed: Record<string, unknown>,
   resources: CatalogRow[],
-): { resourceId: string | null; resourceName: string | null; confidence: number; unmatchedReason: string | null } {
-  let best: { row: CatalogRow; score: number } | null = null;
-  for (const r of resources) {
-    const score = scoreMatch(line, r);
-    if (!best || score > best.score) best = { row: r, score };
+): InboundOrderExtract {
+  const extract = asExtract(parsed);
+  const validationWarnings: string[] = [];
+  if (extract.orderDate && !isValidIsoDate(extract.orderDate)) {
+    validationWarnings.push('orderDate could not be validated');
   }
-  if (!best || best.score < 0.55) {
+  if (extract.expectedDelivery && !isValidIsoDate(extract.expectedDelivery)) {
+    validationWarnings.push('expectedDelivery could not be validated');
+  }
+
+  extract.lines = extract.lines.map((line: InboundOrderLine) => {
+    const match = matchLineToCatalogTopK(line, resources);
+    const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
+    const docQty = line.docQuantity;
+    const quantityMismatch =
+      docQty != null && docQty > 0 && Math.abs(docQty - line.quantity) > 0.001;
     return {
-      resourceId: null,
-      resourceName: null,
-      confidence: best?.score ?? 0,
-      unmatchedReason: 'No confident catalog match',
+      ...line,
+      resourceId: match.resourceId,
+      resourceName: match.resourceName,
+      confidence: match.confidence,
+      unmatchedReason: match.unmatchedReason,
+      catalogCandidates: match.catalogCandidates,
+      quantityMismatch: quantityMismatch || undefined,
+      unit: line.unit || catalog?.unit || line.unit,
+      rate: line.rate && line.rate > 0 ? line.rate : catalog ? Number(catalog.rate) : line.rate,
+      gstRate: line.gstRate ?? (catalog ? Number(catalog.gstRate) : null),
+      keep: true,
+    };
+  });
+
+  const existingMeta = (parsed.extractionMeta ?? {}) as Record<string, unknown>;
+  extract.extractionMeta = {
+    method: (existingMeta.method as 'text' | 'vision' | 'vision+text') ?? 'text',
+    visionModel: existingMeta.visionModel ? String(existingMeta.visionModel) : undefined,
+    reconcileUsed: Boolean(existingMeta.reconcileUsed),
+    validationWarnings: validationWarnings.length ? validationWarnings : undefined,
+  };
+  return extract;
+}
+
+async function reconcileAmbiguousLines(
+  companyId: string,
+  extract: InboundOrderExtract,
+  resources: CatalogRow[],
+): Promise<InboundOrderExtract> {
+  const ambiguous: Array<{
+    index: number;
+    line: InboundOrderLine;
+    candidateIds: Set<string>;
+  }> = [];
+
+  extract.lines.forEach((line, index) => {
+    if (line.resourceId || line.keep === false) return;
+    const candidates = line.catalogCandidates ?? [];
+    if (candidates.length === 0) return;
+    ambiguous.push({ index, line, candidateIds: new Set(candidates.map((c) => c.id)) });
+  });
+
+  if (ambiguous.length === 0) return extract;
+
+  const raw = await callLlmForReconcile(companyId, {
+    externalPoNumber: extract.externalPoNumber,
+    lines: ambiguous.map(({ index, line }) => ({
+      index,
+      description: line.description,
+      sku: line.sku ?? null,
+      quantity: line.quantity,
+      candidates: (line.catalogCandidates ?? []).map((c) => ({ id: c.id, name: c.name })),
+    })),
+  });
+  if (!raw) return extract;
+
+  let parsed: { lines?: Array<{ index?: number; resourceId?: string | null }> };
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    return extract;
+  }
+
+  const lines = [...extract.lines];
+  for (const row of parsed.lines ?? []) {
+    const idx = row.index;
+    const rid = row.resourceId;
+    if (idx == null || !rid) continue;
+    const amb = ambiguous.find((a) => a.index === idx);
+    if (!amb || !amb.candidateIds.has(rid)) continue;
+    const resource = resources.find((r) => r.id === rid);
+    if (!resource) continue;
+    const prev = lines[idx];
+    if (!prev) continue;
+    lines[idx] = {
+      ...prev,
+      resourceId: rid,
+      resourceName: resource.name,
+      unmatchedReason: null,
+      confidence: prev.confidence ?? 0.85,
+      unit: prev.unit || resource.unit,
+      rate: prev.rate && prev.rate > 0 ? prev.rate : Number(resource.rate),
+      gstRate: prev.gstRate ?? Number(resource.gstRate),
+      keep: true,
     };
   }
-  const close = resources.filter((r) => scoreMatch(line, r) >= best!.score - 0.05 && scoreMatch(line, r) >= 0.55);
-  if (close.length > 1 && best.score < 0.9) {
-    return {
-      resourceId: null,
-      resourceName: null,
-      confidence: best.score,
-      unmatchedReason: `Ambiguous: ${close
-        .slice(0, 3)
-        .map((c) => c.name)
-        .join(', ')}`,
-    };
-  }
+
   return {
-    resourceId: best.row.id,
-    resourceName: best.row.name,
-    confidence: best.score,
-    unmatchedReason: null,
+    ...extract,
+    lines,
+    extractionMeta: {
+      ...extract.extractionMeta,
+      method: extract.extractionMeta?.method ?? 'text',
+      reconcileUsed: true,
+    },
   };
 }
 
@@ -188,8 +269,7 @@ async function textFromAttachments(attachments: AttachmentMeta[], fallbackText: 
 
   for (const att of attachments) {
     if (!att.base64) continue;
-    const isImage =
-      /^image\//.test(att.contentType) || /\.(jpe?g|png|webp|gif|bmp)$/i.test(att.filename);
+    const isImage = isImageAttachment(att);
     try {
       if (isImage) {
         const ocr = await ocrImageToText(Buffer.from(att.base64, 'base64'));
@@ -214,10 +294,13 @@ function asExtract(raw: unknown): InboundOrderExtract {
     if (!description) continue;
     const quantity = num(row.quantity);
     if (quantity <= 0) continue;
+    const docQuantity =
+      row.docQuantity == null || row.docQuantity === '' ? null : num(row.docQuantity);
     lines.push({
       description,
       sku: str(row.sku),
       quantity,
+      docQuantity: docQuantity && docQuantity > 0 ? docQuantity : null,
       unit: str(row.unit),
       rate: row.rate == null || row.rate === '' ? null : num(row.rate),
       gstRate: row.gstRate == null || row.gstRate === '' ? null : num(row.gstRate),
@@ -225,9 +308,16 @@ function asExtract(raw: unknown): InboundOrderExtract {
       resourceName: str(row.resourceName),
       confidence: row.confidence == null ? null : num(row.confidence),
       unmatchedReason: str(row.unmatchedReason),
+      lineNotes: str(row.lineNotes),
       keep: row.keep === false ? false : true,
     });
   }
+  const metaRaw = parsed.extractionMeta;
+  const extractionMeta =
+    metaRaw && typeof metaRaw === 'object' && !Array.isArray(metaRaw)
+      ? (metaRaw as InboundOrderExtract['extractionMeta'])
+      : undefined;
+
   return {
     customerName: str(parsed.customerName),
     customerPhone: str(parsed.customerPhone),
@@ -240,6 +330,7 @@ function asExtract(raw: unknown): InboundOrderExtract {
     notes: str(parsed.notes),
     confidence: num(parsed.confidence),
     lines,
+    extractionMeta,
   };
 }
 
@@ -381,7 +472,31 @@ export async function processInboundMessage(
       });
     }
 
-    const llmRaw = await callLlmForExtraction(msg.companyId, buildPoExtractPrompt(text));
+    const attachments = opts?.attachmentsWithContent ?? [];
+    const { route, visionImages } = chooseExtractionRoute(attachments, text.trim().length);
+    const supplementalText = text.trim();
+    let extractionMethod = extractionMethodFromRoute(route, route === 'vision' && supplementalText.length > 0);
+    let visionModel: string | undefined;
+
+    const runTextExtract = () => callLlmForExtraction(msg.companyId, buildPoExtractPrompt(text));
+    const runVisionExtract = () =>
+      callLlmForVisionExtraction(msg.companyId, {
+        prompt: buildPoVisionExtractPrompt(),
+        images: visionImages,
+        supplementalText: supplementalText || undefined,
+      });
+
+    let llmRaw =
+      route === 'vision' && visionImages.length > 0 ? await runVisionExtract() : await runTextExtract();
+
+    if (!llmRaw && route === 'vision' && visionImages.length > 0) {
+      llmRaw = await runTextExtract();
+      extractionMethod = 'text';
+    }
+
+    const visionCfg = await resolveLlmVisionConfig(msg.companyId);
+    if (route === 'vision') visionModel = visionCfg?.visionModel;
+
     if (!llmRaw) {
       return prisma.inboundOrderMessage.update({
         where: { id },
@@ -404,6 +519,31 @@ export async function processInboundMessage(
       });
     }
 
+    parsed.extractionMeta = {
+      method: extractionMethod,
+      visionModel,
+      reconcileUsed: false,
+    };
+
+    let tempExtract = asExtract(parsed);
+    if (
+      tempExtract.lines.length === 0 &&
+      visionImages.length > 0 &&
+      extractionMethod === 'text'
+    ) {
+      const visionRetry = await runVisionExtract();
+      if (visionRetry) {
+        try {
+          parsed = JSON.parse(visionRetry) as Record<string, unknown>;
+          extractionMethod = extractionMethodFromRoute('vision', supplementalText.length > 0);
+          parsed.extractionMeta = { method: extractionMethod, visionModel, reconcileUsed: false };
+          tempExtract = asExtract(parsed);
+        } catch {
+          // keep prior parse
+        }
+      }
+    }
+
     const resources = await prisma.resource.findMany({
       where: { companyId: msg.companyId, isDeleted: false },
       select: {
@@ -418,22 +558,8 @@ export async function processInboundMessage(
       },
     });
 
-    const extract = asExtract(parsed);
-    extract.lines = extract.lines.map((line: InboundOrderLine) => {
-      const match = matchLineToCatalog(line, resources);
-      const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
-      return {
-        ...line,
-        resourceId: match.resourceId,
-        resourceName: match.resourceName,
-        confidence: match.confidence,
-        unmatchedReason: match.unmatchedReason,
-        unit: line.unit || catalog?.unit || line.unit,
-        rate: line.rate && line.rate > 0 ? line.rate : catalog ? Number(catalog.rate) : line.rate,
-        gstRate: line.gstRate ?? (catalog ? Number(catalog.gstRate) : null),
-        keep: true,
-      };
-    });
+    let extract = applyCatalogAndValidation(parsed, resources as CatalogRow[]);
+    extract = await reconcileAmbiguousLines(msg.companyId, extract, resources as CatalogRow[]);
 
     if (msg.fromPhone && !extract.customerPhone) extract.customerPhone = msg.fromPhone;
     if (msg.fromAddress && !extract.customerEmail) extract.customerEmail = msg.fromAddress;
@@ -572,6 +698,7 @@ export async function patchInboundOrder(
     throw ApiError.badRequest('This inbound order can no longer be edited');
   }
 
+  const prevJson = msg.extractJson as Record<string, unknown> | null;
   const extract: InboundOrderExtract = {
     customerName: input.customerName ?? null,
     customerPhone: input.customerPhone ?? null,
@@ -582,8 +709,9 @@ export async function patchInboundOrder(
     orderDate: input.orderDate ?? null,
     expectedDelivery: input.expectedDelivery ?? null,
     notes: input.notes ?? null,
-    confidence: num((msg.extractJson as Record<string, unknown> | null)?.confidence),
+    confidence: num(prevJson?.confidence),
     lines: input.lines,
+    extractionMeta: prevJson?.extractionMeta as InboundOrderExtract['extractionMeta'],
   };
 
   for (const line of extract.lines) {

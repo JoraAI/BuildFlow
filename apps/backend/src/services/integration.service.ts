@@ -53,6 +53,10 @@ export interface LlmConfig {
   model: string;
 }
 
+export interface LlmVisionConfig extends LlmConfig {
+  visionModel: string;
+}
+
 export interface S3Config {
   region: string;
   bucket: string;
@@ -284,7 +288,8 @@ export async function getIntegrationsOverview(companyId: string) {
       settings: maskSettings({
         apiUrl: (llmS.apiUrl as string) ?? env.LLM_API_URL ?? '',
         apiKey: (llmS.apiKey as string) ?? env.LLM_API_KEY ?? '',
-        model: (llmS.model as string) ?? env.LLM_MODEL ?? 'gpt-4o-mini',
+        model: (llmS.model as string) ?? env.LLM_MODEL ?? 'deepseek-v4-flash',
+        visionModel: (llmS.visionModel as string) ?? env.LLM_VISION_MODEL ?? 'deepseek-v4-flash',
       }),
       webhookUrl: null,
     },
@@ -431,6 +436,17 @@ export async function resolveLlmConfig(companyId: string): Promise<LlmConfig | n
     };
   }
   return null;
+}
+
+export async function resolveLlmVisionConfig(companyId: string): Promise<LlmVisionConfig | null> {
+  const base = await resolveLlmConfig(companyId);
+  if (!base) return null;
+  const s = await readCompanySettings(companyId, 'LLM');
+  const visionModel =
+    s.visionModel && String(s.visionModel).trim()
+      ? String(s.visionModel)
+      : env.LLM_VISION_MODEL;
+  return { ...base, visionModel };
 }
 
 export async function resolveS3Config(companyId: string): Promise<S3Config | null> {

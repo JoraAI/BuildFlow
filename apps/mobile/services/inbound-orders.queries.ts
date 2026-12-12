@@ -13,6 +13,12 @@ export type InboundOrderStatus =
   | 'REJECTED'
   | 'FAILED';
 
+export type InboundCatalogCandidate = {
+  id: string;
+  name: string;
+  score: number;
+};
+
 export type InboundOrderLine = {
   description: string;
   sku?: string | null;
@@ -25,6 +31,17 @@ export type InboundOrderLine = {
   confidence?: number | null;
   unmatchedReason?: string | null;
   keep?: boolean;
+  catalogCandidates?: InboundCatalogCandidate[];
+  docQuantity?: number | null;
+  quantityMismatch?: boolean;
+  lineNotes?: string | null;
+};
+
+export type InboundExtractionMeta = {
+  method?: 'text' | 'vision' | 'vision+text';
+  visionModel?: string;
+  reconcileUsed?: boolean;
+  validationWarnings?: string[];
 };
 
 export type InboundOrderExtract = {
@@ -39,6 +56,7 @@ export type InboundOrderExtract = {
   notes?: string | null;
   confidence?: number;
   lines: InboundOrderLine[];
+  extractionMeta?: InboundExtractionMeta;
 };
 
 export type InboundOrderMessage = {
