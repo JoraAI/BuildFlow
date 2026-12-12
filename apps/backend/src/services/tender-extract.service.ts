@@ -11,6 +11,14 @@ const EXTRACTION_SYSTEM =
   'You are a document extraction engine for Indian business software. ' +
   'Return ONLY valid JSON matching the schema. No prose, markdown, or code fences.';
 
+function llmProviderExtras(apiUrl: string): Record<string, unknown> {
+  // DeepSeek defaults to thinking mode; JSON/vision extract needs final content in `message.content`.
+  if (apiUrl.includes('deepseek.com')) {
+    return { thinking: { type: 'disabled' } };
+  }
+  return {};
+}
+
 async function postChatCompletion(
   cfg: LlmConfig,
   model: string,
@@ -29,14 +37,18 @@ async function postChatCompletion(
         max_tokens: 4000,
         messages,
         response_format: { type: 'json_object' },
+        ...llmProviderExtras(cfg.apiUrl),
       }),
     });
     if (!res.ok) {
       logger.warn('LLM extraction call failed', { status: res.status, model });
       return null;
     }
-    const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    return data.choices?.[0]?.message?.content ?? null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+    };
+    const msg = data.choices?.[0]?.message;
+    return msg?.content?.trim() || msg?.reasoning_content?.trim() || null;
   } catch (err) {
     logger.warn('LLM extraction call error', { error: String(err), model });
     return null;

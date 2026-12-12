@@ -98,6 +98,7 @@ async function callLLMOnce(
       messages,
       temperature: 0.4,
       max_tokens: 900,
+      ...(cfg.apiUrl.includes('deepseek.com') ? { thinking: { type: 'disabled' } } : {}),
     };
     if (tools && tools.length > 0) {
       body.tools = tools;
