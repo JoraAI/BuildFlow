@@ -11,7 +11,7 @@ import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOv
 import { pickImage } from '@/utils/pick-image';
 import { ApiError } from '@/lib/api-client';
 import {
-  useResources,
+  useMaterials,
   useCreateResource,
   useUpdateResource,
   useDeleteResource,
@@ -127,7 +127,7 @@ export default function InventoryMaterialsScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const taxCode = getGstTaxCodeLabels(user?.inventoryVertical, user?.inventoryProfile);
-  const { data, isLoading, refetch } = useResources();
+  const { data, isLoading, refetch } = useMaterials({ limit: 500, type: 'MATERIAL' });
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;

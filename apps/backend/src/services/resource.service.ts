@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { recordAudit } from '../utils/audit';
 import { withCache, invalidateCache, invalidatePattern, cacheKeys, hashQuery } from '../utils/cache';
+import { cacheGet, cacheSet } from '../lib/redis';
 import {
   buildS3Key,
   getPresignedUploadUrl,
@@ -251,7 +252,22 @@ export async function listResources(companyId: string, query: ResourceQueryInput
   };
 
   if (cacheable) {
-    return withCache(key, RESOURCE_LIST_TTL, loader);
+    try {
+      const cached = await cacheGet<{ rows: Awaited<ReturnType<typeof loader>>['rows']; total: number; page: number; limit: number }>(key);
+      if (cached !== null && cached.total > 0) return cached;
+    } catch {
+      /* fail open */
+    }
+    const value = await loader();
+    // Do not cache empty lists — bulk seed / SQL inserts bypass cache invalidation.
+    if (value.total > 0) {
+      try {
+        await cacheSet(key, value, RESOURCE_LIST_TTL);
+      } catch {
+        /* fail open */
+      }
+    }
+    return value;
   }
   return loader();
 }
