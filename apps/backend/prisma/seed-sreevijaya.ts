@@ -87,19 +87,23 @@ async function snapshotProtected(): Promise<string> {
   return rows.map((r) => `${r.name}:${r.id}`).join('|');
 }
 
-async function applyStockIn(
+/** Set opening qty at a location only when that location has no on-hand yet (safe to re-run seed). */
+async function applyOpeningStockIfEmpty(
   locationId: string,
   referenceId: string,
   lines: Array<{ resourceId: string; quantity: number }>,
 ): Promise<void> {
   for (const line of lines) {
+    if (line.quantity <= 0) continue;
     const existing = await prisma.stockBalance.findUnique({
       where: { locationId_resourceId: { locationId, resourceId: line.resourceId } },
     });
+    if (existing && Number(existing.quantity) > 0) continue;
+
     if (existing) {
       await prisma.stockBalance.update({
         where: { id: existing.id },
-        data: { quantity: { increment: line.quantity } },
+        data: { quantity: line.quantity },
       });
     } else {
       await prisma.stockBalance.create({
@@ -118,6 +122,142 @@ async function applyStockIn(
       },
     });
   }
+}
+
+type SeedLocations = { mainLocId: string; yardLocId: string };
+
+async function ensureStoreProjectAndLocations(
+  companyId: string,
+  ownerId: string,
+  managerId?: string,
+): Promise<{ projectId: string; locations: SeedLocations }> {
+  const company = await prisma.company.findUniqueOrThrow({ where: { id: companyId } });
+
+  let project = company.defaultProjectId
+    ? await prisma.project.findFirst({ where: { id: company.defaultProjectId, companyId } })
+    : null;
+  if (!project) {
+    project = await prisma.project.findFirst({
+      where: { companyId, code: { in: ['SVS', 'STORE'] } },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+  if (!project) {
+    project = await prisma.project.create({
+      data: {
+        companyId,
+        name: 'Main Store',
+        code: 'SVS',
+        type: ProjectType.MINI,
+        status: ProjectStatus.IN_PROGRESS,
+        clientName: COMPANY_NAME,
+        budget: 0,
+        createdBy: ownerId,
+      },
+    });
+    await prisma.projectMember.create({
+      data: { projectId: project.id, userId: ownerId, role: Role.OWNER },
+    });
+    if (managerId) {
+      await prisma.projectMember.create({
+        data: { projectId: project.id, userId: managerId, role: Role.INVENTORY_MANAGER },
+      });
+    }
+  }
+
+  if (company.defaultProjectId !== project.id) {
+    await prisma.company.update({
+      where: { id: companyId },
+      data: { defaultProjectId: project.id },
+    });
+  }
+
+  const ensureLoc = async (name: string, code: string, isDefault: boolean, address: string) => {
+    let loc = await prisma.stockLocation.findFirst({
+      where: { companyId, projectId: project!.id, code },
+    });
+    if (!loc) {
+      loc = await prisma.stockLocation.create({
+        data: {
+          companyId,
+          projectId: project!.id,
+          name,
+          code,
+          isDefault,
+          address,
+        },
+      });
+    }
+    return loc.id;
+  };
+
+  const mainLocId = await ensureLoc('Main Godown', 'MAIN', true, company.address ?? 'Hyderabad, Telangana');
+  const yardLocId = await ensureLoc('Yard Stack', 'YARD', false, 'Open yard — Jeedimetla IE');
+
+  await prisma.stockLocation.updateMany({
+    where: { companyId, projectId: project.id, id: { not: mainLocId } },
+    data: { isDefault: false },
+  });
+  await prisma.stockLocation.update({ where: { id: mainLocId }, data: { isDefault: true } });
+
+  return { projectId: project.id, locations: { mainLocId, yardLocId } };
+}
+
+async function syncCatalogAndOpeningStock(companyId: string, locations: SeedLocations): Promise<number> {
+  const yardCategories = new Set(['TMT & reinforcement', 'MS sections', 'MS plates & sheets']);
+  let synced = 0;
+
+  for (const [i, item] of CATALOG.entries()) {
+    const distributorRate = Math.round(item.rate * 0.92 * 100) / 100;
+    let resource = await prisma.resource.findFirst({
+      where: { companyId, sku: item.sku },
+    });
+    if (!resource) {
+      resource = await prisma.resource.create({
+        data: {
+          companyId,
+          name: item.name,
+          type: ResourceType.MATERIAL,
+          unit: item.unit,
+          rate: item.rate,
+          costPrice: item.costPrice,
+          mrp: item.mrp,
+          avgCost: item.costPrice,
+          distributorRate,
+          customerRate: item.rate,
+          brandOrSpec: item.brandOrSpec,
+          hsnSacCode: item.hsn,
+          gstRate: item.gstRate,
+          category: item.category,
+          sku: item.sku,
+          itemCode: item.sku,
+          reorderPoint: item.reorderPoint,
+          trackingMode: ResourceTrackingMode.NONE,
+          lastRateUpdatedAt: new Date(),
+        },
+      });
+      synced += 1;
+    }
+
+    if (yardCategories.has(item.category)) {
+      const yardQty = Math.round(item.qty * 0.65);
+      const mainQty = item.qty - yardQty;
+      await applyOpeningStockIfEmpty(locations.yardLocId, `seed-SVS-yard-${i}`, [
+        { resourceId: resource.id, quantity: yardQty },
+      ]);
+      if (mainQty > 0) {
+        await applyOpeningStockIfEmpty(locations.mainLocId, `seed-SVS-main-${i}`, [
+          { resourceId: resource.id, quantity: mainQty },
+        ]);
+      }
+    } else {
+      await applyOpeningStockIfEmpty(locations.mainLocId, `seed-SVS-main-${i}`, [
+        { resourceId: resource.id, quantity: item.qty },
+      ]);
+    }
+  }
+
+  return synced;
 }
 
 /** Steel + hardware wholesaler catalog with GST HSN codes. */
@@ -488,10 +628,17 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
 
   if (byPhone || byEmail) {
     const user = byEmail ?? byPhone!;
+    const manager = await prisma.user.findFirst({
+      where: { companyId: user.companyId, email: MANAGER_EMAIL },
+    });
+    const gstinTaken = await prisma.company.findFirst({
+      where: { gstin: GSTIN, id: { not: user.companyId } },
+    });
     await prisma.company.update({
       where: { id: user.companyId },
       data: {
         name: COMPANY_NAME,
+        ...(gstinTaken ? {} : { gstin: GSTIN }),
         subscriptionPlan: 'INVENTORY',
         subscriptionStatus: 'ACTIVE',
         inventoryProfile: InventoryBusinessProfile.DISTRIBUTION,
@@ -509,9 +656,22 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
         isActive: true,
       },
     });
+    const { locations } = await ensureStoreProjectAndLocations(
+      user.companyId,
+      user.id,
+      manager?.id,
+    );
+    const created = await syncCatalogAndOpeningStock(user.companyId, locations);
+  const itemCount = await prisma.resource.count({
+      where: { companyId: user.companyId, type: ResourceType.MATERIAL },
+    });
     // eslint-disable-next-line no-console
     console.log(
-      `Updated existing owner to ${COMPANY_NAME} — ${OWNER_EMAIL} / ${OWNER_PHONE} (company ${user.companyId})`,
+      `Updated existing owner for ${COMPANY_NAME} — ${OWNER_EMAIL} / ${OWNER_PHONE} (company ${user.companyId})`,
+    );
+    // eslint-disable-next-line no-console
+    console.log(
+      `  Catalog sync: ${created} new SKU(s); ${itemCount} material line(s) on company. Opening stock applied where on-hand was zero.`,
     );
     return;
   }
@@ -611,67 +771,9 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
     },
   });
 
-  const mainLoc = await prisma.stockLocation.create({
-    data: {
-      companyId: company.id,
-      projectId: project.id,
-      name: 'Main Godown',
-      code: 'MAIN',
-      isDefault: true,
-      address: company.address,
-    },
-  });
-
-  const yardLoc = await prisma.stockLocation.create({
-    data: {
-      companyId: company.id,
-      projectId: project.id,
-      name: 'Yard Stack',
-      code: 'YARD',
-      isDefault: false,
-      address: 'Open yard — Jeedimetla IE',
-    },
-  });
-
-  for (const [i, item] of CATALOG.entries()) {
-    const distributorRate = Math.round(item.rate * 0.92 * 100) / 100;
-    const r = await prisma.resource.create({
-      data: {
-        companyId: company.id,
-        name: item.name,
-        type: ResourceType.MATERIAL,
-        unit: item.unit,
-        rate: item.rate,
-        costPrice: item.costPrice,
-        mrp: item.mrp,
-        avgCost: item.costPrice,
-        distributorRate,
-        customerRate: item.rate,
-        brandOrSpec: item.brandOrSpec,
-        hsnSacCode: item.hsn,
-        gstRate: item.gstRate,
-        category: item.category,
-        sku: item.sku,
-        itemCode: item.sku,
-        reorderPoint: item.reorderPoint,
-        trackingMode: ResourceTrackingMode.NONE,
-        lastRateUpdatedAt: new Date(),
-      },
-    });
-
-    // Heavy steel mostly in yard; hardware/cement in main godown.
-    const yardCategories = new Set(['TMT & reinforcement', 'MS sections', 'MS plates & sheets']);
-    if (yardCategories.has(item.category)) {
-      const yardQty = Math.round(item.qty * 0.65);
-      const mainQty = item.qty - yardQty;
-      await applyStockIn(yardLoc.id, `seed-SVS-yard-${i}`, [{ resourceId: r.id, quantity: yardQty }]);
-      if (mainQty > 0) {
-        await applyStockIn(mainLoc.id, `seed-SVS-main-${i}`, [{ resourceId: r.id, quantity: mainQty }]);
-      }
-    } else {
-      await applyStockIn(mainLoc.id, `seed-SVS-main-${i}`, [{ resourceId: r.id, quantity: item.qty }]);
-    }
-  }
+  const { locations } = await ensureStoreProjectAndLocations(company.id, owner.id, manager.id);
+  const created = await syncCatalogAndOpeningStock(company.id, locations);
+  void created;
 
   // Demo vendors + trade customers for wholesale flow.
   await prisma.vendor.createMany({

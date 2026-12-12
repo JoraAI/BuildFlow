@@ -28,6 +28,8 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 cd apps/backend && pnpm db:seed-sreevijaya
 ```
 
+Re-run is safe: if the owner already exists, the seed still creates **Main Store / godowns** (if missing), upserts the **24-SKU catalog**, and applies **opening stock** wherever on-hand is still zero.
+
 | Field | Value |
 |-------|--------|
 | Phone | `9900000020` / `+919900000020` |
