@@ -41,8 +41,12 @@ import type {
   PatchInboundOrderInput,
   EmailInboxSettingsInput,
 } from '@buildflow/shared';
+import type { CancelAdvanceOpts } from './sales-order.service';
 
 const MAX_TEXT_CHARS = 24_000;
+
+/** Cancelling a draft SO while rebuilding must not delete the linked PO inbox row. */
+const CANCEL_DRAFT_KEEP_INBOX: CancelAdvanceOpts = { removeLinkedInboundPo: false };
 
 type AttachmentMeta = {
   filename: string;
@@ -355,7 +359,9 @@ async function rebuildDraftSalesOrder(
   );
   if (kept.length === 0) {
     if (existingSalesOrderId) {
-      await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel').catch(() => undefined);
+      await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel', CANCEL_DRAFT_KEEP_INBOX).catch(
+        () => undefined,
+      );
     }
     return null;
   }
@@ -374,7 +380,9 @@ async function rebuildDraftSalesOrder(
   ].filter(Boolean);
 
   if (existingSalesOrderId) {
-    await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel').catch(() => undefined);
+    await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel', CANCEL_DRAFT_KEEP_INBOX).catch(
+      () => undefined,
+    );
   }
 
   const so = await createSalesOrder(
@@ -428,9 +436,14 @@ async function discardInboundForReingest(
       select: { status: true },
     });
     if (so?.status === 'DRAFT') {
-      await updateSalesOrderStatus(companyId, actorUserId, actorRole ?? 'OWNER', existing.salesOrderId, 'cancel').catch(
-        () => undefined,
-      );
+      await updateSalesOrderStatus(
+        companyId,
+        actorUserId,
+        actorRole ?? 'OWNER',
+        existing.salesOrderId,
+        'cancel',
+        CANCEL_DRAFT_KEEP_INBOX,
+      ).catch(() => undefined);
     }
   }
   await prisma.inboundOrderMessage.delete({ where: { id: existing.id } });
