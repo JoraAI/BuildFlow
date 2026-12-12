@@ -22,8 +22,10 @@ import {
 } from './inbound-catalog-match';
 import {
   chooseExtractionRoute,
+  collectVisionImages,
   extractionMethodFromRoute,
   isImageAttachment,
+  SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
 import { isMaskedSecret } from './integration.service';
@@ -417,7 +419,13 @@ export async function ingestInboundMessage(input: IngestInboundInput) {
       },
     },
   });
-  if (existing) return existing;
+  if (existing) {
+    if (existing.status === 'REJECTED' || existing.status === 'FAILED') {
+      await prisma.inboundOrderMessage.delete({ where: { id: existing.id } });
+    } else {
+      return existing;
+    }
+  }
 
   const attachments = input.attachments ?? [];
   const row = await prisma.inboundOrderMessage.create({
@@ -473,7 +481,24 @@ export async function processInboundMessage(
     }
 
     const attachments = opts?.attachmentsWithContent ?? [];
-    const { route, visionImages } = chooseExtractionRoute(attachments, text.trim().length);
+    let visionImages = collectVisionImages(attachments);
+    if (visionImages.length === 0) {
+      const { isPdfAttachment, pdfPagesToVisionImages, looksLikePdfBinaryText } = await import(
+        './pdf-inbound.util'
+      );
+      for (const att of attachments) {
+        if (!att.base64 || !isPdfAttachment(att)) continue;
+        const sparseText = text.trim().length < SPARSE_TEXT_CHARS || looksLikePdfBinaryText(text);
+        if (sparseText) {
+          visionImages = await pdfPagesToVisionImages(att.base64);
+        }
+        break;
+      }
+    }
+    let route = chooseExtractionRoute(attachments, text.trim().length).route;
+    if (visionImages.length > 0 && (route === 'text' || text.trim().length < SPARSE_TEXT_CHARS)) {
+      route = 'vision';
+    }
     const supplementalText = text.trim();
     let extractionMethod = extractionMethodFromRoute(route, route === 'vision' && supplementalText.length > 0);
     let visionModel: string | undefined;

@@ -6,7 +6,7 @@ import { Prisma, Resource } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { recordAudit } from '../utils/audit';
-import { withCache, invalidateCache, invalidatePattern, cacheKeys, hashQuery } from '../utils/cache';
+import { invalidateCache, invalidatePattern, cacheKeys, hashQuery } from '../utils/cache';
 import { cacheGet, cacheSet } from '../lib/redis';
 import {
   buildS3Key,

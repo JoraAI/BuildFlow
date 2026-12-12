@@ -6,6 +6,7 @@ import {
   collectVisionImages,
   isImageAttachment,
 } from '../../services/inbound-po-routing';
+import { looksLikePdfBinaryText } from '../../services/pdf-inbound.util';
 import {
   matchLineToCatalogTopK,
   rankCatalogCandidates,
@@ -72,6 +73,11 @@ describe('inbound-po-routing', () => {
   it('detects image attachments by filename', () => {
     expect(isImageAttachment({ filename: 'scan.PNG', contentType: 'application/octet-stream' })).toBe(true);
     expect(collectVisionImages([{ filename: 'po.webp', contentType: 'image/webp', base64: 'x' }])).toHaveLength(1);
+  });
+
+  it('flags raw PDF bytes masquerading as extracted text', () => {
+    expect(looksLikePdfBinaryText('%PDF-1.4\n% ReportLab')).toBe(true);
+    expect(looksLikePdfBinaryText('Customer PO\nLine 1 qty 5')).toBe(false);
   });
 });
 

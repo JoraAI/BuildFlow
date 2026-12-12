@@ -370,13 +370,18 @@ function ReviewModal({
               </Card>
             );
             })}
-            {message.rawText ? (
+            {message.rawText && !message.rawText.trimStart().startsWith('%PDF-') ? (
               <View className="mt-2 mb-4">
                 <Text className="text-xs font-semibold text-muted mb-1">Source text</Text>
                 <Text className="text-xs text-muted" numberOfLines={8}>
                   {message.rawText}
                 </Text>
               </View>
+            ) : message.rawText?.trimStart().startsWith('%PDF-') ? (
+              <Text className="text-xs text-muted mt-2 mb-4">
+                Could not show readable text from this PDF. Re-upload after the server update, or use Excel / a photo
+                of the PO.
+              </Text>
             ) : null}
             {editable ? (
               <View className="gap-2 mt-2">

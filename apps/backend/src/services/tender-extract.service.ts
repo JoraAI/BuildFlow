@@ -93,16 +93,18 @@ export async function extractText(
     }
   }
 
-  if (contentType.includes('pdf') || contentType.includes('octet-stream') || lowerName.endsWith('.pdf')) {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const pdfParseModule = require('pdf-parse') as (buf: Buffer) => Promise<{ text?: string }>;
-      const data = await pdfParseModule(buf);
-      const text = data.text ?? '';
-      if (text.trim()) return text;
-    } catch (err) {
-      logger.debug('pdf-parse failed', { error: String(err), filename });
-    }
+  const looksPdf =
+    contentType.includes('pdf') || lowerName.endsWith('.pdf') || buf.subarray(0, 5).toString() === '%PDF-';
+  if (looksPdf) {
+    const { extractPdfTextFromBase64 } = await import('./pdf-inbound.util');
+    const text = await extractPdfTextFromBase64(buf.toString('base64'));
+    if (text.trim()) return text;
+    return '';
+  }
+
+  if (contentType.includes('octet-stream') && !looksExcel) {
+    // Unknown binary — do not decode as UTF-8 (PDFs often mislabeled as octet-stream).
+    return '';
   }
 
   // Last-chance Excel if MIME was wrong but PDF returned nothing
@@ -125,7 +127,10 @@ export async function extractText(
     logger.debug('Excel fallback parse failed', { error: String(err), filename });
   }
 
-  return buf.toString('utf8');
+  if (contentType.startsWith('text/') || lowerName.endsWith('.txt') || lowerName.endsWith('.csv')) {
+    return buf.toString('utf8');
+  }
+  return '';
 }
 
 export async function callLlmForExtraction(
