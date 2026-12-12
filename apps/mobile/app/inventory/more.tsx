@@ -11,8 +11,9 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   INVENTORY_ACCENT,
   INVENTORY_ACCENT_SOFT,
-  INVENTORY_SECONDARY_NAV,
+  inventorySecondaryNavItems,
 } from '@/components/navigation/InventoryTabBar';
+import { useInboundPoInboxCounts } from '@/hooks/useInboundPoInboxCounts';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { getInventoryLabel, getInventoryLabelMode } from '@buildflow/shared';
 import { useAuthStore } from '@/stores/auth.store';
@@ -38,6 +39,8 @@ export default function InventoryMoreScreen() {
   const { isPhone, isDesktop } = useViewport();
   const isManufacturer = useManufacturerVertical();
   const user = useAuthStore((s) => s.user);
+  const secondaryNav = inventorySecondaryNavItems();
+  const { needsCheck } = useInboundPoInboxCounts();
   const itemsLabel = getInventoryLabel(
     'item_plural',
     getInventoryLabelMode(user?.inventoryProfile ?? null),
@@ -86,11 +89,12 @@ export default function InventoryMoreScreen() {
       </View>
 
       <View className="rounded-2xl border border-border bg-card overflow-hidden">
-        {INVENTORY_SECONDARY_NAV.map((item, i) => {
+        {secondaryNav.map((item, i) => {
           const subtitle =
             item.key === 'settings'
               ? `Business profile, ${itemsLabel.toLowerCase()}, users`
               : (SUBTITLES[item.key] ?? '');
+          const inboxBadge = item.key === 'inbound' && needsCheck > 0 ? needsCheck : 0;
           return (
             <Pressable
               key={item.key}
@@ -113,7 +117,15 @@ export default function InventoryMoreScreen() {
                   </Text>
                 ) : null}
               </View>
-              <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+              {inboxBadge > 0 ? (
+                <View className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-amber-500 items-center justify-center">
+                  <Text className="text-[11px] font-bold text-white">
+                    {inboxBadge > 9 ? '9+' : inboxBadge}
+                  </Text>
+                </View>
+              ) : (
+                <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
+              )}
             </Pressable>
           );
         })}

@@ -203,6 +203,14 @@ export const translations: TranslationDict = {
     es: 'Cotizaciones',
     fr: 'Devis',
   },
+  'inventory.tab.inbound': {
+    en: 'PO inbox',
+    hi: 'PO इनबॉक्स',
+  },
+  'inventory.tab.inboundShort': {
+    en: 'Inbox',
+    hi: 'इनबॉक्स',
+  },
   'inventory.tab.sales': {
     en: 'Sales',
     hi: 'बिक्री',

@@ -29,7 +29,7 @@ Confirm → Sales Order CONFIRMED
 
 UI entry points:
 
-- **More → PO inbox** — WhatsApp/email ingest, manual upload, map catalog, confirm → sales order
+- **PO inbox** — bottom tab (enterprise IM) or **More → PO inbox**; WhatsApp/email ingest, manual upload, map catalog, confirm → sales order
 - **Sales** (Orders tab) — **Customer POs** card links to inbox; confirmed orders list here
 - **Settings → Customer PO channels** — WhatsApp + email only
 
