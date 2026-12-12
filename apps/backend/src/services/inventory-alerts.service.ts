@@ -65,6 +65,60 @@ export async function notifyLowStock(
 }
 
 /** PO-rate anomaly alert - fires when a PO line is above WAC/last-buy band. */
+/** After dispatch when the sales order still has open line qty (or just completed). */
+export async function notifySalesOrderDispatchProgress(
+  companyId: string,
+  salesOrderId: string,
+): Promise<void> {
+  try {
+    if (!(await isInventoryTenant(companyId))) return;
+    const so = await prisma.salesOrder.findFirst({
+      where: { id: salesOrderId, companyId },
+      select: {
+        id: true,
+        soNumber: true,
+        status: true,
+        lines: { select: { quantity: true, deliveredQty: true } },
+      },
+    });
+    if (!so) return;
+    const recipients = await inventoryAlertRecipients(companyId);
+    if (recipients.length === 0) return;
+
+    const openLines = so.lines.filter(
+      (l) => Number(l.deliveredQty) < Number(l.quantity) - 0.0001,
+    );
+    const anyShipped = so.lines.some((l) => Number(l.deliveredQty) > 0.0001);
+
+    if (so.status === 'DELIVERED') {
+      await notifyMany(recipients, {
+        companyId,
+        title: `Order fully shipped: ${so.soNumber}`,
+        body: `All lines on ${so.soNumber} have been dispatched.`,
+        type: 'SALES_ORDER_FULLY_DELIVERED',
+        referenceId: salesOrderId,
+      });
+      return;
+    }
+
+    if (anyShipped && openLines.length > 0) {
+      await notifyMany(recipients, {
+        companyId,
+        title: `Partial dispatch: ${so.soNumber}`,
+        body: `${so.soNumber} partially shipped · ${openLines.length} line${openLines.length === 1 ? '' : 's'} still open.`,
+        type: 'SALES_ORDER_PARTIAL_DISPATCH',
+        referenceId: salesOrderId,
+      });
+    }
+  } catch (err) {
+    logger.warn('notifySalesOrderDispatchProgress failed (non-fatal)', {
+      error: String(err),
+      companyId,
+      salesOrderId,
+    });
+  }
+}
+
 export async function notifyPoRateAnomaly(
   companyId: string,
   opts: {

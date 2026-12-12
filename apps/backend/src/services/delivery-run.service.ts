@@ -9,7 +9,7 @@ import { getDefaultProjectId } from './module-gate.service';
 import { nextSequentialNumber, nextSequentialNumberTx } from '../lib/id-generator';
 import { getOrCreateProjectStockLocation } from './procurement.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
-import { notifyLowStock } from './inventory-alerts.service';
+import { notifyLowStock, notifySalesOrderDispatchProgress } from './inventory-alerts.service';
 import type { CreateDeliveryRunInput, UpdateDeliveryRunInput } from '@buildflow/shared';
 
 async function resolveProject(companyId: string, userId: string, role: string) {
@@ -480,6 +480,11 @@ export async function dispatchDeliveryRun(
     );
   } catch {
     /* non-fatal */
+  }
+
+  const affectedSoIds = [...new Set(run.lines.map((l) => l.salesOrderId))];
+  for (const soId of affectedSoIds) {
+    void notifySalesOrderDispatchProgress(companyId, soId);
   }
 
   return updated;

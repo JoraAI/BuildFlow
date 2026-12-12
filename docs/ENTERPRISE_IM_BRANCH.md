@@ -121,12 +121,13 @@ Do **not** cherry-pick migration folders from `main`. Port schema changes as **n
 
 See **[INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md)** for Gmail IMAP, WhatsApp linked-device setup, LLM env, review flow, and troubleshooting.
 
-## Dispatch runs (multi-batch / multi-customer / multi-vehicle)
+## Dispatch-first fulfillment (partial batches)
 
-Customer POs are **Sales Orders**. Stock can ship in waves:
+Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatch & challans**:
 
-- **Partial qty** per line (e.g. 5 of 20 now, rest later when stock arrives from manufacturer).
-- **Multiple orders / customers** on one **Dispatch run** (Sales → Dispatch runs).
-- **Multiple vehicles** on the same run — assign each line to Truck 1 / Truck 2, etc.
-- On dispatch, the system stock-OUTs once and creates **delivery challans per customer × vehicle** for paperwork.
-- Undelivered remainder stays on the SO for a later run. Single-SO challans still work for simple ship.
+- **Ready to ship** lists open line qty on confirmed orders; **Dispatch** picks partial qty and moves stock OUT in one step (creates + dispatches challan(s)).
+- **Sales orders** show shipped/ordered per line, a **Partial** badge when applicable, and a shipment history of challans.
+- **Challan history** on the same tab is the audit trail (`dispatched_at`, line qty); partial progress is also on `sales_order_lines.delivered_qty`.
+- **Multi-order / multi-vehicle** trips: optional **Trip / multiple vehicles** in the dispatch sheet (backend delivery run; no separate “runs” tab).
+- In-app notifications: `SALES_ORDER_PARTIAL_DISPATCH` / `SALES_ORDER_FULLY_DELIVERED` for owners and inventory managers.
+- **Draft challan only** remains available for paperwork before stock move.

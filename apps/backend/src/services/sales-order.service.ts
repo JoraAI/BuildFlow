@@ -22,7 +22,7 @@ import {
   backfillStockIssueSalesOrders,
   recalculateDraftInvoiceTotals,
 } from './invoice.service';
-import { notifyLowStock } from './inventory-alerts.service';
+import { notifyLowStock, notifySalesOrderDispatchProgress } from './inventory-alerts.service';
 import { resolveEffectiveRates } from './price-list.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
@@ -430,6 +430,12 @@ export async function dispatchDeliveryChallan(
     ).catch((err) => logger.warn('Low-stock notify failed (non-fatal)', { error: String(err) }));
   } catch (err) {
     logger.warn('Dispatch low-stock check failed (non-fatal)', { error: String(err), dcId });
+  }
+
+  if (updated.salesOrderId) {
+    void notifySalesOrderDispatchProgress(companyId, updated.salesOrderId).catch((err) =>
+      logger.warn('Partial dispatch notify failed (non-fatal)', { error: String(err), dcId }),
+    );
   }
 
   // Same as stock issue: goods left the warehouse, so create a draft invoice.

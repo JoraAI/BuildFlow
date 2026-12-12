@@ -242,7 +242,11 @@ export function useDeliveryChallans() {
 export function useCreateDeliveryChallan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { salesOrderId: string; notes?: string }) =>
+    mutationFn: (input: {
+      salesOrderId: string;
+      notes?: string;
+      lines?: Array<{ salesOrderLineId: string; quantity: number; batchCode?: string }>;
+    }) =>
       apiFetch<DeliveryChallan>('/inventory/transactions/delivery-challans', {
         method: 'POST',
         body: JSON.stringify(input),
