@@ -62,6 +62,15 @@ describe('inbound-po-routing', () => {
     expect(visionImages).toHaveLength(1);
   });
 
+  it('routes to vision for image upload even when OCR text is empty', () => {
+    const { route, visionImages } = chooseExtractionRoute(
+      [{ filename: 'po.png', contentType: 'image/png', base64: 'abc123' }],
+      0,
+    );
+    expect(route).toBe('vision');
+    expect(visionImages).toHaveLength(1);
+  });
+
   it('routes to text for long body text without images', () => {
     const { route } = chooseExtractionRoute(
       [{ filename: 'note.txt', contentType: 'text/plain', base64: 'eHk=' }],

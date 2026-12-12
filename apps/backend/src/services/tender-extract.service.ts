@@ -68,7 +68,9 @@ export async function extractText(
     contentType.includes('sheet') ||
     lowerName.endsWith('.xlsx') ||
     lowerName.endsWith('.xls') ||
-    lowerName.endsWith('.xlsm');
+    lowerName.endsWith('.xlsm') ||
+    (contentType.includes('octet-stream') &&
+      (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xlsm')));
 
   // Prefer Excel when the filename/MIME says so — mobile often sends
   // application/octet-stream for .xlsx, which would otherwise hit pdf-parse first.

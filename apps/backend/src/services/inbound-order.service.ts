@@ -409,6 +409,27 @@ export type IngestInboundInput = {
   actorRole?: string;
 };
 
+/** Drop a prior ingest so the same idempotency key can be processed again (manual uploads). */
+async function discardInboundForReingest(
+  existing: { id: string; salesOrderId: string | null },
+  companyId: string,
+  actorUserId?: string,
+  actorRole?: string,
+): Promise<void> {
+  if (existing.salesOrderId && actorUserId) {
+    const so = await prisma.salesOrder.findFirst({
+      where: { id: existing.salesOrderId, companyId },
+      select: { status: true },
+    });
+    if (so?.status === 'DRAFT') {
+      await updateSalesOrderStatus(companyId, actorUserId, actorRole ?? 'OWNER', existing.salesOrderId, 'cancel').catch(
+        () => undefined,
+      );
+    }
+  }
+  await prisma.inboundOrderMessage.delete({ where: { id: existing.id } });
+}
+
 export async function ingestInboundMessage(input: IngestInboundInput) {
   const existing = await prisma.inboundOrderMessage.findUnique({
     where: {
@@ -420,8 +441,10 @@ export async function ingestInboundMessage(input: IngestInboundInput) {
     },
   });
   if (existing) {
-    if (existing.status === 'REJECTED' || existing.status === 'FAILED') {
-      await prisma.inboundOrderMessage.delete({ where: { id: existing.id } });
+    if (input.channel === 'UPLOAD') {
+      await discardInboundForReingest(existing, input.companyId, input.actorUserId, input.actorRole);
+    } else if (existing.status === 'REJECTED' || existing.status === 'FAILED') {
+      await discardInboundForReingest(existing, input.companyId, input.actorUserId, input.actorRole);
     } else {
       return existing;
     }
@@ -469,18 +492,8 @@ export async function processInboundMessage(
   });
 
   try {
-    const text = await textFromAttachments(opts?.attachmentsWithContent ?? [], msg.rawText);
-    if (!text.trim()) {
-      return prisma.inboundOrderMessage.update({
-        where: { id },
-        data: {
-          status: 'FAILED',
-          errorNotes: 'No extractable text found in message or attachments.',
-        },
-      });
-    }
-
     const attachments = opts?.attachmentsWithContent ?? [];
+    const text = await textFromAttachments(attachments, msg.rawText);
     let visionImages = collectVisionImages(attachments);
     if (visionImages.length === 0) {
       const { isPdfAttachment, pdfPagesToVisionImages, looksLikePdfBinaryText } = await import(
@@ -495,6 +508,17 @@ export async function processInboundMessage(
         break;
       }
     }
+    if (!text.trim() && visionImages.length === 0) {
+      return prisma.inboundOrderMessage.update({
+        where: { id },
+        data: {
+          status: 'FAILED',
+          errorNotes: 'No extractable text or image found in this file.',
+          rawText: null,
+        },
+      });
+    }
+
     let route = chooseExtractionRoute(attachments, text.trim().length).route;
     if (visionImages.length > 0 && (route === 'text' || text.trim().length < SPARSE_TEXT_CHARS)) {
       route = 'vision';

@@ -14,10 +14,12 @@ export function readInboundPoFileAsBase64(asset: { uri: string; name?: string; m
         reader.onloadend = () => {
           const str = reader.result as string;
           const comma = str.indexOf(',');
+          const filename = asset.name || 'po-upload.bin';
+          const mime = asset.mimeType || guessMimeFromFilename(filename);
           resolve({
             fileContent: comma >= 0 ? str.slice(comma + 1) : str,
-            filename: asset.name || 'po.pdf',
-            contentType: asset.mimeType || 'application/pdf',
+            filename,
+            contentType: mime,
           });
         };
         reader.onerror = reject;
@@ -30,6 +32,19 @@ export function readInboundPoFileAsBase64(asset: { uri: string; name?: string; m
 }
 
 /** Document picker types aligned with backend extractText (PDF, images, Excel, CSV, text). */
+function guessMimeFromFilename(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if (lower.endsWith('.xlsm')) return 'application/vnd.ms-excel.sheet.macroEnabled.12';
+  if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'application/octet-stream';
+}
+
 export const INBOUND_PO_UPLOAD_MIME_TYPES = [
   'application/pdf',
   'image/*',

@@ -21,6 +21,7 @@
     "db:seed-iron-general": "tsx prisma/seed-iron-general.ts",
     "db:seed-sreevijaya": "tsx prisma/seed-sreevijaya.ts",
     "db:extend-trial": "tsx prisma/extend-company-trial.ts",
+    "db:clean-po-inbox": "tsx prisma/clean-po-inbox.ts",
     "db:studio": "prisma studio",
     "db:reset": "prisma migrate reset --force",
     "db:test:reset": "prisma migrate reset --force",
