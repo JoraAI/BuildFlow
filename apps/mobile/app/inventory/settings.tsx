@@ -1335,21 +1335,14 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       <BusyOverlay visible={busy} />
       <Text className="text-base font-bold text-text mb-1">Customer PO channels</Text>
       <Text className="text-xs text-muted mb-3">
-        Auto-import POs from WhatsApp or email. Upload and catalog checks are on Sales; the inbox is under
-        More → PO inbox.
+        WhatsApp and email POs flow into PO inbox with uploads. Map catalog lines there, then confirm as sales
+        orders.
       </Text>
       <Button
         label="Open PO inbox"
         variant="secondary"
         size="sm"
         onPress={() => router.push('/inventory/inbound-orders' as never)}
-      />
-      <View className="h-2" />
-      <Button
-        label="Upload on Sales"
-        variant="secondary"
-        size="sm"
-        onPress={() => router.push('/inventory/sales' as never)}
       />
 
       <View className="h-4" />

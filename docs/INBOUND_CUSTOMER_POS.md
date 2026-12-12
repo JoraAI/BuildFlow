@@ -23,15 +23,15 @@ Confirm → Sales Order CONFIRMED
 
 | Channel | Mechanism |
 |---------|-----------|
-| **Upload** | **Sales** → **Orders** → **Customer POs** card → **Upload PO** / **Photo**, or **More → PO inbox** |
+| **Upload** | **More → PO inbox** → **Upload file** (PDF, image, Excel, CSV, text) |
 | **Gmail / email** | IMAP poll every ~60s |
 | **WhatsApp** | Linked-device bridge (Baileys) on a **normal** WhatsApp account — **not** Twilio / Meta Cloud API |
 
 UI entry points:
 
-- **More → PO inbox** — list, upload, map catalog, confirm as sales order
-- **Sales** (Orders tab) — **Customer POs** card: upload / photo + link to inbox
-- **Settings → Customer PO channels** — WhatsApp + email only (upload on Sales)
+- **More → PO inbox** — WhatsApp/email ingest, manual upload, map catalog, confirm → sales order
+- **Sales** (Orders tab) — **Customer POs** card links to inbox; confirmed orders list here
+- **Settings → Customer PO channels** — WhatsApp + email only
 
 API base: `/api/inventory/inbound-orders` (auth + inventory plan required).
 
@@ -107,7 +107,7 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 - Against Meta’s Terms of Service; account restriction / disconnect is possible.
 - Session can expire; reconnect via QR when status is not `CONNECTED`.
 - v1 processes **1:1 chats** only (group chats ignored).
-- Keep **Upload PO** as the reliable fallback.
+- Keep **Upload file** in PO inbox as the reliable fallback (PDF, image, or Excel).
 
 ### Steps
 
@@ -125,7 +125,7 @@ To unlink: **Disconnect** in Settings (clears the linked session).
 
 ## Check and confirm
 
-1. Open **More → PO inbox** (or **Settings → Open PO inbox**, or **Sales → Check PO inbox**).
+1. Open **More → PO inbox** (or **Settings → Open PO inbox**, or **Sales → Open PO inbox**).
 2. Open an item showing **Check items** (UI for `NEEDS_REVIEW`) or **Needs attention** (`FAILED`).
 3. Check customer name; for each line, pick the catalog item if unmatched (or Drop the line).
 4. **Confirm as sales order** → confirms the draft sales order.  

@@ -59,7 +59,7 @@ export default function InboundOrdersScreen() {
     if (row.status === 'NEEDS_REVIEW' || row.status === 'FAILED') setReview(row);
   };
 
-  const { pickUpload, pickPhoto, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
+  const { pickUpload, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
 
   useEffect(() => {
     if (!reviewId || review) return;
@@ -80,7 +80,12 @@ export default function InboundOrdersScreen() {
             {INBOUND_INBOX_SUBTITLE}
           </Text>
         </View>
-        <InboundPoUploadButtons pickUpload={pickUpload} pickPhoto={pickPhoto} />
+        <View className="items-end">
+          <InboundPoUploadButtons onUpload={pickUpload} label="Upload file" />
+          <Text className="text-[10px] text-muted mt-1 text-right max-w-[140px]">
+            PDF · image · Excel · CSV
+          </Text>
+        </View>
       </View>
 
       {list.isLoading ? (
@@ -88,7 +93,7 @@ export default function InboundOrdersScreen() {
       ) : rows.length === 0 ? (
         <EmptyState
           title="PO inbox is empty"
-          description="Upload from Sales, or connect WhatsApp / email in Settings. New POs appear here for a quick catalog check before they become confirmed sales orders."
+          description="Upload a PDF, image, or Excel PO here, or connect WhatsApp / email in Settings. After you check catalog lines and confirm, the order moves to Sales."
         />
       ) : (
         <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 48 }}>

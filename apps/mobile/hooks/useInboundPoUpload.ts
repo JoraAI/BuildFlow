@@ -3,7 +3,6 @@
  */
 import { useUploadInboundOrder, type InboundOrderMessage } from '@/services/inbound-orders.queries';
 import { useBusy, toast } from '@/components/ui';
-import { pickImage } from '@/utils/pick-image';
 
 export function readInboundPoFileAsBase64(asset: { uri: string; name?: string; mimeType?: string }) {
   return new Promise<{ fileContent: string; filename: string; contentType: string }>((resolve, reject) => {
@@ -29,6 +28,17 @@ export function readInboundPoFileAsBase64(asset: { uri: string; name?: string; m
     })();
   });
 }
+
+/** Document picker types aligned with backend extractText (PDF, images, Excel, CSV, text). */
+export const INBOUND_PO_UPLOAD_MIME_TYPES = [
+  'application/pdf',
+  'image/*',
+  'text/*',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-excel.sheet.macroEnabled.12',
+] as const;
 
 type UseInboundPoUploadOptions = {
   onUploaded?: (row: InboundOrderMessage) => void;
@@ -59,7 +69,7 @@ export function useInboundPoUpload(options?: UseInboundPoUploadOptions) {
       const { getDocumentAsync } = require('expo-document-picker');
       const result = await getDocumentAsync({
         multiple: false,
-        type: ['application/pdf', 'image/*', 'text/*'],
+        type: [...INBOUND_PO_UPLOAD_MIME_TYPES],
       });
       if (result.canceled || !result.assets?.length) return;
       await uploadAsset(result.assets[0]);
@@ -68,16 +78,5 @@ export function useInboundPoUpload(options?: UseInboundPoUploadOptions) {
     }
   };
 
-  const pickPhoto = async () => {
-    const result = await pickImage({ fromCamera: true, quality: 0.85 });
-    if (result.canceled || !result.assets?.[0]) return;
-    const a = result.assets[0];
-    await uploadAsset({
-      uri: a.uri,
-      name: a.fileName ?? 'po.jpg',
-      mimeType: a.mimeType ?? 'image/jpeg',
-    });
-  };
-
-  return { pickUpload, pickPhoto, busy, uploadBusy: upload.isPending };
+  return { pickUpload, busy, uploadBusy: upload.isPending };
 }

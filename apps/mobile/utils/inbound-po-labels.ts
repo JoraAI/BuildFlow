@@ -5,7 +5,7 @@ import type { InboundOrderChannel, InboundOrderStatus } from '@/services/inbound
 
 export const INBOUND_INBOX_TITLE = 'Customer PO inbox';
 export const INBOUND_INBOX_SUBTITLE =
-  'We read POs from photos, PDFs, WhatsApp, and email. Check lines against your item master, then confirm as a sales order.';
+  'WhatsApp, email, and uploads arrive here. We read PDFs, images, and Excel; you map lines to the item master, then confirm → Sales orders.';
 
 export function inboundChannelLabel(channel: InboundOrderChannel | string): string {
   switch (channel) {
