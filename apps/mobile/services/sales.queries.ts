@@ -24,6 +24,7 @@ export interface SalesOrder {
   soNumber: string;
   customerId?: string | null;
   customerName: string;
+  source?: 'MANUAL' | 'B2B_APP' | 'WHATSAPP' | 'EMAIL' | 'UPLOAD' | string;
   status: 'DRAFT' | 'CONFIRMED' | 'DELIVERED' | 'INVOICED' | 'CANCELLED';
   orderDate: string;
   expectedDelivery?: string | null;

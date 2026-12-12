@@ -1333,20 +1333,20 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
   return (
     <Card className="p-5 mb-4">
       <BusyOverlay visible={busy} />
-      <Text className="text-base font-bold text-text mb-1">Incoming customer POs</Text>
+      <Text className="text-base font-bold text-text mb-1">Customer PO channels</Text>
       <Text className="text-xs text-muted mb-3">
-        Connect WhatsApp or email to ingest customer POs automatically. Upload and review are under
-        Sales or More → Incoming POs.
+        Auto-import POs from WhatsApp or email. Upload and catalog checks are on Sales; the inbox is under
+        More → PO inbox.
       </Text>
       <Button
-        label="Open incoming orders"
+        label="Open PO inbox"
         variant="secondary"
         size="sm"
         onPress={() => router.push('/inventory/inbound-orders' as never)}
       />
       <View className="h-2" />
       <Button
-        label="Go to Sales to upload"
+        label="Upload on Sales"
         variant="secondary"
         size="sm"
         onPress={() => router.push('/inventory/sales' as never)}
@@ -1369,7 +1369,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       ) : null}
       {wa.data?.status === 'CONNECTED' ? (
         <Text className="text-[11px] text-muted mb-2">
-          Linked. Incoming PO chats to this number will be drafted for review.
+          Linked. Customer PO chats to this number appear in the PO inbox for a catalog check.
         </Text>
       ) : null}
       {wa.data?.qr && wa.data?.status !== 'CONNECTED' ? (

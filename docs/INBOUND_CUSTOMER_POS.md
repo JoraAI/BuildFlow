@@ -1,6 +1,6 @@
-# Incoming customer POs — WhatsApp, Gmail, and upload
+# Customer PO inbox — WhatsApp, Gmail, and upload
 
-Enterprise IM (`enterprise/im-sreevijayasales`): customers send purchase orders by WhatsApp or email; BuildFlow extracts them with an LLM, matches catalog items, and creates a **Sales Order draft**. A human reviews and confirms before the order is live.
+Enterprise IM (`enterprise/im-sreevijayasales`): customers send purchase orders by WhatsApp or email; BuildFlow extracts them with an LLM, matches catalog items, and creates a **Sales Order draft**. Someone checks lines against the item master in **PO inbox** and confirms before the order is live (we never auto-confirm).
 
 Never auto-confirmed.
 
@@ -15,7 +15,7 @@ LLM extract + catalog match
         ↓
 Sales Order DRAFT  (source WHATSAPP | EMAIL | UPLOAD)
         ↓
-Human review (Incoming POs)
+Catalog check (PO inbox)
         ↓
 Confirm → Sales Order CONFIRMED
    or Discard → REJECTED
@@ -23,15 +23,15 @@ Confirm → Sales Order CONFIRMED
 
 | Channel | Mechanism |
 |---------|-----------|
-| **Upload** | **Sales** → **Orders** tab → **Customer purchase orders** card → **Upload PO** / **Photo**, or More → Incoming POs |
+| **Upload** | **Sales** → **Orders** → **Customer POs** card → **Upload PO** / **Photo**, or **More → PO inbox** |
 | **Gmail / email** | IMAP poll every ~60s |
 | **WhatsApp** | Linked-device bridge (Baileys) on a **normal** WhatsApp account — **not** Twilio / Meta Cloud API |
 
 UI entry points:
 
-- **More → Incoming POs** — list, upload, review, confirm
-- **Sales** (Orders tab) — **Customer purchase orders** card: upload / photo
-- **Settings → Incoming customer POs** — WhatsApp + email inbox only
+- **More → PO inbox** — list, upload, map catalog, confirm as sales order
+- **Sales** (Orders tab) — **Customer POs** card: upload / photo + link to inbox
+- **Settings → Customer PO channels** — WhatsApp + email only (upload on Sales)
 
 API base: `/api/inventory/inbound-orders` (auth + inventory plan required).
 
@@ -76,7 +76,7 @@ Use a dedicated inbox when possible (e.g. `orders@…` forwarded to Gmail, or a 
 
 ### 2. BuildFlow Settings
 
-Sign in as **OWNER** → Inventory → **Settings** → **Incoming customer POs** → **Order email (IMAP)**:
+Sign in as **OWNER** → Inventory → **Settings** → **Customer PO channels** → **Order email (IMAP)**:
 
 | Field | Value |
 |-------|--------|
@@ -111,27 +111,28 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 
 ### Steps
 
-1. Sign in as **OWNER** → **Settings** → **Incoming customer POs** → **WhatsApp**.
+1. Sign in as **OWNER** → **Settings** → **Customer PO channels** → **WhatsApp**.
 2. Click **Connect / show QR**.
 3. On the phone: WhatsApp → **Linked devices** → **Link a device** → scan the **QR image** shown in BuildFlow Settings.
 4. Wait until status is **CONNECTED** (phone number may appear). If the QR expires, tap **Connect / show QR** again.
 5. Customers send PO text, photos, or PDF documents in a direct chat to that WhatsApp number.
 
-Messages that look like orders (keywords / media) are downloaded, OCR’d if needed, extracted, and appear under **Incoming POs**.
+Messages that look like orders (keywords / media) are downloaded, OCR’d if needed, extracted, and appear in **PO inbox**.
 
 To unlink: **Disconnect** in Settings (clears the linked session).
 
 ---
 
-## Review and confirm
+## Check and confirm
 
-1. Open **More → Incoming POs** (or Settings → **Open incoming orders**).
-2. Open an item with status **NEEDS_REVIEW** (or **FAILED** to fix mapping after a partial extract).
+1. Open **More → PO inbox** (or **Settings → Open PO inbox**, or **Sales → Check PO inbox**).
+2. Open an item showing **Check items** (UI for `NEEDS_REVIEW`) or **Needs attention** (`FAILED`).
 3. Check customer name; for each line, pick the catalog item if unmatched (or Drop the line).
-4. **Confirm sales order** → creates/updates the draft and sets it to **CONFIRMED**.  
-   **Discard** → rejects the inbound item and cancels any draft SO.
+4. **Confirm as sales order** → confirms the draft sales order.  
+   **Ignore this PO** → rejects the inbound item and cancels any draft SO.
 
-Statuses: `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJECTED` | `FAILED`.
+Statuses (API): `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJECTED` | `FAILED`.  
+On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; while the inbox still needs a catalog check, **Confirm** is replaced by **Check in PO inbox**.
 
 ---
 
@@ -142,7 +143,7 @@ Statuses: `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJEC
 - [ ] Gmail: app password saved, Test connection OK
 - [ ] WhatsApp: linked and status CONNECTED (optional)
 - [ ] Backend process running (API starts email poller + WhatsApp bridge on boot)
-- [ ] Smoke: upload a sample PO PDF → appears in Incoming POs → confirm → see Sales order
+- [ ] Smoke: upload a sample PO PDF → appears in PO inbox → confirm → see Sales order with **Customer PO** badge
 
 ---
 
@@ -156,7 +157,7 @@ Statuses: `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJEC
 | Gmail never ingests | Worker not running; mail filtered; subject doesn’t look like an order — try attachment + “PO” in subject |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
-| Lines unmatched | Add/rename catalog SKUs; map manually in review before Confirm |
+| Lines unmatched | Add/rename catalog SKUs; map manually in PO inbox before confirming |
 | Confirm blocked | Every kept line needs a catalog `resourceId` |
 
 ---

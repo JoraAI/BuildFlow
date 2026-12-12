@@ -55,7 +55,7 @@ export const INVENTORY_SECONDARY_NAV: readonly InventoryNavItem[] = [
   { key: 'invoices', label: 'Invoices', icon: 'document-text-outline', href: '/inventory/invoices' },
   { key: 'bills', label: 'Bills', icon: 'newspaper-outline', href: '/inventory/bills' },
   { key: 'quotes', label: 'Quotes', icon: 'create-outline', href: '/inventory/quotes' },
-  { key: 'inbound', label: 'Incoming POs', icon: 'mail-unread-outline', href: '/inventory/inbound-orders' },
+  { key: 'inbound', label: 'PO inbox', icon: 'mail-unread-outline', href: '/inventory/inbound-orders' },
   { key: 'warehouse', label: 'Warehouse', icon: 'business-outline', href: '/inventory/warehouse' },
   { key: 'reports', label: 'Reports', icon: 'bar-chart-outline', href: '/inventory/reports' },
   { key: 'activity', label: 'Activity', icon: 'time-outline', href: '/inventory/activity' },

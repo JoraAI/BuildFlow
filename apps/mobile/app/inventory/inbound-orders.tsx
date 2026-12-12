@@ -1,5 +1,5 @@
 /**
- * Incoming customer POs (WhatsApp / email / upload) → review → confirm Sales Order.
+ * Customer PO inbox — catalog check after AI extract, then confirm as sales order.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView, TextInput } from 'react-native';
@@ -28,6 +28,12 @@ import {
   type InboundOrderExtract,
 } from '@/services/inbound-orders.queries';
 import { useResources, type Resource } from '@/services/estimate.queries';
+import {
+  INBOUND_INBOX_SUBTITLE,
+  INBOUND_INBOX_TITLE,
+  inboundChannelLabel,
+  inboundStatusLabel,
+} from '@/utils/inbound-po-labels';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -69,9 +75,9 @@ export default function InboundOrdersScreen() {
       <BusyOverlay visible={uploadBusy} />
       <View className="px-4 pt-4 pb-2 flex-row items-center justify-between gap-2">
         <View className="flex-1 min-w-0">
-          <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>Incoming orders</Text>
-          <Text className="text-sm text-muted mt-0.5" numberOfLines={2}>
-            Customer POs from WhatsApp, email, or upload — review then confirm as a sales order
+          <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>{INBOUND_INBOX_TITLE}</Text>
+          <Text className="text-sm text-muted mt-0.5" numberOfLines={3}>
+            {INBOUND_INBOX_SUBTITLE}
           </Text>
         </View>
         <InboundPoUploadButtons pickUpload={pickUpload} pickPhoto={pickPhoto} />
@@ -81,8 +87,8 @@ export default function InboundOrdersScreen() {
         <LoadingSkeleton className="mx-4 mt-2 h-24" />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="No incoming POs yet"
-          description="Upload a PO, connect email/WhatsApp in Settings, or wait for new messages."
+          title="PO inbox is empty"
+          description="Upload from Sales, or connect WhatsApp / email in Settings. New POs appear here for a quick catalog check before they become confirmed sales orders."
         />
       ) : (
         <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 48 }}>
@@ -91,11 +97,17 @@ export default function InboundOrdersScreen() {
               <Card className="p-4">
                 <View className="flex-row items-start justify-between gap-2">
                   <View className="flex-1 min-w-0">
+                    <View className="flex-row flex-wrap items-center gap-1 mb-0.5">
+                      <Badge label={inboundChannelLabel(item.channel)} color="neutral" />
+                      {(item.status === 'NEEDS_REVIEW' || item.status === 'FAILED') && (
+                        <Badge label="Draft sales order" color="warning" />
+                      )}
+                    </View>
                     <Text className="text-sm font-semibold text-text" numberOfLines={1}>
-                      {item.subject || item.fromPhone || item.fromAddress || 'Inbound PO'}
+                      {item.subject || item.fromPhone || item.fromAddress || 'Customer PO'}
                     </Text>
                     <Text className="text-xs text-muted mt-0.5">
-                      {item.channel} · {new Date(item.receivedAt).toLocaleString('en-IN')}
+                      {new Date(item.receivedAt).toLocaleString('en-IN')}
                       {item.salesOrder?.soNumber ? ` · ${item.salesOrder.soNumber}` : ''}
                     </Text>
                     {item.errorNotes ? (
@@ -104,7 +116,7 @@ export default function InboundOrdersScreen() {
                       </Text>
                     ) : null}
                   </View>
-                  <Badge label={item.status.replace('_', ' ')} color={statusColor(item.status)} />
+                  <Badge label={inboundStatusLabel(item.status)} color={statusColor(item.status)} />
                 </View>
               </Card>
             </Pressable>
@@ -118,11 +130,11 @@ export default function InboundOrdersScreen() {
           onClose={() => setReview(null)}
           onAccepted={() => {
             setReview(null);
-            toast.success('Sales order confirmed');
+            toast.success('Sales order confirmed — see Sales → Orders');
           }}
           onRejected={() => {
             setReview(null);
-            toast.success('Inbound order discarded');
+            toast.success('PO ignored');
           }}
           accept={accept}
           reject={reject}
@@ -205,14 +217,19 @@ function ReviewModal({
         >
           <BusyOverlay visible={busy} />
           <View className="px-4 pt-4 pb-2 flex-row items-center justify-between">
-            <Text className="text-lg font-bold text-text">Review inbound PO</Text>
-            <Badge label={message.status.replace('_', ' ')} color={statusColor(message.status)} />
+            <Text className="text-lg font-bold text-text">Check customer PO</Text>
+            <Badge label={inboundStatusLabel(message.status)} color={statusColor(message.status)} />
           </View>
           <ScrollView className="px-4" contentContainerStyle={{ paddingBottom: 24 }}>
             <Text className="text-xs text-muted mb-2">
-              {message.channel} · {message.fromPhone || message.fromAddress || '—'}
+              {inboundChannelLabel(message.channel)} · {message.fromPhone || message.fromAddress || '—'}
               {extractionLabel ? ` · ${extractionLabel}` : ''}
             </Text>
+            {message.salesOrder?.soNumber ? (
+              <Text className="text-xs text-muted mb-2">
+                Linked draft: {message.salesOrder.soNumber} (confirmed here creates the live sales order)
+              </Text>
+            ) : null}
             {message.errorNotes ? <Text className="text-xs text-danger mb-2">{message.errorNotes}</Text> : null}
             <Text className="text-xs font-semibold text-muted mb-1">Customer</Text>
             <TextInput
@@ -358,9 +375,9 @@ function ReviewModal({
             ) : null}
             {editable ? (
               <View className="gap-2 mt-2">
-                <Button label="Confirm sales order" variant="accent" onPress={() => void saveAndConfirm()} />
+                <Button label="Confirm as sales order" variant="accent" onPress={() => void saveAndConfirm()} />
                 <Button
-                  label="Discard"
+                  label="Ignore this PO"
                   variant="secondary"
                   onPress={() => {
                     void run(async () => {

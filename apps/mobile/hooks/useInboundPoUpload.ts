@@ -42,7 +42,13 @@ export function useInboundPoUpload(options?: UseInboundPoUploadOptions) {
     await run(async () => {
       const file = await readInboundPoFileAsBase64(asset);
       const row = await upload.mutateAsync(file);
-      toast.success(row.status === 'NEEDS_REVIEW' ? 'Draft ready for review' : `Status: ${row.status}`);
+      toast.success(
+        row.status === 'NEEDS_REVIEW'
+          ? 'PO read — check items against your catalog'
+          : row.status === 'FAILED'
+            ? 'Could not read PO — fix in PO inbox'
+            : `Status: ${row.status}`,
+      );
       options?.onUploaded?.(row);
     });
   };

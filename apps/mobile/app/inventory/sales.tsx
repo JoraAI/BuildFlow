@@ -40,6 +40,8 @@ import {
   InventoryScrollChrome,
 } from '@/components/inventory/InventoryScreenList';
 import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCard';
+import { useInboundOrders } from '@/services/inbound-orders.queries';
+import { isCustomerPoSalesSource, salesOrderSourceLabel } from '@/utils/inbound-po-labels';
 
 type SoInvoiceConfirm = {
   salesOrderId: string;
@@ -188,6 +190,14 @@ export default function InventorySalesScreen() {
   const hasCompanyGstin = Boolean(company?.gstin?.trim());
 
   const orders = useSalesOrders();
+  const inboundOrders = useInboundOrders();
+  const inboundBySalesOrderId = useMemo(() => {
+    const map = new Map<string, { id: string; status: string }>();
+    for (const row of inboundOrders.data ?? []) {
+      if (row.salesOrderId) map.set(row.salesOrderId, { id: row.id, status: row.status });
+    }
+    return map;
+  }, [inboundOrders.data]);
   const challans = useDeliveryChallans();
   const deliveryRuns = useDeliveryRuns();
   const deliveryRunAction = useDeliveryRunAction();
@@ -269,7 +279,18 @@ export default function InventorySalesScreen() {
       meta: `₹${Number(l.amount).toFixed(2)}`,
     }));
 
+  const customerPoUi = (item: SalesOrder) => {
+    const poLabel = salesOrderSourceLabel(item.source);
+    const inbox = inboundBySalesOrderId.get(item.id);
+    const needsInbox =
+      item.status === 'DRAFT' &&
+      Boolean(inbox) &&
+      (inbox!.status === 'NEEDS_REVIEW' || inbox!.status === 'FAILED');
+    return { poLabel, needsInbox, inboxId: inbox?.id };
+  };
+
   const renderOrder = ({ item }: { item: SalesOrder }) => {
+    const { poLabel, needsInbox, inboxId } = customerPoUi(item);
     const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
     const allDelivered = item.lines.length > 0 && item.lines.every((l) => Number(l.deliveredQty) >= Number(l.quantity) - 0.0001);
     const delivered = item.deliveryChallans.some((d) => d.status === 'DISPATCHED' || d.status === 'DELIVERED');
@@ -287,12 +308,21 @@ export default function InventorySalesScreen() {
         <View className="flex-row items-center px-4 py-4">
           <Text className="flex-[1.2] text-sm font-mono font-semibold text-text">{item.soNumber}</Text>
           <Text className="flex-[1.4] text-sm text-text pr-2" numberOfLines={1}>{item.customerName}</Text>
-          <View className="flex-1">
+          <View className="flex-1 flex-row flex-wrap gap-1">
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
+            {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
           </View>
           <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
           <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            {item.status === 'DRAFT' ? (
+            {needsInbox && inboxId ? (
+              <Button
+                label="Check in PO inbox"
+                size="sm"
+                variant="accent"
+                onPress={() => router.push(`/inventory/inbound-orders?review=${inboxId}` as never)}
+              />
+            ) : null}
+            {item.status === 'DRAFT' && !needsInbox ? (
               <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
                 await soAction.mutateAsync({ id: item.id, action: 'confirm' });
                 toast.success('Order confirmed');
@@ -350,16 +380,30 @@ export default function InventorySalesScreen() {
           <View className="flex-1 min-w-0">
             <Text className="text-sm font-bold text-text">{item.soNumber}</Text>
             <PartyLabel kind="customer" name={item.customerName} />
+            <View className="flex-row flex-wrap gap-1 mt-1">
+              <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
+              {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
+            </View>
             <Text className="text-[11px] text-muted mt-0.5">Total ₹{Number(item.total).toFixed(2)}</Text>
+            {needsInbox ? (
+              <Text className="text-[11px] text-warning mt-0.5">Map items in PO inbox before confirming</Text>
+            ) : null}
           </View>
-          <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
         {linesPreview}
         {item.notes?.includes('AUTO_STOCK_ISSUE') ? (
           <Text className="text-[11px] text-muted mt-1">Counter sale from stock issue - already invoiced</Text>
         ) : null}
         <View className="flex-row flex-wrap gap-2 mt-3">
-          {item.status === 'DRAFT' ? (
+          {needsInbox && inboxId ? (
+            <Button
+              label="Check in PO inbox"
+              size="sm"
+              variant="accent"
+              onPress={() => router.push(`/inventory/inbound-orders?review=${inboxId}` as never)}
+            />
+          ) : null}
+          {item.status === 'DRAFT' && !needsInbox ? (
             <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
               await soAction.mutateAsync({ id: item.id, action: 'confirm' });
               toast.success('Order confirmed');
