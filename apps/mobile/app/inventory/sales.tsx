@@ -192,16 +192,7 @@ export default function InventorySalesScreen() {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
   const TABS = useMemo(() => {
     const cash = { value: 'cash' as const, label: isPhone ? 'Cash' : 'Cash book' };
-    if (!isPhone) return [...BASE_TABS, cash] as const;
-    // Shorter labels so phone pills wrap cleanly without horizontal scroll.
-    return [
-      { value: 'orders' as const, label: 'Orders' },
-      { value: 'schedule' as const, label: 'Schedule' },
-      { value: 'deliveries' as const, label: 'Dispatch' },
-      { value: 'returns' as const, label: 'Returns' },
-      { value: 'notes' as const, label: 'Notes' },
-      cash,
-    ] as const;
+    return [...BASE_TABS, cash] as const;
   }, [isPhone]);
   const filters = useInventoryListFilters({ defaultTab: 'orders' });
   const tab = (TABS.some((t) => t.value === filters.tab) ? filters.tab : 'orders') as Tab;
@@ -1121,28 +1112,18 @@ export default function InventorySalesScreen() {
 
   const salesNavBlock =
     !tableMode ? (
-      <View
-        className={
-          tab === 'deliveries'
-            ? 'mx-4 mb-2 rounded-xl border border-border bg-card overflow-hidden'
-            : ''
-        }
-      >
-        <SalesSectionNav
-          tabs={[...TABS]}
-          value={tab}
-          onChange={setTab}
-          className={tab === 'deliveries' ? 'pb-0' : undefined}
-        />
+      <View className="bg-card border-b border-border">
+        <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} className="pt-1 pb-0" />
         {tab === 'deliveries' ? (
-          <View className="px-3 pb-3 pt-2 border-t border-border/80">
-            <SegmentedTrack
-              tabs={[...deliveriesSubTabs]}
-              value={deliveriesView}
-              onChange={setDeliveriesView}
-            />
-          </View>
-        ) : null}
+          <SalesSectionNav
+            tabs={[...deliveriesSubTabs]}
+            value={deliveriesView}
+            onChange={setDeliveriesView}
+            className="pb-2 pt-0"
+          />
+        ) : (
+          <View className="pb-2" />
+        )}
       </View>
     ) : tableMode && salesRailCollapsed ? (
       <View

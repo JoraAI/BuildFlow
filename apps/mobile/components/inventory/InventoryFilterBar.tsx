@@ -1,6 +1,6 @@
 /**
  * Sticky search + optional status chips for inventory list screens.
- * Phone: search full-width, chips wrap on second row (no horizontal scroll).
+ * Phone: search full-width; long status filters use a horizontal chip scroller.
  * Desktop: search + chips on one row.
  */
 import React from 'react';
@@ -8,6 +8,7 @@ import { View, Text, Pressable } from 'react-native';
 import { Input, Button } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import { HorizontalChipTabs } from '@/components/inventory/HorizontalChipTabs';
 
 export function InventoryFilterBar<S extends string, K extends string = string>({
   query,
@@ -71,7 +72,17 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
 
   const statusRow =
     showStatus && statusTabs && status != null && onStatusChange ? (
-      <SegmentedTabsInline tabs={statusTabs} value={status} onChange={onStatusChange} className="gap-2" />
+      isPhone && statusTabs.length > 3 ? (
+        <HorizontalChipTabs
+          tabs={statusTabs}
+          value={status}
+          onChange={onStatusChange}
+          size="sm"
+          inset={0}
+        />
+      ) : (
+        <SegmentedTabsInline tabs={statusTabs} value={status} onChange={onStatusChange} className="gap-2" />
+      )
     ) : null;
 
   return (

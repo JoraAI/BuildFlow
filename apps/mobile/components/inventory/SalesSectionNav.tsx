@@ -4,9 +4,10 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SegmentedTabs, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import type { SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import { HorizontalChipTabs } from '@/components/inventory/HorizontalChipTabs';
 
-const TAB_ICONS: Partial<Record<string, keyof typeof Ionicons.glyphMap>> = {
+export const SALES_SECTION_TAB_ICONS: Partial<Record<string, keyof typeof Ionicons.glyphMap>> = {
   orders: 'document-text-outline',
   schedule: 'calendar-outline',
   deliveries: 'bus-outline',
@@ -33,12 +34,12 @@ export function SalesSectionNav<T extends string>({
 }) {
   if (!vertical) {
     return (
-      <SegmentedTabs
+      <HorizontalChipTabs
         tabs={tabs}
         value={value}
         onChange={onChange}
-        className={className ?? 'pb-2'}
-        contentContainerClassName="px-4 gap-2 pb-2 items-center flex-row"
+        icons={SALES_SECTION_TAB_ICONS}
+        className={className ?? 'py-2'}
       />
     );
   }
@@ -58,7 +59,7 @@ export function SalesSectionNav<T extends string>({
             }`}
           >
             <Ionicons
-              name={TAB_ICONS[t.value] ?? 'ellipse-outline'}
+              name={SALES_SECTION_TAB_ICONS[t.value] ?? 'ellipse-outline'}
               size={18}
               color={active ? '#1E3A5F' : '#64748B'}
             />
