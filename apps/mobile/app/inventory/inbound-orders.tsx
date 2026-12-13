@@ -128,7 +128,10 @@ export default function InboundOrdersScreen() {
                     <View className="flex-row flex-wrap items-center gap-1 mb-0.5">
                       <Badge label={inboundChannelLabel(item.channel)} color="neutral" />
                       {(item.status === 'NEEDS_REVIEW' || item.status === 'FAILED') && (
-                        <Badge label="Draft sales order" color="warning" />
+                        <Badge
+                          label={item.salesOrder?.soNumber ? 'Draft sales order' : 'Map items to start order'}
+                          color="warning"
+                        />
                       )}
                     </View>
                     <Text className="text-sm font-semibold text-text" numberOfLines={1}>

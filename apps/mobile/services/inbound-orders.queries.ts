@@ -3,6 +3,12 @@
  */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
+import { invalidateTransactions } from '@/services/sales.queries';
+
+function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: KEY });
+  invalidateTransactions(qc);
+}
 
 export type InboundOrderChannel = 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
 export type InboundOrderStatus =
@@ -143,7 +149,7 @@ export function useUploadInboundOrder() {
         body: JSON.stringify(input),
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
+      invalidateInboundAndSalesOrders(qc);
     },
   });
 }
@@ -157,7 +163,7 @@ export function usePatchInboundOrder(id: string) {
         body: JSON.stringify(body),
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
+      invalidateInboundAndSalesOrders(qc);
     },
   });
 }
@@ -168,8 +174,7 @@ export function useAcceptInboundOrder() {
     mutationFn: (id: string) =>
       apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/accept`, { method: 'POST' }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
-      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
+      invalidateInboundAndSalesOrders(qc);
     },
   });
 }
@@ -180,8 +185,7 @@ export function useRejectInboundOrder() {
     mutationFn: (id: string) =>
       apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/reject`, { method: 'POST' }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
-      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
+      invalidateInboundAndSalesOrders(qc);
     },
   });
 }
@@ -194,8 +198,7 @@ export function useDeleteInboundOrder() {
         method: 'DELETE',
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: KEY });
-      void qc.invalidateQueries({ queryKey: ['sales-orders'] });
+      invalidateInboundAndSalesOrders(qc);
     },
   });
 }

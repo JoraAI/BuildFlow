@@ -379,12 +379,6 @@ async function rebuildDraftSalesOrder(
     `Source: inbound ${channel.toLowerCase()}`,
   ].filter(Boolean);
 
-  if (existingSalesOrderId) {
-    await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel', CANCEL_DRAFT_KEEP_INBOX).catch(
-      () => undefined,
-    );
-  }
-
   const so = await createSalesOrder(
     companyId,
     userId,
@@ -405,6 +399,13 @@ async function rebuildDraftSalesOrder(
     },
     { source: sourceForChannel(channel), initialStatus: 'DRAFT' },
   );
+
+  if (existingSalesOrderId && existingSalesOrderId !== so.id) {
+    await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel', CANCEL_DRAFT_KEEP_INBOX).catch(
+      () => undefined,
+    );
+  }
+
   return so.id;
 }
 
