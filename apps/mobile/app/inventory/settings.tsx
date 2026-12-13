@@ -1338,6 +1338,11 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
   const [password, setPassword] = useState('');
   const [folder, setFolder] = useState('INBOX');
 
+  const waStatus = wa.data?.status ?? 'DISCONNECTED';
+  const showWaQr = Boolean(wa.data?.qr) && (waStatus === 'QR' || waStatus === 'CONNECTING');
+  const showWaDisconnect =
+    waStatus === 'CONNECTED' || waStatus === 'RECONNECTING' || waStatus === 'QR';
+
   useEffect(() => {
     const s = emailQ.data;
     if (!s) return;
@@ -1370,20 +1375,20 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
           'Unofficial bridge (like WhatsApp Web). Against Meta ToS; sessions can drop. Upload remains the reliable fallback.'}
       </Text>
       <Text className="text-xs text-text mb-2">
-        Status: {wa.data?.status ?? '…'}
+        Status: {waStatus === 'DISCONNECTED' && !wa.data ? '…' : waStatus}
         {wa.data?.phone ? ` · ${wa.data.phone}` : ''}
       </Text>
-      {wa.data?.status === 'RECONNECTING' || wa.data?.status === 'CONNECTING' ? (
+      {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' ? (
         <Text className="text-[11px] text-muted mb-2">
           Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED shortly.
         </Text>
       ) : null}
-      {wa.data?.status === 'CONNECTED' ? (
+      {waStatus === 'CONNECTED' ? (
         <Text className="text-[11px] text-muted mb-2">
           Linked. Customer PO chats to this number appear in the PO inbox for a catalog check.
         </Text>
       ) : null}
-      {wa.data?.qr && wa.data?.status !== 'CONNECTED' ? (
+      {showWaQr ? (
         <View className="mb-3 items-center">
           <Text className="text-[11px] text-muted mb-2 self-start">
             Scan in WhatsApp → Linked devices → Link a device
@@ -1399,11 +1404,9 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       {wa.data?.lastError ? <Text className="text-xs text-danger mb-2">{wa.data.lastError}</Text> : null}
       {isOwner ? (
         <View className="flex-row gap-2 flex-wrap">
-          {wa.data?.status !== 'CONNECTED' &&
-          wa.data?.status !== 'CONNECTING' &&
-          wa.data?.status !== 'RECONNECTING' ? (
+          {waStatus !== 'CONNECTED' && waStatus !== 'CONNECTING' && waStatus !== 'RECONNECTING' ? (
             <Button
-              label={wa.data?.qr ? 'Refresh QR' : 'Connect / show QR'}
+              label={showWaQr ? 'Refresh QR' : 'Connect / show QR'}
               variant="accent"
               size="sm"
               onPress={() => {
@@ -1414,7 +1417,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
               }}
             />
           ) : null}
-          {wa.data?.status === 'RECONNECTING' || wa.data?.status === 'CONNECTING' ? (
+          {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' ? (
             <Button
               label="Retry connect"
               variant="secondary"
@@ -1427,9 +1430,9 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
               }}
             />
           ) : null}
-          {wa.data?.status && wa.data.status !== 'DISCONNECTED' ? (
+          {showWaDisconnect ? (
             <Button
-              label="Disconnect"
+              label={waStatus === 'QR' ? 'Cancel pairing' : 'Disconnect'}
               variant="secondary"
               size="sm"
               onPress={() => {

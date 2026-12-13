@@ -1038,13 +1038,25 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
   });
   const s = (row?.settings ?? {}) as Record<string, unknown>;
+  const status = (s.status as string) || 'DISCONNECTED';
+  // Resume pairing / post-scan reconnect when the worker died (e.g. server restart).
+  if (s.enabled !== false && ['RECONNECTING', 'CONNECTING', 'QR'].includes(status)) {
+    const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
+    void ensureWhatsAppBridgeForCompany(companyId).catch(() => undefined);
+  }
+  const storedQr = (s.qr as string) || null;
+  // Stale QR strings can remain in settings after scan; never show once linked or reconnecting.
+  const qr =
+    status === 'CONNECTED' || status === 'RECONNECTING' || status === 'DISCONNECTED'
+      ? null
+      : storedQr;
   return {
     configured: Boolean(row),
-    status: (s.status as string) || 'DISCONNECTED',
+    status,
     phone: (s.phone as string) || null,
     lastSyncAt: (s.lastSyncAt as string) || null,
     lastError: (s.lastError as string) || null,
-    qr: (s.qr as string) || null,
+    qr,
     disclaimer:
       'Uses an unofficial WhatsApp linked-device session (like WhatsApp Web). Against Meta ToS; sessions can expire; prefer Upload PO if the bridge disconnects.',
   };
