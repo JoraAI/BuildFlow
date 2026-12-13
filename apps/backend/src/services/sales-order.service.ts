@@ -453,10 +453,25 @@ export async function deliverDeliveryChallan(companyId: string, userId: string, 
   const dc = await prisma.deliveryChallan.findFirst({ where: { id: dcId, companyId } });
   if (!dc) throw ApiError.notFound('Delivery challan not found');
   if (dc.status !== 'DISPATCHED') throw ApiError.badRequest('Only dispatched challans can be delivered');
-  return prisma.deliveryChallan.update({
-    where: { id: dcId },
-    data: { status: 'DELIVERED', deliveredAt: new Date() },
-    include: { lines: true },
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.deliveryChallan.update({
+      where: { id: dcId },
+      data: { status: 'DELIVERED', deliveredAt: new Date() },
+      include: { lines: true },
+    });
+    if (dc.deliveryRunId) {
+      const challans = await tx.deliveryChallan.findMany({
+        where: { deliveryRunId: dc.deliveryRunId, companyId },
+        select: { status: true },
+      });
+      if (challans.length > 0 && challans.every((c) => c.status === 'DELIVERED')) {
+        await tx.deliveryRun.update({
+          where: { id: dc.deliveryRunId },
+          data: { status: 'DELIVERED', updatedAt: new Date() },
+        });
+      }
+    }
+    return updated;
   });
 }
 

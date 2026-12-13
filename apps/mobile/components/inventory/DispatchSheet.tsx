@@ -1,5 +1,5 @@
 /**
- * Ride-first dispatch: one lorry per ride, lines from open orders, always via delivery run API.
+ * Add open order lines to a draft ride (no stock move — start on ride board).
  */
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,32 +13,22 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
 import { Button, BusyOverlay, useBusy, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useOpenShipments,
   useCreateDeliveryRun,
   useUpdateDeliveryRun,
-  useDeliveryRunConflicts,
   useDeliveryRuns,
   useDeliveryRun,
   type DeliveryRun,
   type OpenShipmentLine,
 } from '@/services/sales.queries';
-import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
-import { dateOnlyFromDate, todayDateOnly } from '@/utils/date-field';
-import { parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
+import { dateOnlyFromDate, todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
+import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 
-type VehicleDraft = {
-  code: string;
-  label: string;
-  driverName: string;
-  fleetVehicleId?: string;
-  transportMode: 'OWN' | 'THIRD_PARTY';
-  transporterName: string;
-  plannedDepartLocal: string;
-};
+export const RIDE_PLACEHOLDER_VEHICLE_CODE = 'RIDE';
+
 type PickRow = OpenShipmentLine & {
   shipQty: string;
   selected: boolean;
@@ -51,16 +41,6 @@ export type DispatchSheetPreset = {
   qtyByLineId?: Record<string, string>;
   draftRunId?: string;
 };
-
-function estimateRideSummary(lines: PickRow[]) {
-  const active = lines.filter((r) => r.selected && Number(r.shipQty) > 0);
-  const customers = new Set(active.map((r) => r.customerName));
-  return {
-    lineCount: active.length,
-    customerCount: customers.size,
-    challanCount: customers.size,
-  };
-}
 
 const DispatchLineRow = memo(function DispatchLineRow({
   row: r,
@@ -173,31 +153,71 @@ function buildRowsFromShipments(
   });
 }
 
-function defaultVehicleDraft(): VehicleDraft {
-  const now = new Date();
+function scheduleFromRun(run: DeliveryRun | null | undefined) {
+  if (!run) {
+    return {
+      runDate: dateOnlyFromDate(new Date()),
+      plannedDepartLocal: toDateTimeLocalValue(new Date()),
+    };
+  }
+  const v = run.vehicles[0];
   return {
-    code: 'V1',
-    label: 'Truck 1',
-    driverName: '',
-    transportMode: 'OWN',
-    transporterName: '',
-    plannedDepartLocal: toDateTimeLocalValue(now),
+    runDate: run.runDate?.slice(0, 10) ?? dateOnlyFromDate(new Date()),
+    plannedDepartLocal: v?.plannedDepartAt
+      ? toDateTimeLocalValue(new Date(v.plannedDepartAt))
+      : toDateTimeLocalValue(new Date()),
   };
 }
 
-function vehicleDraftFromRun(run: DeliveryRun | null | undefined): VehicleDraft {
-  const v = run?.vehicles?.[0];
-  if (!v) return defaultVehicleDraft();
+function mergeRideLines(
+  existing: DeliveryRun['lines'] | undefined,
+  selected: PickRow[],
+  vehicleCode: string,
+) {
+  const map = new Map<
+    string,
+    {
+      salesOrderLineId: string;
+      quantity: number;
+      vehicleCode: string;
+      tentativeDeliveryAt?: string;
+    }
+  >();
+  for (const l of existing ?? []) {
+    map.set(l.salesOrderLineId, {
+      salesOrderLineId: l.salesOrderLineId,
+      quantity: Number(l.quantity),
+      vehicleCode,
+      ...(l.tentativeDeliveryAt
+        ? { tentativeDeliveryAt: new Date(l.tentativeDeliveryAt).toISOString() }
+        : {}),
+    });
+  }
+  for (const r of selected) {
+    map.set(r.salesOrderLineId, {
+      salesOrderLineId: r.salesOrderLineId,
+      quantity: Number(r.shipQty),
+      vehicleCode,
+      tentativeDeliveryAt: parseDateTimeLocalValue(r.tentativeReachLocal)?.toISOString(),
+    });
+  }
+  return [...map.values()];
+}
+
+function vehiclePayloadFromExisting(
+  existing: DeliveryRun | null | undefined,
+  plannedDepartLocal: string,
+) {
+  const v = existing?.vehicles[0];
+  const code = v?.code || RIDE_PLACEHOLDER_VEHICLE_CODE;
   return {
-    code: v.code || 'V1',
-    label: v.label || v.fleetVehicle?.registrationNumber || 'Truck 1',
-    driverName: v.driverName ?? '',
-    fleetVehicleId: v.fleetVehicleId ?? undefined,
-    transportMode: v.transportMode === 'THIRD_PARTY' ? 'THIRD_PARTY' : 'OWN',
-    transporterName: v.transporterName ?? '',
-    plannedDepartLocal: v.plannedDepartAt
-      ? toDateTimeLocalValue(new Date(v.plannedDepartAt))
-      : toDateTimeLocalValue(new Date()),
+    code,
+    label: v?.label?.trim() || 'Assign on ride board',
+    driverName: v?.driverName?.trim() || null,
+    fleetVehicleId: v?.fleetVehicleId ?? undefined,
+    transportMode: v?.transportMode === 'THIRD_PARTY' ? ('THIRD_PARTY' as const) : ('OWN' as const),
+    transporterName: v?.transporterName?.trim() || null,
+    plannedDepartAt: parseDateTimeLocalValue(plannedDepartLocal)?.toISOString(),
   };
 }
 
@@ -210,7 +230,6 @@ export function DispatchSheet({
   onClose: () => void;
   preset?: DispatchSheetPreset | null;
 }) {
-  const router = useRouter();
   const { isPhone, height: viewportHeight } = useViewport();
   const sheetMaxHeight = isPhone ? viewportHeight * 0.94 : viewportHeight * 0.92;
   const sheetMinHeight = isPhone ? undefined : Math.min(viewportHeight * 0.72, 640);
@@ -218,10 +237,20 @@ export function DispatchSheet({
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
   const updateRun = useUpdateDeliveryRun();
-  const fleetQ = useFleetVehicles(true);
 
   const today = todayDateOnly();
-  const draftsQ = useDeliveryRuns(today, today, open);
+  const rangeFrom = useMemo(() => {
+    const d = parseDateOnlyToDate(today);
+    d.setUTCDate(d.getUTCDate() - 3);
+    return d.toISOString().slice(0, 10);
+  }, [today]);
+  const rangeTo = useMemo(() => {
+    const d = parseDateOnlyToDate(today);
+    d.setUTCDate(d.getUTCDate() + 7);
+    return d.toISOString().slice(0, 10);
+  }, [today]);
+
+  const draftsQ = useDeliveryRuns(rangeFrom, rangeTo, open);
   const draftRides = useMemo(
     () => (draftsQ.data ?? []).filter((r: DeliveryRun) => r.status === 'DRAFT'),
     [draftsQ.data],
@@ -231,10 +260,10 @@ export function DispatchSheet({
   const loadedDraftId = draftTarget === 'new' ? null : draftTarget;
   const existingRunQ = useDeliveryRun(loadedDraftId);
 
-  const [lorry, setLorry] = useState<VehicleDraft>(defaultVehicleDraft());
   const [rows, setRows] = useState<PickRow[]>([]);
   const [notes, setNotes] = useState('');
   const [runDate, setRunDate] = useState(() => dateOnlyFromDate(new Date()));
+  const [plannedDepartLocal, setPlannedDepartLocal] = useState(() => toDateTimeLocalValue(new Date()));
 
   const [sessionId, setSessionId] = useState(0);
   const lastInitSession = useRef(-1);
@@ -259,9 +288,10 @@ export function DispatchSheet({
 
     const existing = draftTarget === 'new' ? null : existingRunQ.data ?? null;
     setRows(buildRowsFromShipments(openShipments.data, preset, existing));
-    setLorry(vehicleDraftFromRun(existing));
+    const sched = scheduleFromRun(existing);
+    setRunDate(sched.runDate);
+    setPlannedDepartLocal(sched.plannedDepartLocal);
     setNotes(existing?.notes?.trim() ?? '');
-    setRunDate(existing?.runDate?.slice(0, 10) ?? dateOnlyFromDate(new Date()));
   }, [
     open,
     sessionId,
@@ -272,57 +302,32 @@ export function DispatchSheet({
     existingRunQ.isLoading,
   ]);
 
-  const selected = useMemo(() => rows.filter((r) => r.selected && Number(r.shipQty) > 0), [rows]);
-  const rideSummary = useMemo(() => estimateRideSummary(rows), [rows]);
-
-  const conflictProbe = useMemo(() => {
-    if (!lorry.fleetVehicleId) return null;
-    const depart = parseDateTimeLocalValue(lorry.plannedDepartLocal);
-    if (!depart) return null;
-    const end = new Date(depart.getTime() + 4 * 3600000);
-    return {
-      fleetVehicleId: lorry.fleetVehicleId,
-      from: depart.toISOString(),
-      to: end.toISOString(),
-      excludeRunId: draftTarget === 'new' ? undefined : draftTarget,
-    };
-  }, [lorry.fleetVehicleId, lorry.plannedDepartLocal, draftTarget]);
-  const conflictsQ = useDeliveryRunConflicts(open ? conflictProbe : null);
-
-  const applyFleet = (fleetId: string) => {
-    const fleet = fleetQ.data?.find((f: FleetVehicle) => f.id === fleetId);
-    if (!fleet) return;
-    setLorry((prev) => ({
-      ...prev,
-      fleetVehicleId: fleet.id,
-      label: fleet.displayName?.trim() || fleet.registrationNumber,
-      driverName: fleet.defaultDriverName ?? prev.driverName,
-      transportMode: fleet.ownership === 'HIRED_STANDING' ? 'THIRD_PARTY' : 'OWN',
-      transporterName: fleet.transporterName ?? prev.transporterName,
-    }));
+  const pickDraft = (id: 'new' | string) => {
+    lastInitSession.current = -1;
+    setDraftTarget(id);
+    setSessionId((s) => s + 1);
   };
 
-  const buildPayload = () => ({
-    runDate,
-    notes: notes.trim() || undefined,
-    vehicles: [
-      {
-        code: lorry.code,
-        label: lorry.label.trim() || lorry.code,
-        driverName: lorry.driverName.trim() || null,
-        fleetVehicleId: lorry.fleetVehicleId,
-        transportMode: lorry.transportMode,
-        transporterName: lorry.transporterName.trim() || null,
-        plannedDepartAt: parseDateTimeLocalValue(lorry.plannedDepartLocal)?.toISOString(),
-      },
-    ],
-    lines: selected.map((r) => ({
-      salesOrderLineId: r.salesOrderLineId,
-      quantity: Number(r.shipQty),
-      vehicleCode: lorry.code,
-      tentativeDeliveryAt: parseDateTimeLocalValue(r.tentativeReachLocal)?.toISOString(),
-    })),
-  });
+  const selected = useMemo(() => rows.filter((r) => r.selected && Number(r.shipQty) > 0), [rows]);
+  const rideSummary = useMemo(() => {
+    const customers = new Set(selected.map((r) => r.customerName));
+    return { lineCount: selected.length, customerCount: customers.size };
+  }, [selected]);
+
+  const buildPayload = () => {
+    const existing = draftTarget === 'new' ? null : existingRunQ.data ?? null;
+    const vehicle = vehiclePayloadFromExisting(
+      existing,
+      plannedDepartLocal,
+    );
+    const lineInputs = mergeRideLines(existing?.lines, selected, vehicle.code);
+    return {
+      runDate,
+      notes: notes.trim() || undefined,
+      vehicles: [vehicle],
+      lines: lineInputs,
+    };
+  };
 
   const toggleLine = useCallback((lineId: string) => {
     setRows((prev) =>
@@ -363,7 +368,7 @@ export function DispatchSheet({
 
   const validateSelection = () => {
     if (selected.length === 0) {
-      toast.error('Select at least one line to ship');
+      toast.error('Select at least one line to add');
       return false;
     }
     for (const r of selected) {
@@ -373,33 +378,24 @@ export function DispatchSheet({
         return false;
       }
     }
-    if (lorry.transportMode === 'THIRD_PARTY' && !lorry.transporterName.trim()) {
-      toast.error('Transporter name required for hired transport');
+    if (!parseDateTimeLocalValue(plannedDepartLocal)) {
+      toast.error('Set a valid planned departure');
       return false;
     }
     return true;
   };
 
-  const persistRide = async () => {
-    const payload = buildPayload();
-    if (draftTarget !== 'new') {
-      return updateRun.mutateAsync({ id: draftTarget, ...payload });
-    }
-    return createRun.mutateAsync(payload);
-  };
-
   const addToRide = async () => {
     if (!validateSelection()) return;
     await run(async () => {
-      const saved = await persistRide();
+      const payload = buildPayload();
+      const saved =
+        draftTarget !== 'new'
+          ? await updateRun.mutateAsync({ id: draftTarget, ...payload })
+          : await createRun.mutateAsync(payload);
       toast.success(`Added to ride ${saved.runNumber}. Start it from the ride board.`);
       onClose();
     });
-  };
-
-  const goManageFleet = () => {
-    onClose();
-    router.push('/inventory/fleet' as never);
   };
 
   const linesBlock =
@@ -421,42 +417,6 @@ export function DispatchSheet({
         ))}
       </View>
     );
-
-  const dispatchFields = (
-    <View className="mt-4 pt-3 border-t border-border gap-2">
-      <Text className="text-[11px] text-muted mb-1">Ride date</Text>
-      <TextInput
-        className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
-        value={runDate}
-        onChangeText={setRunDate}
-        placeholder="YYYY-MM-DD"
-      />
-      <TextInput
-        className="border border-border rounded-lg px-3 py-2 text-sm text-text"
-        placeholder="Notes (optional)"
-        value={notes}
-        onChangeText={setNotes}
-      />
-    </View>
-  );
-
-  const footer = (
-    <View className="shrink-0 pt-3 border-t border-border gap-2 bg-card">
-      {rideSummary.lineCount > 0 ? (
-        <Text className="text-[11px] text-muted text-center">
-          {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} ·{' '}
-          {rideSummary.lineCount} line{rideSummary.lineCount === 1 ? '' : 's'}
-        </Text>
-      ) : null}
-      <Button
-        label={`Add to ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
-        variant="accent"
-        disabled={busy}
-        onPress={() => void addToRide()}
-      />
-      <Button label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
-    </View>
-  );
 
   return (
     <Modal visible={open} transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={busy ? undefined : onClose}>
@@ -480,10 +440,10 @@ export function DispatchSheet({
           >
             <BusyOverlay visible={busy} />
             <View className="px-4 pt-4 pb-2 shrink-0">
-              <Text className="text-lg font-bold text-text">Plan ride</Text>
+              <Text className="text-lg font-bold text-text">Add to ride</Text>
               <Text className="text-xs text-muted mt-1">
-                Choose a draft ride or start new, pick lines and the lorry, then add them to the ride.
-                Start the ride from the ride board.
+                Pick a draft ride or start a new one, choose lines, and set ride date and planned
+                departure. Assign the lorry and start the ride on the ride board.
               </Text>
             </View>
 
@@ -494,37 +454,71 @@ export function DispatchSheet({
               contentContainerStyle={{ paddingBottom: 16 }}
               style={{ flex: 1, minHeight: 0 }}
             >
-              <Text className="text-sm font-semibold text-text mb-1">Add to ride</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
-                <Pressable
-                  onPress={() => {
-                    lastInitSession.current = -1;
-                    setDraftTarget('new');
-                    setSessionId((s) => s + 1);
-                  }}
-                  className={`mr-2 px-3 py-2 rounded-lg border ${
-                    draftTarget === 'new' ? 'border-primary bg-primary/10' : 'border-border'
-                  }`}
-                >
-                  <Text className="text-xs font-semibold text-text">New ride</Text>
-                </Pressable>
-                {draftRides.map((d: DeliveryRun) => (
+              <Text className="text-sm font-semibold text-text mb-2">Select ride</Text>
+              <Pressable
+                onPress={() => pickDraft('new')}
+                className={`p-3 rounded-xl border mb-2 ${
+                  draftTarget === 'new' ? 'border-primary bg-primary/5' : 'border-border'
+                }`}
+              >
+                <Text className="text-sm font-semibold text-text">New ride</Text>
+                <Text className="text-[11px] text-muted mt-0.5">Set date and departure below</Text>
+              </Pressable>
+              {draftRides.map((d: DeliveryRun) => {
+                const depart = d.vehicles[0]?.plannedDepartAt;
+                return (
                   <Pressable
                     key={d.id}
-                    onPress={() => {
-                      lastInitSession.current = -1;
-                      setDraftTarget(d.id);
-                      setSessionId((s) => s + 1);
-                    }}
-                    className={`mr-2 px-3 py-2 rounded-lg border ${
-                      draftTarget === d.id ? 'border-primary bg-primary/10' : 'border-border'
+                    onPress={() => pickDraft(d.id)}
+                    className={`p-3 rounded-xl border mb-2 ${
+                      draftTarget === d.id ? 'border-primary bg-primary/5' : 'border-border'
                     }`}
                   >
-                    <Text className="text-xs font-semibold text-text">{d.runNumber}</Text>
-                    <Text className="text-[10px] text-muted">{d.lines.length} line(s)</Text>
+                    <Text className="text-sm font-semibold text-text">{d.runNumber}</Text>
+                    <Text className="text-[11px] text-muted mt-0.5">
+                      {d.lines.length} line(s) · {d.runDate?.slice(0, 10)}
+                      {depart ? ` · depart ${formatDateTimeLabel(depart)}` : ''}
+                    </Text>
                   </Pressable>
-                ))}
-              </ScrollView>
+                );
+              })}
+
+              <Text className="text-[11px] text-muted mb-1 mt-2">Ride date</Text>
+              <TextInput
+                className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
+                value={runDate}
+                onChangeText={setRunDate}
+                placeholder="YYYY-MM-DD"
+              />
+              <Text className="text-[11px] text-muted mb-1">Planned departure</Text>
+              {Platform.OS === 'web' ? (
+                <input
+                  type="datetime-local"
+                  value={plannedDepartLocal}
+                  onChange={(e) => setPlannedDepartLocal(e.target.value)}
+                  style={{
+                    borderWidth: 1,
+                    borderRadius: 8,
+                    padding: 8,
+                    marginBottom: 8,
+                    width: '100%',
+                    boxSizing: 'border-box',
+                  }}
+                />
+              ) : (
+                <TextInput
+                  className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
+                  value={plannedDepartLocal}
+                  onChangeText={setPlannedDepartLocal}
+                  placeholder="YYYY-MM-DDTHH:mm"
+                />
+              )}
+              <TextInput
+                className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-4"
+                placeholder="Notes (optional)"
+                value={notes}
+                onChangeText={setNotes}
+              />
 
               <View className="flex-row items-center justify-between mb-2">
                 <Text className="text-sm font-semibold text-text">Lines to ship</Text>
@@ -533,103 +527,26 @@ export function DispatchSheet({
                 ) : null}
               </View>
               {linesBlock}
+            </ScrollView>
 
-              <View className="flex-row items-center justify-between mb-2 mt-4">
-                <View className="flex-1 mr-2">
-                  <Text className="text-sm font-semibold text-text">Lorry for this ride</Text>
-                  <Text className="text-[11px] text-muted">
-                    Vehicle is tagged to this ride. Change the driver here if someone else is driving today.
-                  </Text>
-                </View>
-                <Button label="Manage fleet" variant="ghost" size="sm" onPress={goManageFleet} />
-              </View>
-              {(fleetQ.data ?? []).length > 0 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-2">
-                  {(fleetQ.data ?? []).map((f: FleetVehicle) => (
-                    <Pressable
-                      key={f.id}
-                      onPress={() => applyFleet(f.id)}
-                      className={`mr-2 px-2 py-1 rounded-md border ${
-                        lorry.fleetVehicleId === f.id ? 'border-primary bg-primary/10' : 'border-border'
-                      }`}
-                    >
-                      <Text className="text-[10px] text-text">{f.registrationNumber}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : null}
-              {conflictsQ.data && conflictsQ.data.length > 0 ? (
-                <Text className="text-[11px] text-warning mb-2">
-                  Same lorry may overlap {conflictsQ.data[0]!.runNumber} (
-                  {formatConflictWindow(conflictsQ.data[0]!)})
+            <View className="shrink-0 px-4 pb-4 pt-3 border-t border-border gap-2 bg-card">
+              {rideSummary.lineCount > 0 ? (
+                <Text className="text-[11px] text-muted text-center">
+                  {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} ·{' '}
+                  {rideSummary.lineCount} line{rideSummary.lineCount === 1 ? '' : 's'}
                 </Text>
               ) : null}
-              <View className="mb-3 p-2 rounded-lg border border-border/60">
-                <TextInput
-                  className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
-                  value={lorry.label}
-                  onChangeText={(t) => setLorry((prev) => ({ ...prev, label: t }))}
-                  placeholder="Lorry / plate"
-                />
-                <View className="flex-row flex-wrap gap-2 mb-2">
-                  <Pressable
-                    onPress={() =>
-                      setLorry((prev) => ({ ...prev, transportMode: 'OWN', transporterName: '' }))
-                    }
-                    className={`px-2 py-1 rounded-md border ${lorry.transportMode === 'OWN' ? 'border-primary bg-primary/10' : 'border-border'}`}
-                  >
-                    <Text className="text-[10px]">Own lorry</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setLorry((prev) => ({ ...prev, transportMode: 'THIRD_PARTY' }))}
-                    className={`px-2 py-1 rounded-md border ${lorry.transportMode === 'THIRD_PARTY' ? 'border-primary bg-primary/10' : 'border-border'}`}
-                  >
-                    <Text className="text-[10px]">Hired transport</Text>
-                  </Pressable>
-                </View>
-                {lorry.transportMode === 'THIRD_PARTY' ? (
-                  <TextInput
-                    className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
-                    value={lorry.transporterName}
-                    onChangeText={(t) => setLorry((prev) => ({ ...prev, transporterName: t }))}
-                    placeholder="Transporter name"
-                  />
-                ) : null}
-                <Text className="text-[11px] font-semibold text-muted mb-1">Driver for this ride</Text>
-                <TextInput
-                  className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
-                  value={lorry.driverName}
-                  onChangeText={(t) => setLorry((prev) => ({ ...prev, driverName: t }))}
-                  placeholder="Driver name"
-                />
-                <Text className="text-[10px] text-muted mb-1">Planned departure</Text>
-                {Platform.OS === 'web' ? (
-                  <input
-                    type="datetime-local"
-                    value={lorry.plannedDepartLocal}
-                    onChange={(e) => setLorry((prev) => ({ ...prev, plannedDepartLocal: e.target.value }))}
-                    style={{ borderWidth: 1, borderRadius: 8, padding: 6, width: '100%' }}
-                  />
-                ) : (
-                  <TextInput
-                    className="border border-border rounded-lg px-2 py-1.5 text-sm text-text"
-                    value={lorry.plannedDepartLocal}
-                    onChangeText={(t) => setLorry((prev) => ({ ...prev, plannedDepartLocal: t }))}
-                  />
-                )}
-              </View>
-              {dispatchFields}
-            </ScrollView>
-            <View className="px-4 pb-4 shrink-0">{footer}</View>
+              <Button
+                label={`Add to ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
+                variant="accent"
+                disabled={busy}
+                onPress={() => void addToRide()}
+              />
+              <Button label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
+            </View>
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
     </Modal>
   );
-}
-
-function formatConflictWindow(c: { windowStart: string; windowEnd: string }): string {
-  const a = new Date(c.windowStart);
-  const b = new Date(c.windowEnd);
-  return `${a.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}–${b.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
 }

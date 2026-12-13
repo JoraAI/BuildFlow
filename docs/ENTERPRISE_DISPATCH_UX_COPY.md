@@ -1,21 +1,21 @@
 # Enterprise dispatch UI copy (Vijaya Sales)
 
-Clerk-facing labels in Sales → Dispatch & challans. Ride-first dispatch (one lorry per ride).
+Clerk-facing labels in Sales → Dispatch & challans. Two-phase ride dispatch (plan lines, then execute on the board).
 
-## Plan ride sheet
+## Add to ride sheet
 
-1. **Add to ride** — New ride or append to a **draft ride** for today.
-2. **Lorry for this ride** — Pick from fleet master; vehicle is tagged to this ride.
-   - **Driver for this ride** — Editable per ride (may differ from fleet default driver).
-   - **Own lorry** / **Hired transport** — Transporter name required when hired.
-3. **Lines** — Open order lines (partial qty allowed); tentative reach per line optional.
-4. **Add to ride** — Saves a draft only. Stock and challans do not move here.
+1. **Select ride** — **New ride** or an existing **draft** (vertical list with line count and planned departure).
+2. **Ride date** and **planned departure** — Prefilled when picking an existing draft; saving from a later sales order updates the draft schedule.
+3. **Lines** — Open order lines (partial qty); tentative reach per line optional.
+4. **Add to ride** — Saves the draft only. No lorry assignment and no stock move here.
 
 ## Ride board
 
-- A draft shows lines **grouped by customer, then sales order**.
-- **Add lines** reopens the sheet for that draft.
-- **Start ride** moves stock and creates challans. Warehouse is the default store; start time is now.
+- Draft detail shows lines **grouped by customer, then sales order**.
+- **Lorry and driver** — Fleet picker, driver, hired transport, warehouse, planned departure (assign here before start).
+- **Start ride** — Confirmation dialog, then stock out and challans.
+- **Add lines** — Reopens the add sheet for that draft.
+- **On the road** — **Deliver** per challan or **Deliver all**; optional **Invoice** on challan rows.
 
 | Section | Empty state |
 |---------|-------------|

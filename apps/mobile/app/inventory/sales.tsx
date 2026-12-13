@@ -977,7 +977,7 @@ export default function InventorySalesScreen() {
       const items: OverflowMenuItem[] = [
         {
           key: 'dispatch',
-          label: 'Plan ride',
+          label: 'Add to ride',
           icon: 'bus-outline',
           tone: 'accent',
           onPress: () => openDispatch(null),
@@ -1020,7 +1020,7 @@ export default function InventorySalesScreen() {
           <Button label="New order" size="sm" variant="accent" disabled={busy} onPress={() => setSoOpen(true)} />
         ) : null}
         {tab === 'deliveries' ? (
-          <Button label="Plan ride" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
+          <Button label="Add to ride" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
         ) : null}
         {salesPageActionItems.filter((i) => i.key !== 'new-order' && i.key !== 'dispatch').length > 0 ? (
           <RowActionsMenu

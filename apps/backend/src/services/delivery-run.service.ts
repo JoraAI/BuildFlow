@@ -362,7 +362,7 @@ export async function createDeliveryRun(
   const vehicleRows = await vehicleInputRows(companyId, input);
 
   const runNumber = await nextSequentialNumber(companyId, 'dr');
-  return prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     const run = await tx.deliveryRun.create({
       data: {
         id: randomUUID(),
@@ -419,6 +419,8 @@ export async function createDeliveryRun(
     }
     return tx.deliveryRun.findUniqueOrThrow({ where: { id: run.id }, include: runInclude });
   });
+  const [withSo] = await attachLineSoNumbers([created]);
+  return withSo!;
 }
 
 export async function dispatchDeliveryRun(
@@ -436,6 +438,13 @@ export async function dispatchDeliveryRun(
   if (!run) throw ApiError.notFound('Delivery run not found');
   if (run.status !== 'DRAFT') throw ApiError.badRequest('Only draft runs can be dispatched');
   if (run.lines.length === 0) throw ApiError.badRequest('Add at least one line before dispatch');
+  const rideVehicle = run.vehicles[0];
+  if (!rideVehicle?.fleetVehicleId) {
+    throw ApiError.badRequest('Assign a lorry on the ride board before starting this ride');
+  }
+  if (rideVehicle.transportMode === 'THIRD_PARTY' && !rideVehicle.transporterName?.trim()) {
+    throw ApiError.badRequest('Transporter name required for hired transport');
+  }
 
   // Re-validate remaining against live delivered qty (no other draft reservation of self).
   for (const line of run.lines) {
@@ -713,7 +722,7 @@ export async function updateDeliveryRun(
   const resolvedLines = await buildValidatedLines(companyId, input, id);
   const vehicleRows = await vehicleInputRows(companyId, input);
 
-  return prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     await tx.deliveryRunLine.deleteMany({ where: { deliveryRunId: id } });
     await tx.deliveryRunVehicle.deleteMany({ where: { deliveryRunId: id } });
     await tx.deliveryRun.update({
@@ -767,6 +776,8 @@ export async function updateDeliveryRun(
     }
     return tx.deliveryRun.findUniqueOrThrow({ where: { id }, include: runInclude });
   });
+  const [withSo] = await attachLineSoNumbers([updated]);
+  return withSo!;
 }
 
 export async function cancelDeliveryRun(

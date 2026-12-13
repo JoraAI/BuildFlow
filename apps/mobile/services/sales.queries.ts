@@ -495,6 +495,40 @@ export function useDispatchDeliveryRun() {
   });
 }
 
+export function usePatchDeliveryRunTransport() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string;
+      driverName?: string | null;
+      fleetVehicleId?: string;
+      label?: string;
+      transportMode?: 'OWN' | 'THIRD_PARTY';
+      transporterName?: string | null;
+      plannedDepartAt?: string;
+    }) =>
+      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/transport`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
+export function useDeliverDeliveryChallan() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<DeliveryChallan>(`/inventory/transactions/delivery-challans/${id}/deliver`, {
+        method: 'POST',
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
 export function useUpdateChallanTentativeDelivery() {
   const qc = useQueryClient();
   return useMutation({
