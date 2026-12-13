@@ -69,7 +69,7 @@ export function ReadyToShipPanel({
           onPress={openFullDispatch}
         />
       </View>
-      {rows.slice(0, 12).map((l: OpenShipmentLine) => {
+      {rows.map((l: OpenShipmentLine) => {
         const on = selected.has(l.salesOrderLineId);
         return (
           <View
@@ -98,9 +98,6 @@ export function ReadyToShipPanel({
           </View>
         );
       })}
-      {rows.length > 12 ? (
-        <Text className="text-[11px] text-muted">+ {rows.length - 12} more — open Dispatch to see all lines</Text>
-      ) : null}
     </View>
   );
 }

@@ -64,6 +64,7 @@ import { DocumentLines, ExpandHint, PartyLabel, type PreviewLine } from '@/compo
 import {
   InventoryScreenList,
   InventoryScrollChrome,
+  inventoryPageListPadding,
 } from '@/components/inventory/InventoryScreenList';
 import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCard';
 import { useInboundOrders } from '@/services/inbound-orders.queries';
@@ -1153,6 +1154,9 @@ export default function InventorySalesScreen() {
     </>
   );
 
+  const deliveriesPanelMode =
+    tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips');
+
   return (
     <View className="flex-1 min-h-0 bg-surface">
       <BusyOverlay visible={busy} title={translate('inventory.page.sales', 'Sales')} />
@@ -1199,6 +1203,32 @@ export default function InventorySalesScreen() {
       ) : (
         <View className="flex-1 min-h-0 flex-row">
           {salesSideNav}
+          {deliveriesPanelMode ? (
+            <ScrollView
+              className="flex-1 min-w-0 min-h-0"
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              contentContainerStyle={{
+                paddingBottom: inventoryPageListPadding(),
+                flexGrow: 1,
+              }}
+            >
+              {pageChrome}
+              {deliveriesView === 'ready' ? (
+                <ReadyToShipPanel
+                  query={filters.debouncedQuery}
+                  onOpenDispatch={(opts) =>
+                    openDispatch(opts ? { preselectLineIds: opts.preselectLineIds } : null)
+                  }
+                />
+              ) : (
+                <DispatchTripsBoard
+                  onOpenDispatch={() => openDispatch(null)}
+                  onInvoiceChallan={openChallanInvoice}
+                />
+              )}
+            </ScrollView>
+          ) : (
           <InventoryScreenList
             className="flex-1 min-w-0"
             listRef={listRef}
@@ -1219,42 +1249,19 @@ export default function InventorySalesScreen() {
                   ) : null}
                 </View>
               ) : null}
-              {tab === 'deliveries' && deliveriesView === 'ready' ? (
-                <ReadyToShipPanel
-                  query={filters.debouncedQuery}
-                  onOpenDispatch={(opts) =>
-                    openDispatch(opts ? { preselectLineIds: opts.preselectLineIds } : null)
-                  }
-                />
-              ) : null}
-              {tab === 'deliveries' && deliveriesView === 'trips' ? (
-                <DispatchTripsBoard
-                  onOpenDispatch={() => openDispatch(null)}
-                  onInvoiceChallan={openChallanInvoice}
-                />
-              ) : null}
               <InventoryFilterBar
                 query={filters.query}
                 onQueryChange={filters.setQuery}
                 placeholder={SEARCH_PLACEHOLDER[tab as ListTab]}
-                statusTabs={
-                  tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
-                    ? []
-                    : STATUS_TABS[tab as ListTab]
-                }
+                statusTabs={STATUS_TABS[tab as ListTab]}
                 status={filters.status}
                 onStatusChange={filters.setStatus}
                 resultCount={{
-                  shown:
-                    tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
-                      ? 0
-                      : dataForTab.length,
+                  shown: dataForTab.length,
                   total:
-                    tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
-                      ? 0
-                      : tab === 'orders' && filters.status.toUpperCase() === 'ALL'
-                        ? allDataForTab.filter((row) => row.status !== 'CANCELLED').length
-                        : allDataForTab.length,
+                    tab === 'orders' && filters.status.toUpperCase() === 'ALL'
+                      ? allDataForTab.filter((row) => row.status !== 'CANCELLED').length
+                      : allDataForTab.length,
                 }}
                 isFiltered={filters.isFiltered}
                 onClear={filters.clearAll}
@@ -1278,9 +1285,7 @@ export default function InventorySalesScreen() {
           }
           listHeader={null}
           ListEmptyComponent={
-            tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
-              ? null
-              : loading ? (
+            loading ? (
               <View className="gap-3">
                 {[1, 2, 3].map((i) => (
                   <LoadingSkeleton key={i} className="rounded-xl h-16" />
@@ -1315,6 +1320,7 @@ export default function InventorySalesScreen() {
             )
           }
           />
+          )}
         </View>
       )}
 

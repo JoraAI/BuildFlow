@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
 import { DateCalendar } from '@/components/ui/DateCalendar';
@@ -227,12 +227,12 @@ export function DispatchTripsBoard({
           </View>
         </View>
       ) : (
-        <ScrollView nestedScrollEnabled>
+        <View>
           <DateCalendar value={selected} onSelect={setSelected} />
           <Text className="text-xs font-semibold text-muted mt-3 mb-2">Trips on {selected}</Text>
           {tripList}
           <View className="mt-3">{detail}</View>
-        </ScrollView>
+        </View>
       )}
       {tripsQ.isError ? <EmptyState title="Could not load trips" description="Pull to refresh or retry." /> : null}
     </View>
