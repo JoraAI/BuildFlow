@@ -36,3 +36,4 @@ export * from './ice-cream';
 export * from './cash-book';
 export * from './auditor';
 export * from './uom';
+export * from './fleet';

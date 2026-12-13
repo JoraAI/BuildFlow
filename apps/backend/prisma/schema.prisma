@@ -156,6 +156,16 @@ enum DeliveryRunStatus {
   CANCELLED
 }
 
+enum FleetVehicleOwnership {
+  OWN
+  HIRED_STANDING
+}
+
+enum TransportMode {
+  OWN
+  THIRD_PARTY
+}
+
 /// Line-level condition when goods come back from a customer.
 enum ReturnKind {
   GOOD
@@ -483,6 +493,7 @@ model Company {
   companyUnits        CompanyUnit[]
   inboundOrderMessages InboundOrderMessage[]
   inboundCatalogAliases InboundCatalogAlias[]
+  fleetVehicles         FleetVehicle[]
 
   @@map("companies")
 }
@@ -1366,6 +1377,7 @@ model DeliveryChallan {
   status       DeliveryChallanStatus @default(DRAFT)
   dispatchedAt DateTime?             @map("dispatched_at")
   deliveredAt  DateTime?             @map("delivered_at")
+  tentativeDeliveryAt DateTime?      @map("tentative_delivery_at")
   notes        String?
   createdBy    String?               @map("created_by") @db.Uuid
   createdAt    DateTime              @default(now()) @map("created_at")
@@ -1421,13 +1433,20 @@ model DeliveryRunVehicle {
   code          String
   label         String
   driverName    String? @map("driver_name")
+  fleetVehicleId String?         @map("fleet_vehicle_id") @db.Uuid
+  transportMode  TransportMode   @default(OWN) @map("transport_mode")
+  transporterName String?        @map("transporter_name")
+  plannedDepartAt DateTime?       @map("planned_depart_at")
+  plannedReturnAt DateTime?       @map("planned_return_at")
 
-  deliveryRun DeliveryRun       @relation(fields: [deliveryRunId], references: [id], onDelete: Cascade)
-  lines       DeliveryRunLine[]
-  challans    DeliveryChallan[]
+  deliveryRun  DeliveryRun   @relation(fields: [deliveryRunId], references: [id], onDelete: Cascade)
+  fleetVehicle FleetVehicle? @relation(fields: [fleetVehicleId], references: [id], onDelete: SetNull)
+  lines        DeliveryRunLine[]
+  challans     DeliveryChallan[]
 
   @@unique([deliveryRunId, code])
   @@index([deliveryRunId])
+  @@index([fleetVehicleId])
   @@map("delivery_run_vehicles")
 }
 
@@ -1445,6 +1464,7 @@ model DeliveryRunLine {
   quantity         Decimal @db.Decimal(12, 3)
   rate             Decimal @default(0) @db.Decimal(12, 2)
   batchCode        String? @map("batch_code")
+  tentativeDeliveryAt DateTime? @map("tentative_delivery_at")
 
   deliveryRun DeliveryRun        @relation(fields: [deliveryRunId], references: [id], onDelete: Cascade)
   vehicle     DeliveryRunVehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
@@ -1453,6 +1473,27 @@ model DeliveryRunLine {
   @@index([salesOrderId])
   @@index([salesOrderLineId])
   @@map("delivery_run_lines")
+}
+
+/// Company fleet registry (own lorries + standing hired vehicles).
+model FleetVehicle {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  companyId            String                 @map("company_id") @db.Uuid
+  registrationNumber   String                 @map("registration_number")
+  displayName          String?                @map("display_name")
+  ownership            FleetVehicleOwnership  @default(OWN)
+  defaultDriverName    String?                @map("default_driver_name")
+  transporterName      String?                @map("transporter_name")
+  isActive             Boolean                @default(true) @map("is_active")
+  createdAt            DateTime               @default(now()) @map("created_at")
+  updatedAt            DateTime               @updatedAt @map("updated_at")
+
+  company            Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  deliveryRunVehicles DeliveryRunVehicle[]
+
+  @@unique([companyId, registrationNumber])
+  @@index([companyId, isActive])
+  @@map("fleet_vehicles")
 }
 
 model DeliveryChallanLine {

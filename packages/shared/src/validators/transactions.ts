@@ -112,10 +112,17 @@ export type CreateDeliveryChallanInput = z.infer<typeof createDeliveryChallanSch
 
 export const deliveryRunStatusSchema = z.enum(['DRAFT', 'DISPATCHED', 'DELIVERED', 'CANCELLED']);
 
+export const transportModeSchema = z.enum(['OWN', 'THIRD_PARTY']);
+
 export const deliveryRunVehicleInputSchema = z.object({
   code: z.string().min(1).max(20),
   label: z.string().min(1).max(100),
   driverName: z.string().max(100).nullable().optional(),
+  fleetVehicleId: z.string().uuid().optional(),
+  transportMode: transportModeSchema.optional(),
+  transporterName: z.string().max(120).nullable().optional(),
+  plannedDepartAt: z.coerce.date().optional(),
+  plannedReturnAt: z.coerce.date().optional(),
 });
 
 export const deliveryRunLineInputSchema = z.object({
@@ -123,6 +130,7 @@ export const deliveryRunLineInputSchema = z.object({
   quantity: z.coerce.number().positive(),
   vehicleCode: z.string().min(1).max(20),
   batchCode: z.string().max(50).nullable().optional(),
+  tentativeDeliveryAt: z.coerce.date().optional(),
 });
 
 export const createDeliveryRunSchema = z.object({
@@ -135,8 +143,32 @@ export type CreateDeliveryRunInput = z.infer<typeof createDeliveryRunSchema>;
 
 export const dispatchDeliveryRunSchema = z.object({
   locationId: z.string().uuid().optional(),
+  dispatchedAt: z.coerce.date().optional(),
 });
 export type DispatchDeliveryRunInput = z.infer<typeof dispatchDeliveryRunSchema>;
+
+export const listDeliveryRunsQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  status: deliveryRunStatusSchema.optional(),
+});
+export type ListDeliveryRunsQuery = z.infer<typeof listDeliveryRunsQuerySchema>;
+
+export const updateDeliveryRunSchema = createDeliveryRunSchema;
+export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
+
+export const deliveryRunConflictsQuerySchema = z.object({
+  fleetVehicleId: z.string().uuid(),
+  from: z.coerce.date(),
+  to: z.coerce.date(),
+  excludeRunId: z.string().uuid().optional(),
+});
+export type DeliveryRunConflictsQuery = z.infer<typeof deliveryRunConflictsQuerySchema>;
+
+export const updateChallanTentativeDeliverySchema = z.object({
+  tentativeDeliveryAt: z.coerce.date().nullable(),
+});
+export type UpdateChallanTentativeDeliveryInput = z.infer<typeof updateChallanTentativeDeliverySchema>;
 
 export const recordChallanReturnSchema = z.object({
   lines: z

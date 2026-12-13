@@ -23,6 +23,7 @@ import {
   ResourceTrackingMode,
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { randomUUID } from 'crypto';
 
 const PASSWORD = 'Test@1234';
 const OWNER_EMAIL = 'owner@sreevijayasales.com';
@@ -618,6 +619,50 @@ const CATALOG: Array<{
   },
 ];
 
+async function ensureDemoFleet(companyId: string): Promise<void> {
+  const demos = [
+    {
+      registrationNumber: 'TS09SV1001',
+      displayName: 'Main Tata Ace',
+      ownership: 'OWN' as const,
+      defaultDriverName: 'Ramesh',
+    },
+    {
+      registrationNumber: 'TS09HT2002',
+      displayName: '12T hired',
+      ownership: 'HIRED_STANDING' as const,
+      transporterName: 'Ravi Transport',
+      defaultDriverName: 'Venkat',
+    },
+  ];
+  for (const d of demos) {
+    await prisma.fleetVehicle.upsert({
+      where: {
+        companyId_registrationNumber: { companyId, registrationNumber: d.registrationNumber },
+      },
+      create: {
+        id: randomUUID(),
+        companyId,
+        registrationNumber: d.registrationNumber,
+        displayName: d.displayName,
+        ownership: d.ownership,
+        defaultDriverName: d.defaultDriverName,
+        transporterName: d.transporterName ?? null,
+        isActive: true,
+        updatedAt: new Date(),
+      },
+      update: {
+        displayName: d.displayName,
+        ownership: d.ownership,
+        defaultDriverName: d.defaultDriverName,
+        transporterName: d.transporterName ?? null,
+        isActive: true,
+        updatedAt: new Date(),
+      },
+    });
+  }
+}
+
 async function seedSreeVijaya(passwordHash: string): Promise<void> {
   const phoneVariants = [OWNER_PHONE, '919900000020', '9900000020', '+91 9900000020'];
   const byPhone = await prisma.user.findFirst({
@@ -673,6 +718,7 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
     console.log(
       `  Catalog sync: ${created} new SKU(s); ${itemCount} material line(s) on company. Opening stock applied where on-hand was zero.`,
     );
+    await ensureDemoFleet(user.companyId);
     return;
   }
 
@@ -715,6 +761,8 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
       passwordHash,
     },
   });
+
+  await ensureDemoFleet(company.id);
 
   const manager = await prisma.user.create({
     data: {

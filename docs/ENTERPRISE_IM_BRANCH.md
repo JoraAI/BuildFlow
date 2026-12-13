@@ -128,7 +128,10 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - **Ready to ship** lists open line qty; **Dispatch trip** assigns qty + vehicle per line. Every live dispatch creates a **delivery run** (even one truck / one order) and stock OUT + challan(s) per customer × vehicle.
 - **Sales orders** show shipped/ordered per line, a **Partial** badge when applicable, and a shipment history of challans.
 - **Challan history** shows **Trip {runNumber} · vehicle label** when linked to a run; audit fields include `dispatched_at` and line qty; partial progress on `sales_order_lines.delivered_qty`.
-- **Vehicles** are always shown in the dispatch sheet (add trucks/drivers); no separate “runs” tab.
+- **Vehicles:** company **Fleet** (`/inventory/fleet`, `GET/POST/PATCH /api/inventory/fleet-vehicles`) — own lorries and standing hired trucks; dispatch sheet also supports one-off **Hired transport** with transporter name.
+- **Trips** sub-tab under **Dispatch & challans**: day board for **draft** and **dispatched** runs; save draft without stock move, dispatch from board when ready.
+- **Times:** dispatch records `dispatched_at` (editable at dispatch); optional **planned departure** per vehicle and **tentative reach** per line/challan; soft overlap warning when the same fleet plate is double-booked.
+- **Schedule** tab = customer **promised** delivery date on the SO; **Trips** = execution plan (vehicle + tentative reach).
 - In-app notifications: `SALES_ORDER_PARTIAL_DISPATCH` / `SALES_ORDER_FULLY_DELIVERED` for owners and inventory managers.
 - **Draft challan only** remains available for paperwork before stock move; dispatching that challan still records an auto **delivery run** for trip labels in history.
 - **Invoicing** is manual per shipment: `POST /delivery-challans/:id/invoice` (one invoice per challan). Sales order becomes `INVOICED` only when every line is fully billed; partial ship stays `CONFIRMED` with **Ship** still available.
@@ -136,7 +139,8 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 ### Removed (legacy shipping)
 
 - B2B `PATCH /api/inventory/b2b/sales-orders/:id/shipping` (status-only ship/deliver without stock/challan).
-- Delivery-run **list / get / update / cancel / deliver** HTTP APIs — mobile uses **create + dispatch** only (`open-shipments`, `POST delivery-runs`, `POST …/dispatch`).
+- Delivery-run **deliver** HTTP API (mark entire run delivered without per-challan flow).
+- Migrations on enterprise Neon must include `20261213130000_invoice_shipment_link` and `20261213140000_fleet_dispatch_timing` after deploy (`pnpm db:migrate:deploy`).
 - Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
 
 Wipe **all** sales orders (any status), invoices, inbound customer POs, vendor POs, GRNs, runs, and challans. Runs in short steps (not one long transaction); rebuilds on-hand from remaining stock movements:

@@ -10,7 +10,14 @@ import { nextSequentialNumber, nextSequentialNumberTx } from '../lib/id-generato
 import { getOrCreateProjectStockLocation } from './procurement.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
 import { notifyLowStock, notifySalesOrderDispatchProgress } from './inventory-alerts.service';
-import type { CreateDeliveryRunInput } from '@buildflow/shared';
+import type {
+  CreateDeliveryRunInput,
+  DeliveryRunConflictsQuery,
+  ListDeliveryRunsQuery,
+  UpdateDeliveryRunInput,
+} from '@buildflow/shared';
+import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
+import { parseDateOnlyToDate } from '@buildflow/shared';
 
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
@@ -20,10 +27,76 @@ async function resolveProject(companyId: string, userId: string, role: string) {
 }
 
 const runInclude = {
-  vehicles: true,
+  vehicles: { include: { fleetVehicle: true } },
   lines: true,
-  challans: { select: { id: true, dcNumber: true, customerName: true, status: true } },
+  challans: {
+    select: {
+      id: true,
+      dcNumber: true,
+      customerName: true,
+      status: true,
+      dispatchedAt: true,
+      tentativeDeliveryAt: true,
+      salesOrderId: true,
+      invoice: { select: { id: true, invoiceNumber: true, status: true } },
+    },
+  },
 } as const;
+
+/** Exported for unit tests — true when [a0,a1] and [b0,b1] overlap (inclusive). */
+export function tripTimeWindowsOverlap(a0: Date, a1: Date, b0: Date, b1: Date): boolean {
+  return a0.getTime() <= b1.getTime() && b0.getTime() <= a1.getTime();
+}
+
+function vehicleTripWindow(
+  v: {
+    plannedDepartAt: Date | null;
+    plannedReturnAt: Date | null;
+  },
+  lineEtas: Date[],
+): { start: Date; end: Date } {
+  const start = v.plannedDepartAt ?? lineEtas[0] ?? new Date();
+  const end =
+    v.plannedReturnAt ??
+    (lineEtas.length > 0 ? new Date(Math.max(...lineEtas.map((d) => d.getTime()))) : new Date(start.getTime() + 4 * 3600000));
+  if (end.getTime() < start.getTime()) {
+    return { start, end: new Date(start.getTime() + 4 * 3600000) };
+  }
+  return { start, end };
+}
+
+async function vehicleInputRows(companyId: string, input: CreateDeliveryRunInput | UpdateDeliveryRunInput) {
+  const rows = [];
+  for (const v of input.vehicles) {
+    let label = v.label.trim() || v.code;
+    let driverName = v.driverName?.trim() || null;
+    let transportMode = v.transportMode ?? 'OWN';
+    let transporterName = v.transporterName?.trim() || null;
+    if (v.fleetVehicleId) {
+      const fleet = await assertFleetVehicleForCompany(companyId, v.fleetVehicleId);
+      label = v.label.trim() || fleet.displayName?.trim() || fleet.registrationNumber;
+      if (!driverName && fleet.defaultDriverName) driverName = fleet.defaultDriverName;
+      if (fleet.ownership === 'HIRED_STANDING') {
+        transportMode = 'THIRD_PARTY';
+        if (!transporterName && fleet.transporterName) transporterName = fleet.transporterName;
+      }
+    }
+    if (transportMode === 'THIRD_PARTY' && !transporterName) {
+      throw ApiError.badRequest(`Transporter name required for hired transport on ${label}`);
+    }
+    rows.push({
+      code: v.code,
+      label,
+      driverName,
+      fleetVehicleId: v.fleetVehicleId ?? null,
+      transportMode,
+      transporterName,
+      plannedDepartAt: v.plannedDepartAt ?? null,
+      plannedReturnAt: v.plannedReturnAt ?? null,
+    });
+  }
+  return rows;
+}
 
 /** Remaining shippable qty after delivered + other DRAFT run reservations. */
 async function remainingForLine(
@@ -250,6 +323,7 @@ async function buildValidatedLines(
       rate: line.rate,
       batchCode: raw.batchCode ?? null,
       vehicleCode: raw.vehicleCode,
+      tentativeDeliveryAt: raw.tentativeDeliveryAt ?? null,
     });
   }
   return resolved;
@@ -263,6 +337,7 @@ export async function createDeliveryRun(
 ) {
   const projectId = await resolveProject(companyId, userId, role);
   const resolvedLines = await buildValidatedLines(companyId, input);
+  const vehicleRows = await vehicleInputRows(companyId, input);
 
   const runNumber = await nextSequentialNumber(companyId, 'dr');
   return prisma.$transaction(async (tx) => {
@@ -280,7 +355,7 @@ export async function createDeliveryRun(
       },
     });
     const vehicles = [];
-    for (const v of input.vehicles) {
+    for (const v of vehicleRows) {
       vehicles.push(
         await tx.deliveryRunVehicle.create({
           data: {
@@ -288,7 +363,12 @@ export async function createDeliveryRun(
             deliveryRunId: run.id,
             code: v.code,
             label: v.label,
-            driverName: v.driverName?.trim() || null,
+            driverName: v.driverName,
+            fleetVehicleId: v.fleetVehicleId,
+            transportMode: v.transportMode,
+            transporterName: v.transporterName,
+            plannedDepartAt: v.plannedDepartAt,
+            plannedReturnAt: v.plannedReturnAt,
           },
         }),
       );
@@ -311,6 +391,7 @@ export async function createDeliveryRun(
           quantity: line.quantity,
           rate: line.rate,
           batchCode: line.batchCode,
+          tentativeDeliveryAt: line.tentativeDeliveryAt,
         },
       });
     }
@@ -323,7 +404,7 @@ export async function dispatchDeliveryRun(
   userId: string,
   role: string,
   id: string,
-  opts?: { locationId?: string },
+  opts?: { locationId?: string; dispatchedAt?: Date },
 ) {
   const projectId = await resolveProject(companyId, userId, role);
   const run = await prisma.deliveryRun.findFirst({
@@ -343,6 +424,8 @@ export async function dispatchDeliveryRun(
       );
     }
   }
+
+  const dispatchedAt = opts?.dispatchedAt ?? new Date();
 
   const updated = await prisma.$transaction(async (tx) => {
     const location = await getOrCreateProjectStockLocation(companyId, projectId, tx, {
@@ -380,6 +463,13 @@ export async function dispatchDeliveryRun(
 
     const soIds: string[] = [];
     for (const g of groups.values()) {
+      const stopEtas = g.lines
+        .map((l) => l.tentativeDeliveryAt)
+        .filter((d): d is Date => Boolean(d));
+      const tentativeDeliveryAt =
+        stopEtas.length > 0
+          ? new Date(Math.min(...stopEtas.map((d) => d.getTime())))
+          : null;
       const dcNumber = await nextSequentialNumberTx(tx, companyId, 'dc');
       const dc = await tx.deliveryChallan.create({
         data: {
@@ -391,7 +481,8 @@ export async function dispatchDeliveryRun(
           customerId: g.customerId,
           customerName: g.customerName,
           status: 'DISPATCHED',
-          dispatchedAt: new Date(),
+          dispatchedAt,
+          tentativeDeliveryAt,
           notes: `Delivery run ${run.runNumber}`,
           createdBy: userId,
           deliveryRunId: run.id,
@@ -434,7 +525,7 @@ export async function dispatchDeliveryRun(
 
     return tx.deliveryRun.update({
       where: { id: run.id },
-      data: { status: 'DISPATCHED', dispatchedAt: new Date() },
+      data: { status: 'DISPATCHED', dispatchedAt },
       include: runInclude,
     });
   });
@@ -475,4 +566,194 @@ export async function dispatchDeliveryRun(
   }
 
   return updated;
+}
+
+export async function listDeliveryRuns(
+  companyId: string,
+  userId: string,
+  role: string,
+  query: ListDeliveryRunsQuery,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  const from = query.from ? parseDateOnlyToDate(query.from) : undefined;
+  const to = query.to ? parseDateOnlyToDate(query.to) : undefined;
+  return prisma.deliveryRun.findMany({
+    where: {
+      companyId,
+      projectId,
+      ...(query.status ? { status: query.status } : {}),
+      ...(from || to
+        ? {
+            runDate: {
+              ...(from ? { gte: from } : {}),
+              ...(to ? { lte: to } : {}),
+            },
+          }
+        : {}),
+    },
+    orderBy: [{ runDate: 'desc' }, { createdAt: 'desc' }],
+    include: runInclude,
+    take: 100,
+  });
+}
+
+export async function getDeliveryRun(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  const run = await prisma.deliveryRun.findFirst({
+    where: { id, companyId, projectId },
+    include: runInclude,
+  });
+  if (!run) throw ApiError.notFound('Delivery run not found');
+  return run;
+}
+
+export async function updateDeliveryRun(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+  input: UpdateDeliveryRunInput,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  const existing = await prisma.deliveryRun.findFirst({
+    where: { id, companyId, projectId },
+  });
+  if (!existing) throw ApiError.notFound('Delivery run not found');
+  if (existing.status !== 'DRAFT') {
+    throw ApiError.badRequest('Only draft trips can be edited');
+  }
+
+  const resolvedLines = await buildValidatedLines(companyId, input, id);
+  const vehicleRows = await vehicleInputRows(companyId, input);
+
+  return prisma.$transaction(async (tx) => {
+    await tx.deliveryRunLine.deleteMany({ where: { deliveryRunId: id } });
+    await tx.deliveryRunVehicle.deleteMany({ where: { deliveryRunId: id } });
+    await tx.deliveryRun.update({
+      where: { id },
+      data: {
+        runDate: input.runDate ?? existing.runDate,
+        notes: input.notes?.trim() || null,
+        updatedAt: new Date(),
+      },
+    });
+    const vehicles = [];
+    for (const v of vehicleRows) {
+      vehicles.push(
+        await tx.deliveryRunVehicle.create({
+          data: {
+            id: randomUUID(),
+            deliveryRunId: id,
+            code: v.code,
+            label: v.label,
+            driverName: v.driverName,
+            fleetVehicleId: v.fleetVehicleId,
+            transportMode: v.transportMode,
+            transporterName: v.transporterName,
+            plannedDepartAt: v.plannedDepartAt,
+            plannedReturnAt: v.plannedReturnAt,
+          },
+        }),
+      );
+    }
+    const byCode = new Map(vehicles.map((v) => [v.code, v]));
+    for (const line of resolvedLines) {
+      const vehicle = byCode.get(line.vehicleCode)!;
+      await tx.deliveryRunLine.create({
+        data: {
+          id: randomUUID(),
+          deliveryRunId: id,
+          vehicleId: vehicle.id,
+          salesOrderId: line.salesOrderId,
+          salesOrderLineId: line.salesOrderLineId,
+          customerId: line.customerId,
+          customerName: line.customerName,
+          resourceId: line.resourceId,
+          itemName: line.itemName,
+          unit: line.unit,
+          quantity: line.quantity,
+          rate: line.rate,
+          batchCode: line.batchCode,
+          tentativeDeliveryAt: line.tentativeDeliveryAt,
+        },
+      });
+    }
+    return tx.deliveryRun.findUniqueOrThrow({ where: { id }, include: runInclude });
+  });
+}
+
+export async function cancelDeliveryRun(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  const run = await prisma.deliveryRun.findFirst({ where: { id, companyId, projectId } });
+  if (!run) throw ApiError.notFound('Delivery run not found');
+  if (run.status !== 'DRAFT') throw ApiError.badRequest('Only draft trips can be cancelled');
+  return prisma.deliveryRun.update({
+    where: { id },
+    data: { status: 'CANCELLED', updatedAt: new Date() },
+    include: runInclude,
+  });
+}
+
+export async function listDeliveryRunConflicts(
+  companyId: string,
+  userId: string,
+  role: string,
+  query: DeliveryRunConflictsQuery,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  await assertFleetVehicleForCompany(companyId, query.fleetVehicleId);
+  const probeStart = query.from;
+  const probeEnd = query.to;
+
+  const runs = await prisma.deliveryRun.findMany({
+    where: {
+      companyId,
+      projectId,
+      status: { in: ['DRAFT', 'DISPATCHED'] },
+      ...(query.excludeRunId ? { id: { not: query.excludeRunId } } : {}),
+      vehicles: { some: { fleetVehicleId: query.fleetVehicleId } },
+    },
+    include: {
+      vehicles: { where: { fleetVehicleId: query.fleetVehicleId } },
+      lines: true,
+    },
+  });
+
+  const conflicts: Array<{
+    runId: string;
+    runNumber: string;
+    status: string;
+    windowStart: string;
+    windowEnd: string;
+  }> = [];
+
+  for (const run of runs) {
+    for (const v of run.vehicles) {
+      const lineEtas = run.lines
+        .filter((l) => l.vehicleId === v.id)
+        .map((l) => l.tentativeDeliveryAt)
+        .filter((d): d is Date => Boolean(d));
+      const w = vehicleTripWindow(v, lineEtas);
+      if (tripTimeWindowsOverlap(probeStart, probeEnd, w.start, w.end)) {
+        conflicts.push({
+          runId: run.id,
+          runNumber: run.runNumber,
+          status: run.status,
+          windowStart: w.start.toISOString(),
+          windowEnd: w.end.toISOString(),
+        });
+      }
+    }
+  }
+  return conflicts;
 }

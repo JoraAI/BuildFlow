@@ -56,11 +56,26 @@ export function shipmentBatchesForOrder(order: SalesOrder): number {
 /** Trip + vehicle label for challan history (delivery-run dispatches). */
 export function challanTripLabel(item: DeliveryChallan): string | null {
   const runNo = item.deliveryRun?.runNumber;
-  const vehicle = item.deliveryRunVehicle?.label?.trim() || item.deliveryRunVehicle?.code;
+  const fleetPlate = item.deliveryRunVehicle?.fleetVehicle?.registrationNumber;
+  const vehicle =
+    fleetPlate ||
+    item.deliveryRunVehicle?.label?.trim() ||
+    item.deliveryRunVehicle?.code;
   const date = item.deliveryRun?.runDate?.slice(0, 10);
+  const mode =
+    item.deliveryRunVehicle?.transportMode === 'THIRD_PARTY'
+      ? item.deliveryRunVehicle?.transporterName
+        ? `Hired · ${item.deliveryRunVehicle.transporterName}`
+        : 'Hired transport'
+      : null;
   if (runNo && vehicle) {
-    return `Trip ${runNo} · ${vehicle}${date ? ` · ${date}` : ''}`;
+    return `Trip ${runNo} · ${vehicle}${mode ? ` · ${mode}` : ''}${date ? ` · ${date}` : ''}`;
   }
   if (runNo) return `Trip ${runNo}`;
   return null;
+}
+
+export function challanVehicleDriverLabel(item: DeliveryChallan): string | null {
+  const driver = item.deliveryRunVehicle?.driverName?.trim();
+  return driver || null;
 }

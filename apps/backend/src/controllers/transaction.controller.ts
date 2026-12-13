@@ -191,11 +191,105 @@ export async function createDeliveryRun(req: Request, res: Response, next: NextF
 }
 export async function dispatchDeliveryRun(req: Request, res: Response, next: NextFunction) {
   try {
+    const dispatchedAt =
+      req.body?.dispatchedAt instanceof Date
+        ? req.body.dispatchedAt
+        : typeof req.body?.dispatchedAt === 'string'
+          ? new Date(req.body.dispatchedAt)
+          : undefined;
     ok(
       res,
       await deliveryRunService.dispatchDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!, {
         locationId: typeof req.body?.locationId === 'string' ? req.body.locationId : undefined,
+        dispatchedAt,
       }),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listDeliveryRuns(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.listDeliveryRuns(req.user!.companyId, req.user!.id, req.user!.role, req.query as never),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getDeliveryRun(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.getDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateDeliveryRun(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.updateDeliveryRun(
+        req.user!.companyId,
+        req.user!.id,
+        req.user!.role,
+        req.params.id!,
+        req.body,
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cancelDeliveryRun(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.cancelDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listDeliveryRunConflicts(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.listDeliveryRunConflicts(
+        req.user!.companyId,
+        req.user!.id,
+        req.user!.role,
+        req.query as never,
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateDeliveryChallanTentativeDelivery(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    ok(
+      res,
+      await salesOrderService.updateDeliveryChallanTentativeDelivery(
+        req.user!.companyId,
+        req.user!.id,
+        req.user!.role,
+        req.params.id!,
+        req.body.tentativeDeliveryAt ?? null,
+      ),
     );
   } catch (err) {
     next(err);

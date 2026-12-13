@@ -17,8 +17,10 @@ import {
 } from '@/components/inventory/TransactionModals';
 import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/DispatchSheet';
 import { ReadyToShipPanel } from '@/components/inventory/ReadyToShipPanel';
+import { DispatchTripsBoard } from '@/components/inventory/DispatchTripsBoard';
 import {
   challanTripLabel,
+  challanVehicleDriverLabel,
   orderHasRemainingShipment,
   orderIsPartiallyShipped,
   orderHasUninvoicedShipments,
@@ -26,6 +28,7 @@ import {
   challanHasInvoice,
   shipmentBatchesForOrder,
 } from '@/utils/sales-fulfillment';
+import { formatDateTimeLabel } from '@/utils/datetime-field';
 import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
 import { useCompany } from '@/services/settings.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
@@ -62,7 +65,7 @@ type ChallanInvoiceConfirm = {
 };
 
 type Tab = 'orders' | 'schedule' | 'deliveries' | 'returns' | 'notes' | 'cash';
-type DeliveriesView = 'ready' | 'challans';
+type DeliveriesView = 'ready' | 'trips' | 'challans';
 /** Tabs rendered by the shared filtered list (schedule + cash have their own panels). */
 type ListTab = Exclude<Tab, 'cash' | 'schedule'>;
 
@@ -89,6 +92,7 @@ const STATUS_TABS: Record<ListTab, readonly SegmentedTab<string>[]> = {
     { value: 'ALL', label: 'All' },
     { value: 'DRAFT', label: 'Draft' },
     { value: 'DISPATCHED', label: 'Dispatched' },
+    { value: 'NEEDS_INVOICE', label: 'Needs invoice' },
     { value: 'DELIVERED', label: 'Delivered' },
     { value: 'CANCELLED', label: 'Cancelled' },
   ],
@@ -285,7 +289,10 @@ export default function InventorySalesScreen() {
         {batches.map((d) => (
           <Text key={d.id} className="text-[11px] text-muted">
             {d.dcNumber} · {d.status}
-            {d.dispatchedAt ? ` · ${d.dispatchedAt.slice(0, 10)}` : ''} · {d.lines.length} line(s)
+            {d.dispatchedAt ? ` · ${formatDateTimeLabel(d.dispatchedAt)}` : ''}
+            {challanHasInvoice(d) ? ' · Billed' : d.status !== 'DRAFT' && d.status !== 'CANCELLED' ? ' · Unbilled' : ''}
+            {' · '}
+            {d.lines.length} line(s)
           </Text>
         ))}
       </View>
@@ -632,6 +639,22 @@ export default function InventorySalesScreen() {
               {batchLabel ? ` · ${batchLabel}` : ''}
               {tripLabel && item.salesOrder ? ` · ${item.salesOrder.soNumber}` : ''}
             </Text>
+            {item.dispatchedAt ? (
+              <Text className="text-[11px] text-muted">
+                Dispatched {formatDateTimeLabel(item.dispatchedAt)}
+                {challanVehicleDriverLabel(item) ? ` · ${challanVehicleDriverLabel(item)}` : ''}
+              </Text>
+            ) : null}
+            {item.tentativeDeliveryAt ? (
+              <Text className="text-[11px] text-muted">
+                Tentative reach {formatDateTimeLabel(item.tentativeDeliveryAt)}
+              </Text>
+            ) : null}
+            {challanHasInvoice(item) ? (
+              <Text className="text-[11px] text-primary">Billed · {item.invoice?.invoiceNumber}</Text>
+            ) : item.status === 'DISPATCHED' || item.status === 'DELIVERED' ? (
+              <Text className="text-[11px] text-warning">Unbilled shipment</Text>
+            ) : null}
           </View>
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
@@ -921,6 +944,7 @@ export default function InventorySalesScreen() {
   const loading =
     (tab === 'orders' && orders.isLoading) ||
     (tab === 'deliveries' && deliveriesView === 'challans' && challans.isLoading) ||
+    (tab === 'deliveries' && deliveriesView === 'trips' && false) ||
     (tab === 'returns' && (salesReturns.isLoading || purchaseReturns.isLoading)) ||
     (tab === 'notes' && (creditNotes.isLoading || debitNotes.isLoading));
 
@@ -968,10 +992,17 @@ export default function InventorySalesScreen() {
         if (tab === 'orders' && status === 'AWAITING') {
           return orderHasRemainingShipment(row as SalesOrder);
         }
+        if (tab === 'deliveries' && deliveriesView === 'challans' && status === 'NEEDS_INVOICE') {
+          const dc = row as DeliveryChallan;
+          return (
+            (dc.status === 'DISPATCHED' || dc.status === 'DELIVERED') &&
+            !challanHasInvoice(dc)
+          );
+        }
         return matchesStatus(row.status, status);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allDataForTab, query, status, tab],
+    [allDataForTab, query, status, tab, deliveriesView],
   );
 
   // Deep-link focus (e.g. after PO inbox confirm) must not hide the row behind a stale status chip.
@@ -1007,8 +1038,29 @@ export default function InventorySalesScreen() {
 
   const deliveriesSubTabs: readonly SegmentedTab<DeliveriesView>[] = [
     { value: 'ready', label: 'Ready to ship' },
+    { value: 'trips', label: 'Trips' },
     { value: 'challans', label: 'Challan history' },
   ];
+
+  const openChallanInvoice = (
+    challanId: string,
+    hint?: { dcNumber: string; customerName: string; status: string },
+  ) => {
+    const dc = (challans.data ?? []).find((c: DeliveryChallan) => c.id === challanId);
+    const meta = dc ?? hint;
+    if (!meta) {
+      setTab('deliveries');
+      setDeliveriesView('challans');
+      return;
+    }
+    setChallanInvoiceConfirm({
+      challanId,
+      customerName: meta.customerName,
+      label: dc?.dcNumber ?? hint!.dcNumber,
+      deliverFirst: (dc?.status ?? hint!.status) === 'DISPATCHED',
+      focusDeliveryId: challanId,
+    });
+  };
 
   const pageChrome = (
     <>
@@ -1119,17 +1171,30 @@ export default function InventorySalesScreen() {
                   }
                 />
               ) : null}
+              {tab === 'deliveries' && deliveriesView === 'trips' ? (
+                <DispatchTripsBoard
+                  onOpenDispatch={() => openDispatch(null)}
+                  onInvoiceChallan={openChallanInvoice}
+                />
+              ) : null}
               <InventoryFilterBar
                 query={filters.query}
                 onQueryChange={filters.setQuery}
                 placeholder={SEARCH_PLACEHOLDER[tab as ListTab]}
-                statusTabs={tab === 'deliveries' && deliveriesView === 'ready' ? [] : STATUS_TABS[tab as ListTab]}
+                statusTabs={
+                  tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
+                    ? []
+                    : STATUS_TABS[tab as ListTab]
+                }
                 status={filters.status}
                 onStatusChange={filters.setStatus}
                 resultCount={{
-                  shown: tab === 'deliveries' && deliveriesView === 'ready' ? 0 : dataForTab.length,
+                  shown:
+                    tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
+                      ? 0
+                      : dataForTab.length,
                   total:
-                    tab === 'deliveries' && deliveriesView === 'ready'
+                    tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
                       ? 0
                       : tab === 'orders' && filters.status.toUpperCase() === 'ALL'
                         ? allDataForTab.filter((row) => row.status !== 'CANCELLED').length
@@ -1174,7 +1239,9 @@ export default function InventorySalesScreen() {
             ) : null
           }
           ListEmptyComponent={
-            tab === 'deliveries' && deliveriesView === 'ready' ? null : loading ? (
+            tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
+              ? null
+              : loading ? (
               <View className="gap-3">
                 {[1, 2, 3].map((i) => (
                   <LoadingSkeleton key={i} className="rounded-xl h-16" />
@@ -1244,6 +1311,11 @@ export default function InventorySalesScreen() {
           onClose={() => {
             setDispatchOpen(false);
             setDispatchPreset(null);
+          }}
+          onInvoiceChallan={(c) => openChallanInvoice(c.id, c)}
+          onViewChallans={() => {
+            setTab('deliveries');
+            setDeliveriesView('challans');
           }}
         />
       ) : null}

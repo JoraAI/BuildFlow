@@ -274,7 +274,17 @@ export async function listDeliveryChallans(companyId: string, userId: string, ro
       lines: true,
       salesOrder: { select: { id: true, soNumber: true } },
       deliveryRun: { select: { id: true, runNumber: true, runDate: true } },
-      deliveryRunVehicle: { select: { id: true, code: true, label: true, driverName: true } },
+      deliveryRunVehicle: {
+        select: {
+          id: true,
+          code: true,
+          label: true,
+          driverName: true,
+          transportMode: true,
+          transporterName: true,
+          fleetVehicle: { select: { id: true, registrationNumber: true, displayName: true } },
+        },
+      },
       invoice: { select: { id: true, invoiceNumber: true, status: true } },
     },
   });
@@ -686,6 +696,44 @@ export async function createInvoiceFromDeliveryChallan(
   });
 
   return invoice;
+}
+
+export async function updateDeliveryChallanTentativeDelivery(
+  companyId: string,
+  userId: string,
+  role: string,
+  deliveryChallanId: string,
+  tentativeDeliveryAt: Date | null,
+) {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  const dc = await prisma.deliveryChallan.findFirst({
+    where: { id: deliveryChallanId, companyId, projectId },
+  });
+  if (!dc) throw ApiError.notFound('Delivery challan not found');
+  if (dc.status === 'CANCELLED' || dc.status === 'DRAFT') {
+    throw ApiError.badRequest('Tentative reach time applies to dispatched deliveries');
+  }
+  return prisma.deliveryChallan.update({
+    where: { id: dc.id },
+    data: { tentativeDeliveryAt },
+    include: {
+      lines: true,
+      salesOrder: { select: { id: true, soNumber: true } },
+      deliveryRun: { select: { id: true, runNumber: true, runDate: true } },
+      deliveryRunVehicle: {
+        select: {
+          id: true,
+          code: true,
+          label: true,
+          driverName: true,
+          transportMode: true,
+          transporterName: true,
+          fleetVehicle: { select: { id: true, registrationNumber: true, displayName: true } },
+        },
+      },
+      invoice: { select: { id: true, invoiceNumber: true, status: true } },
+    },
+  });
 }
 
 export async function createInvoiceFromSalesOrder(

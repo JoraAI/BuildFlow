@@ -47,6 +47,7 @@ export interface DeliveryChallan {
   status: 'DRAFT' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
   dispatchedAt?: string | null;
   deliveredAt?: string | null;
+  tentativeDeliveryAt?: string | null;
   notes?: string | null;
   createdAt: string;
   lines: Array<{
@@ -59,7 +60,15 @@ export interface DeliveryChallan {
   }>;
   salesOrder?: { id: string; soNumber: string } | null;
   deliveryRun?: { id: string; runNumber: string; runDate: string } | null;
-  deliveryRunVehicle?: { id: string; code: string; label: string; driverName?: string | null } | null;
+  deliveryRunVehicle?: {
+    id: string;
+    code: string;
+    label: string;
+    driverName?: string | null;
+    transportMode?: 'OWN' | 'THIRD_PARTY';
+    transporterName?: string | null;
+    fleetVehicle?: { id: string; registrationNumber: string; displayName?: string | null } | null;
+  } | null;
   invoice?: { id: string; invoiceNumber: string; status: string } | null;
 }
 
@@ -135,6 +144,7 @@ const transactionKeys = {
   salesOrders: ['transactions', 'sales-orders'] as const,
   deliveryChallans: ['transactions', 'delivery-challans'] as const,
   openShipments: ['transactions', 'delivery-runs', 'open-shipments'] as const,
+  deliveryRuns: ['transactions', 'delivery-runs', 'list'] as const,
   salesReturns: ['transactions', 'returns', 'sales'] as const,
   purchaseReturns: ['transactions', 'returns', 'purchase'] as const,
   creditNotes: ['transactions', 'notes', 'credit'] as const,
@@ -314,13 +324,31 @@ export type OpenShipmentLine = {
   rate: number;
 };
 
+export type DeliveryRunVehicleRow = {
+  id: string;
+  code: string;
+  label: string;
+  driverName?: string | null;
+  fleetVehicleId?: string | null;
+  transportMode?: 'OWN' | 'THIRD_PARTY';
+  transporterName?: string | null;
+  plannedDepartAt?: string | null;
+  plannedReturnAt?: string | null;
+  fleetVehicle?: {
+    id: string;
+    registrationNumber: string;
+    displayName?: string | null;
+  } | null;
+};
+
 export type DeliveryRun = {
   id: string;
   runNumber: string;
   status: 'DRAFT' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
   runDate: string;
+  dispatchedAt?: string | null;
   notes?: string | null;
-  vehicles: Array<{ id: string; code: string; label: string; driverName?: string | null }>;
+  vehicles: DeliveryRunVehicleRow[];
   lines: Array<{
     id: string;
     vehicleId: string;
@@ -330,8 +358,40 @@ export type DeliveryRun = {
     itemName: string;
     unit: string;
     quantity: string | number;
+    tentativeDeliveryAt?: string | null;
   }>;
-  challans?: Array<{ id: string; dcNumber: string; customerName: string; status: string }>;
+  challans?: Array<{
+    id: string;
+    dcNumber: string;
+    customerName: string;
+    status: string;
+    dispatchedAt?: string | null;
+    tentativeDeliveryAt?: string | null;
+    salesOrderId?: string | null;
+    invoice?: { id: string; invoiceNumber: string; status: string } | null;
+  }>;
+};
+
+export type CreateDeliveryRunPayload = {
+  runDate?: string;
+  notes?: string;
+  vehicles: Array<{
+    code: string;
+    label: string;
+    driverName?: string | null;
+    fleetVehicleId?: string;
+    transportMode?: 'OWN' | 'THIRD_PARTY';
+    transporterName?: string | null;
+    plannedDepartAt?: string;
+    plannedReturnAt?: string;
+  }>;
+  lines: Array<{
+    salesOrderLineId: string;
+    quantity: number;
+    vehicleCode: string;
+    batchCode?: string | null;
+    tentativeDeliveryAt?: string;
+  }>;
 };
 
 export function useOpenShipments(
@@ -347,19 +407,49 @@ export function useOpenShipments(
   });
 }
 
+export function useDeliveryRuns(from: string, to: string, enabled = true) {
+  return useQuery({
+    queryKey: [...transactionKeys.deliveryRuns, from, to],
+    enabled,
+    queryFn: () =>
+      apiFetch<DeliveryRun[]>(
+        `/inventory/transactions/delivery-runs?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      ),
+  });
+}
+
+export function useDeliveryRun(id: string | null) {
+  return useQuery({
+    queryKey: ['transactions', 'delivery-runs', id],
+    enabled: Boolean(id),
+    queryFn: () => apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}`),
+  });
+}
+
+export function useDeliveryRunConflicts(
+  params: { fleetVehicleId: string; from: string; to: string; excludeRunId?: string } | null,
+) {
+  return useQuery({
+    queryKey: ['transactions', 'delivery-runs', 'conflicts', params],
+    enabled: Boolean(params?.fleetVehicleId),
+    queryFn: () => {
+      const q = new URLSearchParams({
+        fleetVehicleId: params!.fleetVehicleId,
+        from: params!.from,
+        to: params!.to,
+      });
+      if (params!.excludeRunId) q.set('excludeRunId', params!.excludeRunId);
+      return apiFetch<
+        Array<{ runId: string; runNumber: string; status: string; windowStart: string; windowEnd: string }>
+      >(`/inventory/transactions/delivery-runs/conflicts?${q.toString()}`);
+    },
+  });
+}
+
 export function useCreateDeliveryRun() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: {
-      notes?: string;
-      vehicles: Array<{ code: string; label: string; driverName?: string | null }>;
-      lines: Array<{
-        salesOrderLineId: string;
-        quantity: number;
-        vehicleCode: string;
-        batchCode?: string | null;
-      }>;
-    }) =>
+    mutationFn: (input: CreateDeliveryRunPayload) =>
       apiFetch<DeliveryRun>('/inventory/transactions/delivery-runs', {
         method: 'POST',
         body: JSON.stringify(input),
@@ -368,13 +458,37 @@ export function useCreateDeliveryRun() {
   });
 }
 
+export function useCancelDeliveryRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/cancel`, { method: 'POST' }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
 export function useDispatchDeliveryRun() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, locationId }: { id: string; locationId?: string }) =>
+    mutationFn: ({ id, locationId, dispatchedAt }: { id: string; locationId?: string; dispatchedAt?: string }) =>
       apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/dispatch`, {
         method: 'POST',
-        body: JSON.stringify(locationId ? { locationId } : {}),
+        body: JSON.stringify({
+          ...(locationId ? { locationId } : {}),
+          ...(dispatchedAt ? { dispatchedAt } : {}),
+        }),
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
+export function useUpdateChallanTentativeDelivery() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tentativeDeliveryAt }: { id: string; tentativeDeliveryAt: string | null }) =>
+      apiFetch<DeliveryChallan>(`/inventory/transactions/delivery-challans/${id}/tentative-delivery`, {
+        method: 'PATCH',
+        body: JSON.stringify({ tentativeDeliveryAt }),
       }),
     onSuccess: () => invalidateTransactions(qc),
   });

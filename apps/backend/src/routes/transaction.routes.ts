@@ -19,6 +19,10 @@ import {
   createDeliveryChallanSchema,
   createDeliveryRunSchema,
   dispatchDeliveryRunSchema,
+  listDeliveryRunsQuerySchema,
+  updateDeliveryRunSchema,
+  deliveryRunConflictsQuerySchema,
+  updateChallanTentativeDeliverySchema,
   createInvoiceFromSalesOrderSchema,
   createInvoiceFromChallanSchema,
   createSalesReturnSchema,
@@ -64,11 +68,38 @@ transactionRouter.post('/sales-orders/:id/invoice', canManage, validate({ params
 
 // Delivery runs (multi-customer / multi-vehicle) — static paths before :id challans
 transactionRouter.get('/delivery-runs/open-shipments', transactionController.listOpenShipments);
+transactionRouter.get(
+  '/delivery-runs/conflicts',
+  validate({ query: deliveryRunConflictsQuerySchema }),
+  transactionController.listDeliveryRunConflicts,
+);
+transactionRouter.get(
+  '/delivery-runs',
+  validate({ query: listDeliveryRunsQuerySchema }),
+  transactionController.listDeliveryRuns,
+);
 transactionRouter.post(
   '/delivery-runs',
   canManage,
   validate({ body: createDeliveryRunSchema }),
   transactionController.createDeliveryRun,
+);
+transactionRouter.get(
+  '/delivery-runs/:id',
+  validate({ params: idParams }),
+  transactionController.getDeliveryRun,
+);
+transactionRouter.patch(
+  '/delivery-runs/:id',
+  canManage,
+  validate({ params: idParams, body: updateDeliveryRunSchema }),
+  transactionController.updateDeliveryRun,
+);
+transactionRouter.post(
+  '/delivery-runs/:id/cancel',
+  canManage,
+  validate({ params: idParams }),
+  transactionController.cancelDeliveryRun,
 );
 transactionRouter.post(
   '/delivery-runs/:id/dispatch',
@@ -98,6 +129,12 @@ transactionRouter.post(
   canManage,
   validate({ params: idParams, body: createInvoiceFromChallanSchema }),
   transactionController.createInvoiceFromDeliveryChallan,
+);
+transactionRouter.patch(
+  '/delivery-challans/:id/tentative-delivery',
+  canManage,
+  validate({ params: idParams, body: updateChallanTentativeDeliverySchema }),
+  transactionController.updateDeliveryChallanTentativeDelivery,
 );
 
 // Returns
