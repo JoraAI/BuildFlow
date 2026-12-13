@@ -415,6 +415,7 @@ export function useDeliveryRuns(from: string, to: string, enabled = true) {
   return useQuery({
     queryKey: [...transactionKeys.deliveryRuns, from, to],
     enabled,
+    retry: false,
     queryFn: () =>
       apiFetch<DeliveryRun[]>(
         `/inventory/transactions/delivery-runs?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,

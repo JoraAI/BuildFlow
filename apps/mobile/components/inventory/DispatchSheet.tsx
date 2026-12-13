@@ -27,6 +27,7 @@ import {
 import { dateOnlyFromDate, todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { rideDisplayName } from '@/utils/ride-display';
+import { ApiError } from '@/lib/api-client';
 
 export const RIDE_PLACEHOLDER_VEHICLE_CODE = 'RIDE';
 
@@ -400,13 +401,19 @@ export function DispatchSheet({
   const addToRide = async () => {
     if (!validateSelection()) return;
     await run(async () => {
-      const payload = buildPayload();
-      const saved =
-        draftTarget !== 'new'
-          ? await updateRun.mutateAsync({ id: draftTarget, ...payload })
-          : await createRun.mutateAsync(payload);
-      toast.success(`Added to ${rideDisplayName(saved)}. Start it from the ride board.`);
-      onClose();
+      try {
+        const payload = buildPayload();
+        const saved =
+          draftTarget !== 'new'
+            ? await updateRun.mutateAsync({ id: draftTarget, ...payload })
+            : await createRun.mutateAsync(payload);
+        toast.success(`Added to ${rideDisplayName(saved)}. Start it from the ride board.`);
+        onClose();
+      } catch (e) {
+        const msg =
+          e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Could not save ride';
+        toast.error(msg);
+      }
     });
   };
 
@@ -467,6 +474,14 @@ export function DispatchSheet({
               style={{ flex: 1, minHeight: 0 }}
             >
               <Text className="text-sm font-semibold text-text mb-2">Select ride</Text>
+              {draftsQ.isError ? (
+                <View className="mb-2 p-3 rounded-xl border border-destructive/40 bg-destructive/5">
+                  <Text className="text-xs text-destructive">
+                    Could not load draft rides. If this started right after a deploy, run database
+                    migrations on the enterprise backend, then refresh.
+                  </Text>
+                </View>
+              ) : null}
               <Pressable
                 onPress={() => pickDraft('new')}
                 className={`p-3 rounded-xl border mb-2 ${

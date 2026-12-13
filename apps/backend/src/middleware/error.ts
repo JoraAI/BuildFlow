@@ -88,6 +88,19 @@ export function errorHandler(
       );
       return;
     }
+    // P2022 = column does not exist (deploy ahead of migrate deploy)
+    if (err.code === 'P2022') {
+      const column = String(err.meta?.column ?? err.message ?? '');
+      if (column.includes('ride_name')) {
+        fail(
+          res,
+          ApiError.badRequest(
+            'Database migration required: run `pnpm db:migrate:deploy` on the enterprise database (20261213150000_delivery_run_ride_name).',
+          ),
+        );
+        return;
+      }
+    }
   }
 
   // Prisma validation errors (malformed data)
