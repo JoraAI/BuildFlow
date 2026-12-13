@@ -66,10 +66,18 @@ function withLinesInclude() {
 }
 
 export async function listSalesOrders(companyId: string, userId: string, role: string) {
+  const company = await prisma.company.findUniqueOrThrow({
+    where: { id: companyId },
+    select: { subscriptionPlan: true },
+  });
   const projectId = await resolveDefaultProject(companyId, userId, role);
   await backfillStockIssueSalesOrders(companyId, projectId);
+  const where =
+    company.subscriptionPlan === 'INVENTORY'
+      ? { companyId }
+      : { companyId, projectId };
   return prisma.salesOrder.findMany({
-    where: { companyId, projectId },
+    where,
     orderBy: { createdAt: 'desc' },
     include: withLinesInclude(),
   });

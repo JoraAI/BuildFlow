@@ -962,6 +962,9 @@ export default function InventorySalesScreen() {
     () =>
       allDataForTab.filter((row) => {
         if (!matchesText(haystack(row), query)) return false;
+        if (tab === 'orders' && status.toUpperCase() === 'ALL' && row.status === 'CANCELLED') {
+          return false;
+        }
         if (tab === 'orders' && status === 'AWAITING') {
           return orderHasRemainingShipment(row as SalesOrder);
         }
@@ -1077,6 +1080,15 @@ export default function InventorySalesScreen() {
               {tab === 'orders' ? (
                 <View className="px-4 pb-2">
                   <CustomerPoUploadCard />
+                  {orders.isError ? (
+                    <Card className="p-3 mt-2 border border-danger/40">
+                      <Text className="text-sm text-danger mb-2">
+                        Could not load sales orders:{' '}
+                        {orders.error instanceof Error ? orders.error.message : 'Request failed'}
+                      </Text>
+                      <Button label="Retry" size="sm" variant="secondary" onPress={() => void orders.refetch()} />
+                    </Card>
+                  ) : null}
                 </View>
               ) : null}
               {tab === 'deliveries' ? (
@@ -1116,7 +1128,12 @@ export default function InventorySalesScreen() {
                 onStatusChange={filters.setStatus}
                 resultCount={{
                   shown: tab === 'deliveries' && deliveriesView === 'ready' ? 0 : dataForTab.length,
-                  total: tab === 'deliveries' && deliveriesView === 'ready' ? 0 : allDataForTab.length,
+                  total:
+                    tab === 'deliveries' && deliveriesView === 'ready'
+                      ? 0
+                      : tab === 'orders' && filters.status.toUpperCase() === 'ALL'
+                        ? allDataForTab.filter((row) => row.status !== 'CANCELLED').length
+                        : allDataForTab.length,
                 }}
                 isFiltered={filters.isFiltered}
                 onClear={filters.clearAll}

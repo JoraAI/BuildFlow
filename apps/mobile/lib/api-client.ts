@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { API_BASE_URL, SECURE_STORE_KEYS } from '@/constants';
+import { getApiBaseUrl, SECURE_STORE_KEYS } from '@/constants';
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system';
 import { useAuthStore } from '@/stores/auth.store';
@@ -133,7 +133,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   let res: Response;
   try {
     // FIX (MOB-H6): On web, include credentials so httpOnly cookies are sent.
-    res = await fetch(`${API_BASE_URL}${path}`, {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
       ...init,
       headers,
       ...webCredentials(),
@@ -141,7 +141,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   } catch {
     throw new ApiError(
       'NETWORK_ERROR',
-      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+      `Unable to reach the API at ${getApiBaseUrl()}. Check the backend is up and CORS allows this origin.`,
       0,
     );
   }
@@ -158,7 +158,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
         processQueue(newToken);
         if (newToken) {
           headers.Authorization = `Bearer ${newToken}`;
-          const retryRes = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+          const retryRes = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, ...webCredentials() });
           const retryBody: ApiResponse<T> = await retryRes.json();
           if (!retryRes.ok || !retryBody.success) {
             throwApiError(retryRes.status, retryBody.error);
@@ -227,11 +227,11 @@ export async function apiFetchList<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+    res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, ...webCredentials() });
   } catch {
     throw new ApiError(
       'NETWORK_ERROR',
-      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+      `Unable to reach the API at ${getApiBaseUrl()}. Check the backend is up and CORS allows this origin.`,
       0,
     );
   }
@@ -265,11 +265,11 @@ export async function apiFetchList<T>(
     if (refreshedToken) {
       headers.Authorization = `Bearer ${refreshedToken}`;
       try {
-        res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+        res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, ...webCredentials() });
       } catch {
         throw new ApiError(
           'NETWORK_ERROR',
-          `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+          `Unable to reach the API at ${getApiBaseUrl()}. Check the backend is up and CORS allows this origin.`,
           0,
         );
       }
@@ -304,11 +304,11 @@ async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+    res = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, ...webCredentials() });
   } catch {
     throw new ApiError(
       'NETWORK_ERROR',
-      `Unable to reach the API at ${API_BASE_URL}. Check the backend is up and CORS allows this origin.`,
+      `Unable to reach the API at ${getApiBaseUrl()}. Check the backend is up and CORS allows this origin.`,
       0,
     );
   }
@@ -322,7 +322,7 @@ async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise
         processQueue(newToken);
         if (newToken) {
           headers.Authorization = `Bearer ${newToken}`;
-          return fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+          return fetch(`${getApiBaseUrl()}${path}`, { ...init, headers, ...webCredentials() });
         }
         await useAuthStore.getState().logout();
         throw new ApiError('SESSION_EXPIRED', 'Session expired. Please login again.', 401);
@@ -477,7 +477,7 @@ export async function refreshAccessToken(): Promise<string | null> {
   const refreshToken =
     storedRefresh && storedRefresh !== 'undefined' ? storedRefresh : null;
 
-  const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+  const res = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(refreshToken ? { refreshToken } : {}),

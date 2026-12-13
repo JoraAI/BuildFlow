@@ -1,14 +1,30 @@
 /**
  * BuildFlow Mobile - App constants
  */
+import { Platform } from 'react-native';
 import { Role } from '@buildflow/shared';
 
 /**
  * Expo inlines `process.env.EXPO_PUBLIC_*` at build time (static dot access only).
  * Do not use optional chaining or dynamic access - Vercel builds will keep localhost.
  */
-export const API_BASE_URL =
+const BAKED_API_BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+
+/** Build-time default (dev / native). Prefer {@link getApiBaseUrl} for HTTP calls. */
+export const API_BASE_URL = BAKED_API_BASE_URL;
+
+/**
+ * On web, use the current host + `/api` so every Vercel deployment (production,
+ * preview, tenant alias) hits its own rewrite to Render instead of a baked
+ * localhost or sibling-domain URL that can CORS-fail or point at an empty dev API.
+ */
+export function getApiBaseUrl(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/api`;
+  }
+  return BAKED_API_BASE_URL;
+}
 
 export const SECURE_STORE_KEYS = {
   ACCESS_TOKEN: 'bf_access_token',
