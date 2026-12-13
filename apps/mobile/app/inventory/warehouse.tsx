@@ -9,7 +9,18 @@
  */
 import React, { useMemo, useState } from 'react';
 import { View, Text } from 'react-native';
-import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
+import {
+  Card,
+  Badge,
+  Button,
+  EmptyState,
+  LoadingSkeleton,
+  toast,
+  BusyOverlay,
+  useBusy,
+  type OverflowMenuItem,
+} from '@/components/ui';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { confirmThenRun } from '@/utils/confirm';
 import { useViewport } from '@/hooks/useViewport';
 import { InventoryScreenList } from '@/components/inventory/InventoryScreenList';
@@ -114,6 +125,146 @@ export default function InventoryWarehouseScreen() {
     else setCountOpen(true);
   };
 
+  const warehousePageActions = (): OverflowMenuItem[] => [
+    {
+      key: 'create',
+      label: headerLabel,
+      icon: 'add-circle-outline',
+      tone: 'accent',
+      onPress: headerAction,
+    },
+  ];
+
+  const locationMenuItems = (item: Warehouse): OverflowMenuItem[] => {
+    const items: OverflowMenuItem[] = [
+      {
+        key: 'edit',
+        label: 'Edit',
+        icon: 'create-outline',
+        onPress: () => {
+          setEditingWh(item);
+          setWhOpen(true);
+        },
+      },
+    ];
+    if (!item.isDefault) {
+      items.push({
+        key: 'default',
+        label: 'Set as default',
+        icon: 'star-outline',
+        onPress: () =>
+          void run(async () => {
+            await updateWh.mutateAsync({ id: item.id, isDefault: true });
+            toast.success('Default warehouse updated');
+          }),
+      });
+    }
+    if (item.isActive && !item.isDefault) {
+      items.push({
+        key: 'deactivate',
+        label: 'Deactivate',
+        icon: 'ban-outline',
+        tone: 'danger',
+        onPress: () =>
+          void confirmThenRun(
+            'Deactivate this warehouse?',
+            'It stays in history but can no longer receive stock.',
+            () =>
+              run(async () => {
+                await updateWh.mutateAsync({ id: item.id, isActive: false });
+                toast.success('Warehouse deactivated');
+              }),
+          ),
+      });
+    }
+    return items;
+  };
+
+  const transferMenuItems = (item: TransferOrder): OverflowMenuItem[] => {
+    const items: OverflowMenuItem[] = [];
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'dispatch',
+        label: 'Dispatch (stock OUT)',
+        icon: 'arrow-forward-outline',
+        tone: 'accent',
+        onPress: () =>
+          void confirmThenRun(
+            'Dispatch this transfer?',
+            'Stock will leave the source warehouse.',
+            () =>
+              run(async () => {
+                await transferAction.mutateAsync({ id: item.id, action: 'dispatch' });
+                toast.success('Dispatched - stock moved OUT');
+              }),
+          ),
+      });
+      items.push({
+        key: 'cancel',
+        label: 'Cancel transfer',
+        icon: 'close-circle-outline',
+        tone: 'danger',
+        onPress: () =>
+          void run(async () => {
+            await transferAction.mutateAsync({ id: item.id, action: 'cancel' });
+            toast.info('Transfer cancelled');
+          }),
+      });
+    }
+    if (item.status === 'IN_TRANSIT') {
+      items.push({
+        key: 'receive',
+        label: 'Receive (stock IN)',
+        icon: 'download-outline',
+        tone: 'accent',
+        onPress: () =>
+          void confirmThenRun(
+            'Receive this transfer?',
+            'Stock will land in the destination warehouse.',
+            () =>
+              run(async () => {
+                await transferAction.mutateAsync({ id: item.id, action: 'receive' });
+                toast.success('Received - stock landed at destination');
+              }),
+          ),
+      });
+    }
+    return items;
+  };
+
+  const countMenuItems = (item: StockCount): OverflowMenuItem[] => {
+    if (item.status !== 'DRAFT') return [];
+    return [
+      {
+        key: 'approve',
+        label: 'Approve (write adjustments)',
+        icon: 'checkmark-circle-outline',
+        tone: 'accent',
+        onPress: () =>
+          void confirmThenRun(
+            'Approve this stock count?',
+            'The counted quantities will be written as STOCKTAKE adjustments.',
+            () =>
+              run(async () => {
+                await countAction.mutateAsync({ id: item.id, action: 'approve' });
+                toast.success('Stock count approved');
+              }),
+          ),
+      },
+      {
+        key: 'cancel',
+        label: 'Cancel count',
+        icon: 'close-circle-outline',
+        tone: 'danger',
+        onPress: () =>
+          void run(async () => {
+            await countAction.mutateAsync({ id: item.id, action: 'cancel' });
+            toast.info('Count cancelled');
+          }),
+      },
+    ];
+  };
+
   const renderLocation = ({ item }: { item: Warehouse }) => {
     const skus = item.balances.filter((b) => Number(b.quantity) !== 0).length;
     // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop row.
@@ -131,47 +282,8 @@ export default function InventoryWarehouseScreen() {
           <View className="flex-1 items-end">
             <Badge color={item.isActive ? 'success' : 'danger'} label={item.isActive ? 'Active' : 'Inactive'} />
           </View>
-          <View className="flex-[1.4] flex-row flex-wrap justify-end gap-2 pl-2">
-            <Button
-              label="Edit"
-              size="sm"
-              variant="secondary"
-              onPress={() => {
-                setEditingWh(item);
-                setWhOpen(true);
-              }}
-            />
-            {item.isActive && !item.isDefault ? (
-              <Button
-                label="Deactivate"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() =>
-                  void confirmThenRun(
-                    'Deactivate this warehouse?',
-                    'It stays in history but can no longer receive stock.',
-                    () =>
-                      run(async () => {
-                        await updateWh.mutateAsync({ id: item.id, isActive: false });
-                        toast.success('Warehouse deactivated');
-                      }),
-                  )
-                }
-              />
-            ) : null}
-            {!item.isDefault ? (
-              <Button
-                label="Set default"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await updateWh.mutateAsync({ id: item.id, isDefault: true });
-                  toast.success('Default warehouse updated');
-                })}
-              />
-            ) : null}
+          <View className="flex-[1.4] flex-row justify-end pl-2">
+            <RowActionsMenu items={locationMenuItems(item)} title={item.name} />
           </View>
         </View>
       );
@@ -191,47 +303,8 @@ export default function InventoryWarehouseScreen() {
             <Text className="text-[11px] text-muted mt-0.5">{skus} item(s) with stock</Text>
           </View>
         </View>
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          <Button
-            label="Edit"
-            size="sm"
-            variant="secondary"
-            onPress={() => {
-              setEditingWh(item);
-              setWhOpen(true);
-            }}
-          />
-          {!item.isDefault ? (
-            <Button
-              label="Set default"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await updateWh.mutateAsync({ id: item.id, isDefault: true });
-                toast.success('Default warehouse updated');
-              })}
-            />
-          ) : null}
-          {item.isActive && !item.isDefault ? (
-            <Button
-              label="Deactivate"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() =>
-                void confirmThenRun(
-                  'Deactivate this warehouse?',
-                  'It stays in history but can no longer receive stock.',
-                  () =>
-                    run(async () => {
-                      await updateWh.mutateAsync({ id: item.id, isActive: false });
-                      toast.info('Warehouse deactivated');
-                    }),
-                )
-              }
-            />
-          ) : null}
+        <View className="flex-row justify-end mt-3">
+          <RowActionsMenu items={locationMenuItems(item)} title={item.name} />
         </View>
       </Card>
     );
@@ -249,57 +322,8 @@ export default function InventoryWarehouseScreen() {
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
           </View>
           <Text className="flex-1 text-sm text-muted text-right">{item.lines.length} line(s)</Text>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            {item.status === 'DRAFT' ? (
-              <>
-                <Button
-                  label="Dispatch"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  onPress={() =>
-                    void confirmThenRun(
-                      'Dispatch this transfer?',
-                      'Stock will leave the source warehouse.',
-                      () =>
-                        run(async () => {
-                          await transferAction.mutateAsync({ id: item.id, action: 'dispatch' });
-                          toast.success('Dispatched - stock moved OUT');
-                        }),
-                    )
-                  }
-                />
-                <Button
-                  label="Cancel"
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await transferAction.mutateAsync({ id: item.id, action: 'cancel' });
-                    toast.info('Transfer cancelled');
-                  })}
-                />
-              </>
-            ) : null}
-            {item.status === 'IN_TRANSIT' ? (
-              <Button
-                label="Receive"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() =>
-                  void confirmThenRun(
-                    'Receive this transfer?',
-                    'Stock will land in the destination warehouse.',
-                    () =>
-                      run(async () => {
-                        await transferAction.mutateAsync({ id: item.id, action: 'receive' });
-                        toast.success('Received - stock landed at destination');
-                      }),
-                  )
-                }
-              />
-            ) : null}
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={transferMenuItems(item)} title={item.transferNumber} />
           </View>
         </View>
       );
@@ -318,57 +342,8 @@ export default function InventoryWarehouseScreen() {
         </View>
         <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
       </View>
-      <View className="flex-row flex-wrap gap-2 mt-3">
-        {item.status === 'DRAFT' ? (
-          <>
-            <Button
-              label="Dispatch (stock OUT)"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() =>
-                void confirmThenRun(
-                  'Dispatch this transfer?',
-                  'Stock will leave the source warehouse.',
-                  () =>
-                    run(async () => {
-                      await transferAction.mutateAsync({ id: item.id, action: 'dispatch' });
-                      toast.success('Dispatched - stock moved OUT');
-                    }),
-                )
-              }
-            />
-            <Button
-              label="Cancel"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await transferAction.mutateAsync({ id: item.id, action: 'cancel' });
-                toast.info('Transfer cancelled');
-              })}
-            />
-          </>
-        ) : null}
-        {item.status === 'IN_TRANSIT' ? (
-          <Button
-            label="Receive (stock IN)"
-            size="sm"
-            variant="accent"
-            disabled={busy}
-            onPress={() =>
-              void confirmThenRun(
-                'Receive this transfer?',
-                'Stock will land in the destination warehouse.',
-                () =>
-                  run(async () => {
-                    await transferAction.mutateAsync({ id: item.id, action: 'receive' });
-                    toast.success('Received - stock landed at destination');
-                  }),
-              )
-            }
-          />
-        ) : null}
+      <View className="flex-row justify-end mt-3">
+        <RowActionsMenu items={transferMenuItems(item)} title={item.transferNumber} />
       </View>
     </Card>
   );
@@ -389,38 +364,8 @@ export default function InventoryWarehouseScreen() {
           <Text className="flex-1 text-sm text-text text-right">
             {variance > 0 ? `variance ${variance.toFixed(2)}` : 'no variance'}
           </Text>
-          <View className="flex-[1.4] flex-row flex-wrap justify-end gap-2 pl-2">
-            {item.status === 'DRAFT' ? (
-              <>
-                <Button
-                  label="Approve"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  onPress={() =>
-                    void confirmThenRun(
-                      'Approve this stock count?',
-                      'The counted quantities will be written as STOCKTAKE adjustments.',
-                      () =>
-                        run(async () => {
-                          await countAction.mutateAsync({ id: item.id, action: 'approve' });
-                          toast.success('Stock count approved');
-                        }),
-                    )
-                  }
-                />
-                <Button
-                  label="Cancel"
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await countAction.mutateAsync({ id: item.id, action: 'cancel' });
-                    toast.info('Count cancelled');
-                  })}
-                />
-              </>
-            ) : null}
+          <View className="flex-[1.4] flex-row justify-end pl-2">
+            <RowActionsMenu items={countMenuItems(item)} title={item.countNumber} />
           </View>
         </View>
       );
@@ -438,34 +383,8 @@ export default function InventoryWarehouseScreen() {
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
         {item.status === 'DRAFT' ? (
-          <View className="flex-row flex-wrap gap-2 mt-3">
-            <Button
-              label="Approve (write adjustments)"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() =>
-                void confirmThenRun(
-                  'Approve this stock count?',
-                  'The counted quantities will be written as STOCKTAKE adjustments.',
-                  () =>
-                    run(async () => {
-                      await countAction.mutateAsync({ id: item.id, action: 'approve' });
-                      toast.success('Stock count approved');
-                    }),
-                )
-              }
-            />
-            <Button
-              label="Cancel"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await countAction.mutateAsync({ id: item.id, action: 'cancel' });
-                toast.info('Count cancelled');
-              })}
-            />
+          <View className="flex-row justify-end mt-3">
+            <RowActionsMenu items={countMenuItems(item)} title={item.countNumber} />
           </View>
         ) : null}
       </Card>
@@ -529,7 +448,7 @@ export default function InventoryWarehouseScreen() {
             Multi-location stock, transfers and stock counts.
           </Text>
         </View>
-        <Button label={headerLabel} variant="accent" size="sm" onPress={headerAction} />
+        <RowActionsMenu items={warehousePageActions()} title="Warehouse actions" />
       </View>
 
       <SegmentedTabsInline

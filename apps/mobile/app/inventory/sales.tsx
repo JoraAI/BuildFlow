@@ -1,7 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
+import {
+  Card,
+  Badge,
+  Button,
+  EmptyState,
+  LoadingSkeleton,
+  toast,
+  BusyOverlay,
+  useBusy,
+  type OverflowMenuItem,
+} from '@/components/ui';
+import { CollapsibleNavSection } from '@/components/inventory/CollapsibleNavSection';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import {
@@ -263,13 +275,6 @@ export default function InventorySalesScreen() {
     setDispatchOpen(true);
   };
 
-  const headerAction = () => {
-    if (tab === 'orders') setSoOpen(true);
-    else if (tab === 'deliveries') openDispatch(null);
-  };
-  const headerLabel =
-    tab === 'orders' ? 'New order' : tab === 'deliveries' ? 'Dispatch' : undefined;
-
   const orderLines = (item: SalesOrder): PreviewLine[] =>
     item.lines.map((l) => ({
       key: l.id,
@@ -327,15 +332,267 @@ export default function InventorySalesScreen() {
     return ok;
   };
 
-  const renderOrder = ({ item }: { item: SalesOrder }) => {
-    const { poLabel, needsInbox, inboxId } = customerPoUi(item);
+  const salesOrderMenuItems = (item: SalesOrder): OverflowMenuItem[] => {
+    const { needsInbox, inboxId } = customerPoUi(item);
     const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
-    const partialShipped = orderIsPartiallyShipped(item);
     const partialInvoiced = orderIsPartiallyInvoiced(item);
     const canShip =
       (item.status === 'CONFIRMED' || item.status === 'DELIVERED') &&
       orderHasRemainingShipment(item) &&
       !hasDraftChallan;
+    const items: OverflowMenuItem[] = [];
+    if (needsInbox && inboxId) {
+      items.push({
+        key: 'inbox',
+        label: 'Check in PO inbox',
+        icon: 'mail-unread-outline',
+        tone: 'accent',
+        onPress: () => router.push(`/inventory/inbound-orders?review=${inboxId}` as never),
+      });
+    }
+    if (item.status === 'DRAFT' && !needsInbox) {
+      items.push({
+        key: 'confirm',
+        label: 'Confirm order',
+        icon: 'checkmark-circle-outline',
+        onPress: () =>
+          void run(async () => {
+            await soAction.mutateAsync({ id: item.id, action: 'confirm' });
+            toast.success('Order confirmed');
+          }),
+      });
+    }
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'delete',
+        label: 'Delete draft',
+        icon: 'trash-outline',
+        tone: 'danger',
+        onPress: () => void deleteDraftSalesOrder(item),
+      });
+    }
+    if (item.status === 'CONFIRMED' && hasDraftChallan) {
+      items.push({
+        key: 'finish-challan',
+        label: 'Finish draft challan',
+        icon: 'document-outline',
+        onPress: () => {
+          setDeliveriesView('challans');
+          setTab('deliveries');
+        },
+      });
+    }
+    if (canShip) {
+      items.push({
+        key: 'ship',
+        label: 'Ship / dispatch',
+        icon: 'bus-outline',
+        tone: 'accent',
+        onPress: () => openDispatch({ salesOrderId: item.id }),
+      });
+    }
+    if (orderHasUninvoicedShipments(item)) {
+      items.push({
+        key: 'shipments',
+        label: 'Invoice shipments',
+        icon: 'receipt-outline',
+        onPress: () => {
+          setTab('deliveries');
+          setDeliveriesView('challans');
+        },
+      });
+    }
+    if (item.status === 'INVOICED' || partialInvoiced) {
+      items.push({
+        key: 'invoices',
+        label: 'Go to invoices',
+        icon: 'open-outline',
+        onPress: () => router.push(inventoryInvoicesHref({ q: item.customerName }) as never),
+      });
+    }
+    if (item.status === 'CONFIRMED' || item.status === 'DELIVERED') {
+      items.push({
+        key: 'cancel',
+        label: 'Cancel order',
+        icon: 'close-circle-outline',
+        tone: 'danger',
+        onPress: () =>
+          void run(async () => {
+            await soAction.mutateAsync({ id: item.id, action: 'cancel' });
+            toast.info('Order cancelled');
+          }),
+      });
+    }
+    items.push({
+      key: 'pdf',
+      label: 'Download PDF',
+      icon: 'download-outline',
+      onPress: () =>
+        void downloadReportPdf(`/inventory/pdf/sales-orders/${item.id}`, `so-${item.soNumber}.pdf`),
+    });
+    return items;
+  };
+
+  const challanMenuItems = (item: DeliveryChallan): OverflowMenuItem[] => {
+    const items: OverflowMenuItem[] = [];
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'dispatch',
+        label: 'Dispatch (stock OUT)',
+        icon: 'bus-outline',
+        tone: 'accent',
+        onPress: () => setDispatchChallan(item),
+      });
+    }
+    if (item.status === 'DISPATCHED') {
+      items.push({
+        key: 'return',
+        label: 'Return on-site / unsold',
+        icon: 'return-down-back-outline',
+        onPress: () => setReturnChallan(item),
+      });
+      items.push({
+        key: 'deliver',
+        label: 'Mark delivered',
+        icon: 'checkmark-done-outline',
+        onPress: () =>
+          void run(async () => {
+            await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
+            toast.success('Delivered');
+          }),
+      });
+    }
+    if (
+      (item.status === 'DISPATCHED' || item.status === 'DELIVERED') &&
+      item.salesOrder &&
+      !challanHasInvoice(item)
+    ) {
+      items.push({
+        key: 'invoice',
+        label: 'Invoice shipment',
+        icon: 'receipt-outline',
+        tone: 'accent',
+        onPress: () =>
+          setChallanInvoiceConfirm({
+            challanId: item.id,
+            customerName: item.customerName,
+            label: item.dcNumber,
+            deliverFirst: item.status === 'DISPATCHED',
+            focusDeliveryId: item.id,
+          }),
+      });
+    }
+    if (challanHasInvoice(item) && item.invoice) {
+      items.push({
+        key: 'view-invoice',
+        label: 'View invoice',
+        icon: 'open-outline',
+        onPress: () => router.push(inventoryInvoicesHref({ focus: item.invoice!.id }) as never),
+      });
+    }
+    items.push({
+      key: 'pdf',
+      label: 'Download PDF',
+      icon: 'download-outline',
+      onPress: () =>
+        void downloadReportPdf(
+          `/inventory/pdf/delivery-challans/${item.id}`,
+          `dc-${item.dcNumber}.pdf`,
+        ),
+    });
+    return items;
+  };
+
+  const returnMenuItems = (item: SalesReturn | PurchaseReturn): OverflowMenuItem[] => {
+    const isSales = 'customerName' in item;
+    const note = isSales ? (item as SalesReturn).creditNote : (item as PurchaseReturn).debitNote;
+    const isPending = item.status === 'DRAFT';
+    const items: OverflowMenuItem[] = [];
+    if (isSales && isPending) {
+      items.push({
+        key: 'approve',
+        label: 'Approve & restock',
+        icon: 'checkmark-circle-outline',
+        tone: 'accent',
+        onPress: () =>
+          void run(async () => {
+            await approveSalesReturn.mutateAsync({ returnId: item.id });
+            toast.success(`Sales return ${item.returnNumber} approved & stock restocked.`);
+          }),
+      });
+    }
+    if (note && 'creditNoteNumber' in note) {
+      items.push({
+        key: 'cn-pdf',
+        label: 'Credit note PDF',
+        icon: 'download-outline',
+        onPress: () =>
+          void downloadReportPdf(
+            `/inventory/pdf/credit-notes/${note.id}`,
+            `credit-note-${note.creditNoteNumber}.pdf`,
+          ),
+      });
+    }
+    if (note && 'debitNoteNumber' in note) {
+      items.push({
+        key: 'dn-pdf',
+        label: 'Debit note PDF',
+        icon: 'download-outline',
+        onPress: () =>
+          void downloadReportPdf(
+            `/inventory/pdf/debit-notes/${note.id}`,
+            `debit-note-${note.debitNoteNumber}.pdf`,
+          ),
+      });
+    }
+    items.push({
+      key: 'source',
+      label: isSales ? 'Go to invoices' : 'Go to vendor bills',
+      icon: 'open-outline',
+      onPress: () => router.push(returnSourceHref(item) as never),
+    });
+    return items;
+  };
+
+  const noteMenuItems = (item: {
+    id: string;
+    number: string;
+    kind: 'credit' | 'debit';
+    status: string;
+  }): OverflowMenuItem[] => {
+    const items: OverflowMenuItem[] = [];
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'issue',
+        label: 'Issue note',
+        icon: 'checkmark-circle-outline',
+        tone: 'accent',
+        onPress: () =>
+          void run(async () => {
+            await (item.kind === 'credit' ? issueCreditNote : issueDebitNote).mutateAsync(item.id);
+            toast.success('Note issued - included in Tally export');
+          }),
+      });
+    }
+    items.push({
+      key: 'pdf',
+      label: 'Download PDF',
+      icon: 'download-outline',
+      onPress: () =>
+        void downloadReportPdf(
+          item.kind === 'credit'
+            ? `/inventory/pdf/credit-notes/${item.id}`
+            : `/inventory/pdf/debit-notes/${item.id}`,
+          `${item.kind === 'credit' ? 'credit-note' : 'debit-note'}-${item.number}.pdf`,
+        ),
+    });
+    return items;
+  };
+
+  const renderOrder = ({ item }: { item: SalesOrder }) => {
+    const { poLabel, needsInbox } = customerPoUi(item);
+    const partialShipped = orderIsPartiallyShipped(item);
+    const partialInvoiced = orderIsPartiallyInvoiced(item);
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
@@ -362,76 +619,8 @@ export default function InventorySalesScreen() {
             {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
           </View>
           <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            {needsInbox && inboxId ? (
-              <Button
-                label="Check in PO inbox"
-                size="sm"
-                variant="accent"
-                onPress={() => router.push(`/inventory/inbound-orders?review=${inboxId}` as never)}
-              />
-            ) : null}
-            {item.status === 'DRAFT' && !needsInbox ? (
-              <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await soAction.mutateAsync({ id: item.id, action: 'confirm' });
-                toast.success('Order confirmed');
-              })} />
-            ) : null}
-            {item.status === 'DRAFT' ? (
-              <Button
-                label="Delete"
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onPress={() => void deleteDraftSalesOrder(item)}
-              />
-            ) : null}
-            {item.status === 'CONFIRMED' && hasDraftChallan ? (
-              <Button
-                label="Finish draft challan"
-                size="sm"
-                variant="secondary"
-                onPress={() => {
-                  setDeliveriesView('challans');
-                  setTab('deliveries');
-                }}
-              />
-            ) : null}
-            {canShip ? (
-              <Button
-                label="Ship"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => openDispatch({ salesOrderId: item.id })}
-              />
-            ) : null}
-            {orderHasUninvoicedShipments(item) ? (
-              <Button
-                label="Shipments"
-                size="sm"
-                variant="secondary"
-                onPress={() => {
-                  setTab('deliveries');
-                  setDeliveriesView('challans');
-                }}
-              />
-            ) : null}
-            {item.status === 'INVOICED' || partialInvoiced ? (
-              <Button
-                label="Invoices"
-                size="sm"
-                variant="secondary"
-                onPress={() => router.push(inventoryInvoicesHref({ q: item.customerName }) as never)}
-              />
-            ) : null}
-            {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') ? (
-              <Button label="Cancel" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await soAction.mutateAsync({ id: item.id, action: 'cancel' });
-                toast.info('Order cancelled');
-              })} />
-            ) : null}
-            <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/sales-orders/${item.id}`, `so-${item.soNumber}.pdf`)} />
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={salesOrderMenuItems(item)} title={item.soNumber} />
           </View>
         </View>
         {linesPreview}
@@ -460,77 +649,8 @@ export default function InventorySalesScreen() {
         {item.notes?.includes('AUTO_STOCK_ISSUE') ? (
           <Text className="text-[11px] text-muted mt-1">Counter sale from stock issue - already invoiced</Text>
         ) : null}
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          {needsInbox && inboxId ? (
-            <Button
-              label="Check in PO inbox"
-              size="sm"
-              variant="accent"
-              onPress={() => router.push(`/inventory/inbound-orders?review=${inboxId}` as never)}
-            />
-          ) : null}
-          {item.status === 'DRAFT' && !needsInbox ? (
-            <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-              await soAction.mutateAsync({ id: item.id, action: 'confirm' });
-              toast.success('Order confirmed');
-            })} />
-          ) : null}
-          {item.status === 'DRAFT' ? (
-            <Button
-              label="Delete"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onPress={() => void deleteDraftSalesOrder(item)}
-            />
-          ) : null}
-          {item.status === 'CONFIRMED' && hasDraftChallan ? (
-            <Button
-              label="Finish draft challan"
-              size="sm"
-              variant="secondary"
-              onPress={() => {
-                setDeliveriesView('challans');
-                setTab('deliveries');
-              }}
-            />
-          ) : null}
-          {canShip ? (
-            <Button
-              label="Ship"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() => openDispatch({ salesOrderId: item.id })}
-            />
-          ) : null}
-          {orderHasUninvoicedShipments(item) ? (
-            <Button
-              label="Invoice shipments"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => {
-                setTab('deliveries');
-                setDeliveriesView('challans');
-              }}
-            />
-          ) : null}
-          {item.status === 'INVOICED' || partialInvoiced ? (
-            <Button
-              label="Go to invoices"
-              size="sm"
-              variant="secondary"
-              onPress={() => router.push(inventoryInvoicesHref({ q: item.customerName }) as never)}
-            />
-          ) : null}
-          {item.status === 'CONFIRMED' || item.status === 'DELIVERED' ? (
-            <Button label="Cancel" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-              await soAction.mutateAsync({ id: item.id, action: 'cancel' });
-              toast.info('Order cancelled');
-            })} />
-          ) : null}
-          <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/sales-orders/${item.id}`, `so-${item.soNumber}.pdf`)} />
+        <View className="flex-row justify-end mt-3">
+          <RowActionsMenu items={salesOrderMenuItems(item)} title={item.soNumber} />
         </View>
       </Card>
     );
@@ -578,51 +698,8 @@ export default function InventorySalesScreen() {
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
           </View>
           <Text className="flex-1 text-sm text-text text-right">{item.lines.length} line(s)</Text>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            {item.status === 'DRAFT' ? (
-              <Button label="Dispatch (stock OUT)" size="sm" variant="accent" onPress={() => setDispatchChallan(item)} />
-            ) : null}
-            {item.status === 'DISPATCHED' || item.status === 'DELIVERED' ? (
-              <>
-                {item.status === 'DISPATCHED' ? (
-                  <Button label="Return on-site" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
-                ) : null}
-                {item.status === 'DISPATCHED' ? (
-                  <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                    await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                    toast.success('Delivered');
-                  })} />
-                ) : null}
-                {item.salesOrder && !challanHasInvoice(item) ? (
-                  <Button
-                    label="Invoice shipment"
-                    size="sm"
-                    variant="accent"
-                    disabled={busy}
-                    onPress={() =>
-                      setChallanInvoiceConfirm({
-                        challanId: item.id,
-                        customerName: item.customerName,
-                        label: item.dcNumber,
-                        deliverFirst: item.status === 'DISPATCHED',
-                        focusDeliveryId: item.id,
-                      })
-                    }
-                  />
-                ) : null}
-                {challanHasInvoice(item) && item.invoice ? (
-                  <Button
-                    label="View invoice"
-                    size="sm"
-                    variant="secondary"
-                    onPress={() =>
-                      router.push(inventoryInvoicesHref({ focus: item.invoice!.id }) as never)
-                    }
-                  />
-                ) : null}
-              </>
-            ) : null}
-            <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/delivery-challans/${item.id}`, `dc-${item.dcNumber}.pdf`)} />
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={challanMenuItems(item)} title={item.dcNumber} />
           </View>
         </View>
         {linesPreview}
@@ -660,51 +737,8 @@ export default function InventorySalesScreen() {
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
         {linesPreview}
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          {item.status === 'DRAFT' ? (
-            <Button label="Dispatch (stock OUT)" size="sm" variant="accent" onPress={() => setDispatchChallan(item)} />
-          ) : null}
-          {item.status === 'DISPATCHED' || item.status === 'DELIVERED' ? (
-            <>
-              {item.status === 'DISPATCHED' ? (
-                <Button label="Return on-site / Unsold" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
-              ) : null}
-              {item.status === 'DISPATCHED' ? (
-                <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                  await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                  toast.success('Delivered');
-                })} />
-              ) : null}
-              {item.salesOrder && !challanHasInvoice(item) ? (
-                <Button
-                  label="Invoice shipment"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  onPress={() =>
-                    setChallanInvoiceConfirm({
-                      challanId: item.id,
-                      customerName: item.customerName,
-                      label: item.dcNumber,
-                      deliverFirst: item.status === 'DISPATCHED',
-                      focusDeliveryId: item.id,
-                    })
-                  }
-                />
-              ) : null}
-              {challanHasInvoice(item) && item.invoice ? (
-                <Button
-                  label="View invoice"
-                  size="sm"
-                  variant="secondary"
-                  onPress={() =>
-                    router.push(inventoryInvoicesHref({ focus: item.invoice!.id }) as never)
-                  }
-                />
-              ) : null}
-            </>
-          ) : null}
-          <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/delivery-challans/${item.id}`, `dc-${item.dcNumber}.pdf`)} />
+        <View className="flex-row justify-end mt-3">
+          <RowActionsMenu items={challanMenuItems(item)} title={item.dcNumber} />
         </View>
       </Card>
     );
@@ -744,47 +778,8 @@ export default function InventorySalesScreen() {
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
           </View>
           <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
-          <View className="flex-[1.6] flex-row justify-end gap-2 pl-2">
-            {isSales && isPending ? (
-              <Button
-                label="Approve & Restock"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() =>
-                  void run(async () => {
-                    await approveSalesReturn.mutateAsync({ returnId: item.id });
-                    toast.success(`Sales return ${item.returnNumber} approved & stock restocked.`);
-                  })
-                }
-              />
-            ) : null}
-            {note && 'creditNoteNumber' in note ? (
-              <Button
-                label="CN PDF"
-                size="sm"
-                variant="ghost"
-                onPress={() =>
-                  void downloadReportPdf(`/inventory/pdf/credit-notes/${note.id}`, `credit-note-${note.creditNoteNumber}.pdf`)
-                }
-              />
-            ) : null}
-            {note && 'debitNoteNumber' in note ? (
-              <Button
-                label="DN PDF"
-                size="sm"
-                variant="ghost"
-                onPress={() =>
-                  void downloadReportPdf(`/inventory/pdf/debit-notes/${note.id}`, `debit-note-${note.debitNoteNumber}.pdf`)
-                }
-              />
-            ) : null}
-            <Button
-              label={isSales ? 'Invoices' : 'Vendor bills'}
-              size="sm"
-              variant="secondary"
-              onPress={() => router.push(returnSourceHref(item) as never)}
-            />
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={returnMenuItems(item)} title={item.returnNumber} />
           </View>
         </View>
         {linesPreview}
@@ -805,47 +800,8 @@ export default function InventorySalesScreen() {
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
         {linesPreview}
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          {isSales && isPending ? (
-            <Button
-              label="Approve & Restock"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() =>
-                void run(async () => {
-                  await approveSalesReturn.mutateAsync({ returnId: item.id });
-                  toast.success(`Sales return ${item.returnNumber} approved & restocked.`);
-                })
-              }
-            />
-          ) : null}
-          {note && 'creditNoteNumber' in note ? (
-            <Button
-              label="Credit note PDF"
-              size="sm"
-              variant="ghost"
-              onPress={() =>
-                void downloadReportPdf(`/inventory/pdf/credit-notes/${note.id}`, `credit-note-${note.creditNoteNumber}.pdf`)
-              }
-            />
-          ) : null}
-          {note && 'debitNoteNumber' in note ? (
-            <Button
-              label="Debit note PDF"
-              size="sm"
-              variant="ghost"
-              onPress={() =>
-                void downloadReportPdf(`/inventory/pdf/debit-notes/${note.id}`, `debit-note-${note.debitNoteNumber}.pdf`)
-              }
-            />
-          ) : null}
-          <Button
-            label={isSales ? 'Go to invoices' : 'Go to vendor bills'}
-            size="sm"
-            variant="secondary"
-            onPress={() => router.push(returnSourceHref(item) as never)}
-          />
+        <View className="flex-row justify-end mt-3">
+          <RowActionsMenu items={returnMenuItems(item)} title={item.returnNumber} />
         </View>
       </Card>
     );
@@ -862,32 +818,8 @@ export default function InventorySalesScreen() {
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
           </View>
           <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
-          <View className="flex-[1.6] flex-row justify-end gap-2 pl-2">
-            <Button
-              label="PDF"
-              size="sm"
-              variant="ghost"
-              onPress={() =>
-                void downloadReportPdf(
-                  item.kind === 'credit'
-                    ? `/inventory/pdf/credit-notes/${item.id}`
-                    : `/inventory/pdf/debit-notes/${item.id}`,
-                  `${item.kind === 'credit' ? 'credit' : 'debit'}-note-${item.number}.pdf`,
-                )
-              }
-            />
-            {item.status === 'DRAFT' ? (
-              <Button
-                label="Issue note"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await (item.kind === 'credit' ? issueCreditNote : issueDebitNote).mutateAsync(item.id);
-                  toast.success('Note issued - included in Tally export');
-                })}
-              />
-            ) : null}
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={noteMenuItems(item)} title={item.number} />
           </View>
         </View>
       );
@@ -902,37 +834,13 @@ export default function InventorySalesScreen() {
           </View>
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
         </View>
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          <Button
-            label="PDF"
-            size="sm"
-            variant="ghost"
-            onPress={() =>
-              void downloadReportPdf(
-                item.kind === 'credit'
-                  ? `/inventory/pdf/credit-notes/${item.id}`
-                  : `/inventory/pdf/debit-notes/${item.id}`,
-                `${item.kind === 'credit' ? 'credit' : 'debit'}-note-${item.number}.pdf`,
-              )
-            }
-          />
-          {item.status === 'DRAFT' ? (
-            <Button
-              label="Issue note"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await (item.kind === 'credit' ? issueCreditNote : issueDebitNote).mutateAsync(item.id);
-                toast.success('Note issued - included in Tally export');
-              })}
-            />
-          ) : null}
-          {item.status === 'DRAFT' ? (
-            <Text className="text-[11px] text-muted w-full">
-              Draft notes are not exported to Tally. Issue to finalise.
-            </Text>
-          ) : null}
+        {item.status === 'DRAFT' ? (
+          <Text className="text-[11px] text-muted mt-2">
+            Draft notes are not exported to Tally. Issue to finalise.
+          </Text>
+        ) : null}
+        <View className="flex-row justify-end mt-3">
+          <RowActionsMenu items={noteMenuItems(item)} title={item.number} />
         </View>
       </Card>
     );
@@ -1049,6 +957,58 @@ export default function InventorySalesScreen() {
         { value: 'challans', label: 'Challan history' },
       ];
 
+  const salesPageActionItems = useMemo((): OverflowMenuItem[] => {
+    if (tab === 'orders') {
+      return [
+        {
+          key: 'new-order',
+          label: 'New order',
+          icon: 'add-circle-outline',
+          tone: 'accent',
+          onPress: () => setSoOpen(true),
+        },
+      ];
+    }
+    if (tab === 'deliveries') {
+      const items: OverflowMenuItem[] = [
+        {
+          key: 'dispatch',
+          label: 'Dispatch',
+          icon: 'bus-outline',
+          tone: 'accent',
+          onPress: () => openDispatch(null),
+        },
+      ];
+      if (deliveriesView === 'ready') {
+        items.push({
+          key: 'draft-challan',
+          label: 'Draft challan only',
+          icon: 'document-outline',
+          onPress: () => setChallanOpen(true),
+        });
+      }
+      return items;
+    }
+    if (tab === 'returns') {
+      return [
+        {
+          key: 'sales-return',
+          label: 'New sales return',
+          icon: 'return-down-back-outline',
+          tone: 'accent',
+          onPress: () => setSalesReturnOpen(true),
+        },
+        {
+          key: 'purchase-return',
+          label: 'New purchase return',
+          icon: 'bag-outline',
+          onPress: () => setPurchaseReturnOpen(true),
+        },
+      ];
+    }
+    return [];
+  }, [tab, deliveriesView]);
+
   const salesTitleBlock = (
     <View className="px-4 pt-4 pb-2 flex-row flex-wrap items-center justify-between gap-2">
       <View className="flex-1 min-w-[180px] mr-2">
@@ -1059,18 +1019,27 @@ export default function InventorySalesScreen() {
           Orders, dispatch, challans, and invoices — partial ship and bill per shipment.
         </Text>
       </View>
-      {headerLabel ? (
-        <Button label={headerLabel} variant="accent" size="sm" disabled={busy} onPress={headerAction} />
+      {salesPageActionItems.length > 0 ? (
+        <RowActionsMenu items={salesPageActionItems} title="Sales actions" accessibilityLabel="Sales actions" />
       ) : null}
     </View>
   );
 
   const salesSideNav = tableMode ? (
-    <View className="w-52 shrink-0 border-r border-border bg-card min-h-0">
-      <View className="px-3 pt-4 pb-2 border-b border-border">
-        <Text className="text-xs font-bold text-muted uppercase">Sales</Text>
-      </View>
-      <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} vertical />
+    <View className="w-52 shrink-0 border-r border-border bg-card min-h-0 py-2">
+      <CollapsibleNavSection title="Sections" keepExpandedWhen>
+        <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} vertical />
+      </CollapsibleNavSection>
+      {tab === 'deliveries' ? (
+        <CollapsibleNavSection title="Dispatch views" keepExpandedWhen>
+          <SalesSectionNav
+            tabs={[...deliveriesSubTabs]}
+            value={deliveriesView}
+            onChange={setDeliveriesView}
+            vertical
+          />
+        </CollapsibleNavSection>
+      ) : null}
     </View>
   ) : null;
 
@@ -1118,10 +1087,6 @@ export default function InventorySalesScreen() {
             />
           </View>
         ) : null}
-      </View>
-    ) : tableMode && tab === 'deliveries' ? (
-      <View className="px-4 pb-3">
-        <SegmentedTrack tabs={[...deliveriesSubTabs]} value={deliveriesView} onChange={setDeliveriesView} />
       </View>
     ) : null;
 
@@ -1199,16 +1164,6 @@ export default function InventorySalesScreen() {
                 </View>
               ) : null}
               {tab === 'deliveries' && deliveriesView === 'ready' ? (
-                <View className="px-4 pb-2">
-                  <Button
-                    label="Draft challan only"
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => setChallanOpen(true)}
-                  />
-                </View>
-              ) : null}
-              {tab === 'deliveries' && deliveriesView === 'ready' ? (
                 <ReadyToShipPanel
                   query={filters.debouncedQuery}
                   onOpenDispatch={(opts) =>
@@ -1265,24 +1220,7 @@ export default function InventorySalesScreen() {
               </View>
             ) : null
           }
-          listHeader={
-            tab === 'returns' ? (
-              <View className="flex-row flex-wrap gap-2 pb-2">
-                <Button
-                  label="+ New sales return"
-                  size="sm"
-                  variant="accent"
-                  onPress={() => setSalesReturnOpen(true)}
-                />
-                <Button
-                  label="+ New purchase return"
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => setPurchaseReturnOpen(true)}
-                />
-              </View>
-            ) : null
-          }
+          listHeader={null}
           ListEmptyComponent={
             tab === 'deliveries' && (deliveriesView === 'ready' || deliveriesView === 'trips')
               ? null

@@ -17,6 +17,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { useInboundPoInboxCounts } from '@/hooks/useInboundPoInboxCounts';
+import { CollapsibleNavSection } from '@/components/inventory/CollapsibleNavSection';
 
 /** Brand navy — matches theme `primary` (#1E3A5F). */
 export const INVENTORY_ACCENT = '#1E3A5F';
@@ -273,51 +274,75 @@ export function InventorySidebar() {
     ? ['parties', 'cash', 'onhand', 'procurement', 'invoices', 'bills', 'quotes', 'warehouse', 'fleet']
     : ['parties', 'cash', 'onhand', 'procurement', 'invoices', 'bills', 'quotes', 'inbound', 'warehouse'];
 
+  const storeActive = primary.some((tab) =>
+    isPathActive(tab.href, pathname, tab.key, { enterpriseIm }),
+  );
+  const operationsNav = INVENTORY_SECONDARY_NAV.filter((item) => operationsKeys.includes(item.key));
+  const operationsActive = operationsNav.some((item) =>
+    isPathActive(item.href, pathname, item.key, { enterpriseIm }),
+  );
+  const adminKeys = ['reports', 'activity', 'backup', 'settings'] as const;
+  const adminNav = INVENTORY_SECONDARY_NAV.filter((item) =>
+    adminKeys.includes(item.key as (typeof adminKeys)[number]),
+  );
+  const adminActive = adminNav.some((item) =>
+    isPathActive(item.href, pathname, item.key, { enterpriseIm }),
+  );
+
   return (
     <View className="w-60 bg-card border-r border-border py-4 px-3">
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-        <Text className="text-xs font-bold text-muted uppercase px-3 pb-2">
-          {translate('inventory.shell.store', 'Store')}
-        </Text>
-        {primary.map((tab) => (
-          <SidebarLink
-            key={tab.key}
-            item={{ key: tab.key, label: translatedTabLabel(tab, translate), icon: tab.icon, href: tab.href }}
-            pathname={pathname}
-            enterpriseIm={enterpriseIm}
-            badgeCount={tab.key === 'inbound' ? needsCheck : 0}
-            onPress={() => router.push(tab.href as never)}
-          />
-        ))}
+        <CollapsibleNavSection
+          title={translate('inventory.shell.store', 'Store')}
+          keepExpandedWhen={storeActive}
+        >
+          {primary.map((tab) => (
+            <SidebarLink
+              key={tab.key}
+              item={{
+                key: tab.key,
+                label: translatedTabLabel(tab, translate),
+                icon: tab.icon,
+                href: tab.href,
+              }}
+              pathname={pathname}
+              enterpriseIm={enterpriseIm}
+              badgeCount={tab.key === 'inbound' ? needsCheck : 0}
+              onPress={() => router.push(tab.href as never)}
+            />
+          ))}
+        </CollapsibleNavSection>
 
-        <Text className="text-xs font-bold text-muted uppercase px-3 pt-4 pb-2">
-          {translate('inventory.shell.operations', 'Operations')}
-        </Text>
-        {INVENTORY_SECONDARY_NAV.filter((item) => operationsKeys.includes(item.key)).map((item) => (
-          <SidebarLink
-            key={item.key}
-            item={item}
-            pathname={pathname}
-            enterpriseIm={enterpriseIm}
-            badgeCount={item.key === 'inbound' ? needsCheck : 0}
-            onPress={() => router.push(item.href as never)}
-          />
-        ))}
+        <CollapsibleNavSection
+          title={translate('inventory.shell.operations', 'Operations')}
+          keepExpandedWhen={operationsActive}
+        >
+          {operationsNav.map((item) => (
+            <SidebarLink
+              key={item.key}
+              item={item}
+              pathname={pathname}
+              enterpriseIm={enterpriseIm}
+              badgeCount={item.key === 'inbound' ? needsCheck : 0}
+              onPress={() => router.push(item.href as never)}
+            />
+          ))}
+        </CollapsibleNavSection>
 
-        <Text className="text-xs font-bold text-muted uppercase px-3 pt-4 pb-2">
-          {translate('inventory.shell.admin', 'Admin')}
-        </Text>
-        {INVENTORY_SECONDARY_NAV.filter((item) =>
-          ['reports', 'activity', 'backup', 'settings'].includes(item.key),
-        ).map((item) => (
-          <SidebarLink
-            key={item.key}
-            item={item}
-            pathname={pathname}
-            enterpriseIm={enterpriseIm}
-            onPress={() => router.push(item.href as never)}
-          />
-        ))}
+        <CollapsibleNavSection
+          title={translate('inventory.shell.admin', 'Admin')}
+          keepExpandedWhen={adminActive}
+        >
+          {adminNav.map((item) => (
+            <SidebarLink
+              key={item.key}
+              item={item}
+              pathname={pathname}
+              enterpriseIm={enterpriseIm}
+              onPress={() => router.push(item.href as never)}
+            />
+          ))}
+        </CollapsibleNavSection>
       </ScrollView>
     </View>
   );

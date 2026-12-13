@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
+import {
+  Card,
+  Badge,
+  Button,
+  EmptyState,
+  LoadingSkeleton,
+  toast,
+  BusyOverlay,
+  useBusy,
+  type OverflowMenuItem,
+} from '@/components/ui';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import {
@@ -117,9 +128,94 @@ export default function InventoryQuotesScreen() {
       meta: formatINR(Number(l.amount)),
     }));
 
-  const renderQuoteItem = ({ item }: { item: Quote }) => {
+  const quoteMenuItems = (item: Quote): OverflowMenuItem[] => {
     const isAccepted = item.status === 'ACCEPTED';
     const hasSalesOrder = Boolean(item.salesOrderId);
+    const items: OverflowMenuItem[] = [
+      {
+        key: 'whatsapp',
+        label: 'Share on WhatsApp',
+        icon: 'logo-whatsapp',
+        onPress: () => handleShareWhatsApp(item),
+      },
+      {
+        key: 'pdf',
+        label: 'Download PDF',
+        icon: 'download-outline',
+        onPress: () =>
+          void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`),
+      },
+    ];
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'send',
+        label: 'Mark as sent',
+        icon: 'send-outline',
+        onPress: () =>
+          void run(async () => {
+            await quoteAction.mutateAsync({ id: item.id, action: 'send' });
+            toast.success(`Quote ${item.quoteNumber} marked as Sent`);
+          }),
+      });
+    }
+    if (item.status === 'SENT') {
+      items.push(
+        {
+          key: 'accept',
+          label: 'Accept quote',
+          icon: 'checkmark-circle-outline',
+          tone: 'accent',
+          onPress: () =>
+            void run(async () => {
+              await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
+              toast.success('Quote accepted! Ready to convert to sales order.');
+            }),
+        },
+        {
+          key: 'reject',
+          label: 'Reject quote',
+          icon: 'close-circle-outline',
+          tone: 'danger',
+          onPress: () =>
+            void run(async () => {
+              await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
+              toast.info('Quote rejected');
+            }),
+        },
+      );
+    }
+    if (isAccepted && !hasSalesOrder) {
+      items.push({
+        key: 'create-so',
+        label: 'Create sales order',
+        icon: 'add-circle-outline',
+        tone: 'accent',
+        onPress: () =>
+          void run(async () => {
+            const r = await quoteToSO.mutateAsync(item.id);
+            toast.success('Sales order created from quote!');
+            const soId =
+              r.quote?.salesOrderId ??
+              (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
+                ? String((r.salesOrder as { id: string }).id)
+                : undefined);
+            router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
+          }),
+      });
+    }
+    if (hasSalesOrder) {
+      items.push({
+        key: 'view-so',
+        label: 'View in Sales',
+        icon: 'open-outline',
+        onPress: () =>
+          router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never),
+      });
+    }
+    return items;
+  };
+
+  const renderQuoteItem = ({ item }: { item: Quote }) => {
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-3 pt-2.5 border-t border-border/60'}>
@@ -151,83 +247,8 @@ export default function InventoryQuotesScreen() {
             <Text className="text-sm font-semibold text-text">{formatINR(Number(item.total))}</Text>
             <Text className="text-[11px] text-muted mt-0.5">{item.lines.length} item(s)</Text>
           </View>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            <Button
-              label="WhatsApp"
-              size="sm"
-              variant="secondary"
-              onPress={() => handleShareWhatsApp(item)}
-            />
-            <Button
-              label="PDF"
-              size="sm"
-              variant="ghost"
-              onPress={() => void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`)}
-            />
-            {item.status === 'DRAFT' ? (
-              <Button
-                label="Send"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'send' });
-                  toast.success(`Quote ${item.quoteNumber} marked as Sent`);
-                })}
-              />
-            ) : null}
-            {item.status === 'SENT' ? (
-              <>
-                <Button
-                  label="Accept"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
-                    toast.success('Quote accepted! Ready to convert to sales order.');
-                  })}
-                />
-                <Button
-                  label="Reject"
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
-                    toast.info('Quote rejected');
-                  })}
-                />
-              </>
-            ) : null}
-            {isAccepted && !hasSalesOrder ? (
-              <Button
-                label="Create SO"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  const r = await quoteToSO.mutateAsync(item.id);
-                  toast.success('Sales order created from quote!');
-                  const soId =
-                    r.quote?.salesOrderId ??
-                    (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
-                      ? String((r.salesOrder as { id: string }).id)
-                      : undefined);
-                  router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
-                })}
-              />
-            ) : null}
-            {hasSalesOrder ? (
-              <Button
-                label="View in Sales"
-                size="sm"
-                variant="secondary"
-                onPress={() =>
-                  router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never)
-                }
-              />
-            ) : null}
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={quoteMenuItems(item)} title={item.quoteNumber} />
           </View>
         </View>
         {linesPreview}
@@ -263,84 +284,8 @@ export default function InventoryQuotesScreen() {
 
         {linesPreview}
 
-        {/* Actions Row */}
-        <View className="flex-row flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-border">
-          <Button
-            label="WhatsApp"
-            size="sm"
-            variant="secondary"
-            onPress={() => handleShareWhatsApp(item)}
-          />
-          <Button
-            label="PDF"
-            size="sm"
-            variant="ghost"
-            onPress={() => void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`)}
-          />
-          {item.status === 'DRAFT' ? (
-            <Button
-              label="Send"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await quoteAction.mutateAsync({ id: item.id, action: 'send' });
-                toast.success('Quote marked as Sent');
-              })}
-            />
-          ) : null}
-          {item.status === 'SENT' ? (
-            <>
-              <Button
-                label="Accept"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
-                  toast.success('Quote accepted! Ready to convert to sales order.');
-                })}
-              />
-              <Button
-                label="Reject"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
-                  toast.info('Quote rejected');
-                })}
-              />
-            </>
-          ) : null}
-          {isAccepted && !hasSalesOrder ? (
-            <Button
-              label="Create Sales Order"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                const r = await quoteToSO.mutateAsync(item.id);
-                toast.success('Sales order created from quote!');
-                const soId =
-                  r.quote?.salesOrderId ??
-                  (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
-                    ? String((r.salesOrder as { id: string }).id)
-                    : undefined);
-                router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
-              })}
-            />
-          ) : null}
-          {hasSalesOrder ? (
-            <Button
-              label="Go to Sales"
-              size="sm"
-              variant="secondary"
-              onPress={() =>
-                router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never)
-              }
-            />
-          ) : null}
+        <View className="flex-row justify-end mt-3 pt-2.5 border-t border-border">
+          <RowActionsMenu items={quoteMenuItems(item)} title={item.quoteNumber} />
         </View>
       </Card>
     );
@@ -359,12 +304,17 @@ export default function InventoryQuotesScreen() {
               : 'Prepare itemized quotations for customers and convert accepted quotes directly to Sales Orders.'}
           </Text>
         </View>
-        <Button
-          label={eventLightingCopy ? '+ New Event Quote' : '+ New Quote'}
-          variant="accent"
-          size="sm"
-          disabled={busy}
-          onPress={() => setQuoteModalOpen(true)}
+        <RowActionsMenu
+          items={[
+            {
+              key: 'new-quote',
+              label: eventLightingCopy ? 'New event quote' : 'New quote',
+              icon: 'add-circle-outline',
+              tone: 'accent',
+              onPress: () => setQuoteModalOpen(true),
+            },
+          ]}
+          title="Quote actions"
         />
       </View>
 

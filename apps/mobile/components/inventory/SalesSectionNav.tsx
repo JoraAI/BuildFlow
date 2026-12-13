@@ -13,6 +13,9 @@ const TAB_ICONS: Partial<Record<string, keyof typeof Ionicons.glyphMap>> = {
   returns: 'return-down-back-outline',
   notes: 'receipt-outline',
   cash: 'wallet-outline',
+  ready: 'cube-outline',
+  trips: 'map-outline',
+  challans: 'document-text-outline',
 };
 
 export function SalesSectionNav<T extends string>({
