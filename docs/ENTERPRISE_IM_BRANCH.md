@@ -139,7 +139,7 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - Delivery-run **list / get / update / cancel / deliver** HTTP APIs — mobile uses **create + dispatch** only (`open-shipments`, `POST delivery-runs`, `POST …/dispatch`).
 - Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
 
-Wipe **all** sales orders, inbound customer POs, vendor POs, GRNs, runs, and challans (rebuilds on-hand from remaining stock movements such as opening stock):
+Wipe **all** sales orders (any status), invoices, inbound customer POs, vendor POs, GRNs, runs, and challans. Runs in short steps (not one long transaction); rebuilds on-hand from remaining stock movements:
 
 ```bash
 cd apps/backend && pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales" --yes

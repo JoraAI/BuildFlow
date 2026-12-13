@@ -1,16 +1,13 @@
 /**
  * Wipe enterprise IM order / fulfillment test data for a company.
  *
- * Default: remove ALL sales orders, inbound customer POs, vendor POs, GRNs,
- * delivery runs, challans, and related stock movements; rebuild on-hand from
- * remaining movements (opening stock, adjustments, etc.).
+ * Uses short DB steps (not one giant transaction) so Neon/serverless completes reliably.
  *
  *   pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales" --yes
  *
- * Draft-only (legacy): --draft-only (no --yes required)
+ * Draft-only: --draft-only (no --yes required)
  */
 import { Prisma, PrismaClient } from '@prisma/client';
-import { updateSalesOrderStatus } from '../src/services/sales-order.service';
 
 async function ensureReachableDatabaseUrl(): Promise<void> {
   const raw = process.env.DATABASE_URL;
@@ -55,53 +52,29 @@ function arg(name: string): string | undefined {
   return process.argv[i + 1];
 }
 
-async function rebuildStockBalances(tx: Prisma.TransactionClient, companyId: string): Promise<number> {
-  const locations = await tx.stockLocation.findMany({
-    where: { companyId },
-    select: { id: true },
-  });
-  let updated = 0;
-  for (const { id: locationId } of locations) {
-    const movements = await tx.stockMovement.findMany({
-      where: { locationId },
-      select: { resourceId: true, quantity: true, type: true },
-    });
-    const net = new Map<string, number>();
-    for (const m of movements) {
-      const q = Number(m.quantity);
-      const signed =
-        m.type === 'OUT' ? -q : m.type === 'IN' ? q : q;
-      net.set(m.resourceId, (net.get(m.resourceId) ?? 0) + signed);
-    }
-    const existing = await tx.stockBalance.findMany({ where: { locationId } });
-    const seen = new Set<string>();
-    for (const bal of existing) {
-      const quantity = net.get(bal.resourceId) ?? 0;
-      await tx.stockBalance.update({
-        where: { id: bal.id },
-        data: { quantity },
-      });
-      seen.add(bal.resourceId);
-      updated += 1;
-    }
-    for (const [resourceId, quantity] of net) {
-      if (seen.has(resourceId)) continue;
-      if (quantity === 0) continue;
-      await tx.stockBalance.create({
-        data: { locationId, resourceId, quantity },
-      });
-      updated += 1;
-    }
-  }
-  return updated;
+function logStep(msg: string): void {
+  // eslint-disable-next-line no-console
+  console.log(msg);
+}
+
+/** One SQL pass: set stock_balances from summed movements (fast on Neon). */
+async function rebuildStockBalancesSql(prisma: PrismaClient, companyId: string): Promise<number> {
+  const updated = await prisma.$executeRaw`
+    UPDATE stock_balances sb
+    SET quantity = COALESCE((
+      SELECT SUM(
+        CASE WHEN sm.type = 'OUT' THEN -sm.quantity ELSE sm.quantity END
+      )
+      FROM stock_movements sm
+      WHERE sm.location_id = sb.location_id AND sm.resource_id = sb.resource_id
+    ), 0)
+  FROM stock_locations sl
+  WHERE sb.location_id = sl.id AND sl.company_id = ${companyId}::uuid
+  `;
+  return Number(updated);
 }
 
 async function purgeDraftOnly(prisma: PrismaClient, companyId: string): Promise<void> {
-  const owner = await prisma.user.findFirst({
-    where: { companyId, role: 'OWNER', isActive: true },
-    select: { id: true, role: true },
-  });
-
   const draftRuns = await prisma.deliveryRun.deleteMany({
     where: { companyId, status: 'DRAFT' },
   });
@@ -109,150 +82,140 @@ async function purgeDraftOnly(prisma: PrismaClient, companyId: string): Promise<
     where: { companyId, status: 'DRAFT' },
   });
 
-  let draftsCancelled = 0;
-  if (owner) {
-    const draftOrders = await prisma.salesOrder.findMany({
-      where: { companyId, status: 'DRAFT' },
-      select: { id: true },
-    });
-    for (const { id } of draftOrders) {
-      await updateSalesOrderStatus(companyId, owner.id, owner.role, id, 'cancel').catch(() => undefined);
-      draftsCancelled += 1;
-    }
-  }
+  await prisma.inboundOrderMessage.updateMany({
+    where: { companyId },
+    data: { salesOrderId: null },
+  });
+  const draftsRemoved = await prisma.salesOrder.deleteMany({
+    where: { companyId, status: 'DRAFT' },
+  });
 
   const inboxRemoved = await prisma.inboundOrderMessage.deleteMany({ where: { companyId } });
 
-  // eslint-disable-next-line no-console
-  console.log('Enterprise fulfillment reset (draft-only)');
-  // eslint-disable-next-line no-console
-  console.log(`  draft delivery runs removed: ${draftRuns.count}`);
-  // eslint-disable-next-line no-console
-  console.log(`  draft challans removed: ${draftChallansRemoved.count}`);
-  // eslint-disable-next-line no-console
-  console.log(`  draft sales orders cancelled: ${draftsCancelled}`);
-  // eslint-disable-next-line no-console
-  console.log(`  inbound PO rows removed: ${inboxRemoved.count}`);
+  logStep('Enterprise fulfillment reset (draft-only)');
+  logStep(`  draft delivery runs removed: ${draftRuns.count}`);
+  logStep(`  draft challans removed: ${draftChallansRemoved.count}`);
+  logStep(`  draft sales orders removed: ${draftsRemoved.count}`);
+  logStep(`  inbound PO rows removed: ${inboxRemoved.count}`);
 }
 
 async function purgeAllOrders(prisma: PrismaClient, companyId: string, companyName: string): Promise<void> {
-  const stats = await prisma.$transaction(
-    async (tx) => {
-    const challanIds = (
-      await tx.deliveryChallan.findMany({ where: { companyId }, select: { id: true } })
-    ).map((c) => c.id);
-    const grnIds = (
-      await tx.goodsReceiptNote.findMany({ where: { companyId }, select: { id: true } })
-    ).map((g) => g.id);
+  const stats: Record<string, number> = {};
 
-    const salesReturnIds = (
-      await tx.salesReturn.findMany({ where: { companyId }, select: { id: true } })
-    ).map((r) => r.id);
+  logStep('Purging returns and credit notes…');
+  const salesReturnIds = (
+    await prisma.salesReturn.findMany({ where: { companyId }, select: { id: true } })
+  ).map((r) => r.id);
+  const creditNotes = await prisma.creditNote.findMany({
+    where: { OR: [{ companyId }, { salesReturnId: { in: salesReturnIds } }] },
+    select: { id: true },
+  });
+  if (creditNotes.length > 0) {
+    await prisma.creditNoteLine.deleteMany({
+      where: { creditNoteId: { in: creditNotes.map((n) => n.id) } },
+    });
+    await prisma.creditNote.deleteMany({ where: { id: { in: creditNotes.map((n) => n.id) } } });
+  }
+  stats.creditNotesRemoved = creditNotes.length;
+  stats.salesReturnsRemoved = (await prisma.salesReturn.deleteMany({ where: { companyId } })).count;
 
-    const creditNotes = await tx.creditNote.findMany({
-      where: { OR: [{ companyId }, { salesReturnId: { in: salesReturnIds } }] },
+  logStep('Purging invoices…');
+  const invoiceIds = (
+    await prisma.invoice.findMany({ where: { companyId }, select: { id: true } })
+  ).map((i) => i.id);
+  if (invoiceIds.length > 0) {
+    await prisma.inventoryCashBookEntry.deleteMany({
+      where: { companyId, invoiceId: { in: invoiceIds } },
+    });
+    await prisma.invoice.updateMany({
+      where: { companyId },
+      data: { stockMovementId: null },
+    });
+    await prisma.invoiceLineItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+  }
+  stats.invoicesRemoved = (await prisma.invoice.deleteMany({ where: { companyId } })).count;
+
+  logStep('Purging dispatch / GRN stock movements…');
+  const challanIds = (
+    await prisma.deliveryChallan.findMany({ where: { companyId }, select: { id: true } })
+  ).map((c) => c.id);
+  const grnIds = (
+    await prisma.goodsReceiptNote.findMany({ where: { companyId }, select: { id: true } })
+  ).map((g) => g.id);
+
+  const movementWhere: Prisma.StockMovementWhereInput = {
+    location: { companyId },
+    OR: [
+      ...(challanIds.length
+        ? [{ referenceType: 'DELIVERY_CHALLAN', referenceId: { in: challanIds } }]
+        : []),
+      ...(grnIds.length ? [{ referenceType: 'GRN', referenceId: { in: grnIds } }] : []),
+    ],
+  };
+  const movementIds =
+    challanIds.length || grnIds.length
+      ? (
+          await prisma.stockMovement.findMany({
+            where: movementWhere,
+            select: { id: true },
+          })
+        ).map((m) => m.id)
+      : [];
+  if (movementIds.length > 0) {
+    await prisma.stockMovement.deleteMany({ where: { id: { in: movementIds } } });
+  }
+  stats.stockMovementsRemoved = movementIds.length;
+
+  logStep('Purging purchase returns…');
+  const purchaseReturns = await prisma.purchaseReturn.findMany({
+    where: { companyId },
+    select: { id: true },
+  });
+  if (purchaseReturns.length > 0) {
+    const debitNotes = await prisma.debitNote.findMany({
+      where: { purchaseReturnId: { in: purchaseReturns.map((p) => p.id) } },
       select: { id: true },
     });
-    if (creditNotes.length > 0) {
-      await tx.creditNoteLine.deleteMany({
-        where: { creditNoteId: { in: creditNotes.map((n) => n.id) } },
+    if (debitNotes.length > 0) {
+      await prisma.debitNoteLine.deleteMany({
+        where: { debitNoteId: { in: debitNotes.map((d) => d.id) } },
       });
-      await tx.creditNote.deleteMany({
-        where: { id: { in: creditNotes.map((n) => n.id) } },
-      });
+      await prisma.debitNote.deleteMany({ where: { id: { in: debitNotes.map((d) => d.id) } } });
     }
-    const salesReturnsRemoved = await tx.salesReturn.deleteMany({ where: { companyId } });
-
-    const invoiceIds = (
-      await tx.invoice.findMany({ where: { companyId }, select: { id: true } })
-    ).map((i) => i.id);
-    if (invoiceIds.length > 0) {
-      await tx.inventoryCashBookEntry.deleteMany({
-        where: { companyId, invoiceId: { in: invoiceIds } },
-      });
-      await tx.invoice.updateMany({
-        where: { companyId },
-        data: { stockMovementId: null },
-      });
-      await tx.invoiceLineItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
-    }
-    const invoicesRemoved = await tx.invoice.deleteMany({ where: { companyId } });
-
-    const movementFilter: Prisma.StockMovementWhereInput = {
-      location: { companyId },
-      OR: [
-        ...(challanIds.length
-          ? [{ referenceType: 'DELIVERY_CHALLAN', referenceId: { in: challanIds } }]
-          : []),
-        ...(grnIds.length ? [{ referenceType: 'GRN', referenceId: { in: grnIds } }] : []),
-      ],
-    };
-    const movementIds =
-      challanIds.length || grnIds.length
-        ? (
-            await tx.stockMovement.findMany({
-              where: movementFilter,
-              select: { id: true },
-            })
-          ).map((m) => m.id)
-        : [];
-
-    if (movementIds.length > 0) {
-      await tx.invoice.updateMany({
-        where: { companyId, stockMovementId: { in: movementIds } },
-        data: { stockMovementId: null },
-      });
-      await tx.stockMovement.deleteMany({ where: { id: { in: movementIds } } });
-    }
-
-    const purchaseReturns = await tx.purchaseReturn.findMany({
-      where: { companyId },
-      select: { id: true },
+    await prisma.purchaseReturnLine.deleteMany({
+      where: { purchaseReturnId: { in: purchaseReturns.map((p) => p.id) } },
     });
-    if (purchaseReturns.length > 0) {
-      const debitNotes = await tx.debitNote.findMany({
-        where: { purchaseReturnId: { in: purchaseReturns.map((p) => p.id) } },
-        select: { id: true },
-      });
-      if (debitNotes.length > 0) {
-        await tx.debitNoteLine.deleteMany({
-          where: { debitNoteId: { in: debitNotes.map((d) => d.id) } },
-        });
-        await tx.debitNote.deleteMany({ where: { id: { in: debitNotes.map((d) => d.id) } } });
-      }
-      await tx.purchaseReturnLine.deleteMany({
-        where: { purchaseReturnId: { in: purchaseReturns.map((p) => p.id) } },
-      });
-    }
-    const purchaseReturnsRemoved = await tx.purchaseReturn.deleteMany({ where: { companyId } });
+  }
+  stats.purchaseReturnsRemoved = (await prisma.purchaseReturn.deleteMany({ where: { companyId } })).count;
 
-    const challansRemoved = await tx.deliveryChallan.deleteMany({ where: { companyId } });
-    const runsRemoved = await tx.deliveryRun.deleteMany({ where: { companyId } });
-    const inboxRemoved = await tx.inboundOrderMessage.deleteMany({ where: { companyId } });
+  logStep('Purging challans, runs, sales orders, POs…');
+  stats.challansRemoved = (await prisma.deliveryChallan.deleteMany({ where: { companyId } })).count;
+  stats.runsRemoved = (await prisma.deliveryRun.deleteMany({ where: { companyId } })).count;
+  stats.inboxRemoved = (await prisma.inboundOrderMessage.deleteMany({ where: { companyId } })).count;
 
-    await tx.quote.updateMany({
-      where: { companyId, salesOrderId: { not: null } },
-      data: { salesOrderId: null },
-    });
+  await prisma.quote.updateMany({
+    where: { companyId, salesOrderId: { not: null } },
+    data: { salesOrderId: null },
+  });
 
-    const salesOrdersRemoved = await tx.salesOrder.deleteMany({ where: { companyId } });
+  stats.salesOrdersRemoved = (await prisma.salesOrder.deleteMany({ where: { companyId } })).count;
 
-    await tx.bill.updateMany({
-      where: { companyId },
-      data: { purchaseOrderId: null, goodsReceiptId: null },
-    });
+  await prisma.bill.updateMany({
+    where: { companyId },
+    data: { purchaseOrderId: null, goodsReceiptId: null },
+  });
 
-    const grnsRemoved = await tx.goodsReceiptNote.deleteMany({ where: { companyId } });
-    const posRemoved = await tx.purchaseOrder.deleteMany({ where: { companyId } });
+  stats.grnsRemoved = (await prisma.goodsReceiptNote.deleteMany({ where: { companyId } })).count;
+  stats.posRemoved = (await prisma.purchaseOrder.deleteMany({ where: { companyId } })).count;
 
-    const companyUsers = await tx.user.findMany({
-      where: { companyId },
-      select: { id: true },
-    });
-    const userIds = companyUsers.map((u) => u.id);
-    const notificationsRemoved =
-      userIds.length > 0
-        ? await tx.notification.deleteMany({
+  logStep('Purging order notifications…');
+  const userIds = (
+    await prisma.user.findMany({ where: { companyId }, select: { id: true } })
+  ).map((u) => u.id);
+  stats.notificationsRemoved =
+    userIds.length > 0
+      ? (
+          await prisma.notification.deleteMany({
             where: {
               userId: { in: userIds },
               type: {
@@ -265,35 +228,17 @@ async function purgeAllOrders(prisma: PrismaClient, companyId: string, companyNa
               },
             },
           })
-        : { count: 0 };
+        ).count
+      : 0;
 
-    const balancesUpdated = await rebuildStockBalances(tx, companyId);
+  logStep('Rebuilding stock balances from movements…');
+  stats.balancesUpdated = await rebuildStockBalancesSql(prisma, companyId);
 
-    return {
-      invoicesRemoved: invoicesRemoved.count,
-      salesReturnsRemoved: salesReturnsRemoved.count,
-      creditNotesRemoved: creditNotes.length,
-      stockMovementsRemoved: movementIds.length,
-      purchaseReturnsRemoved: purchaseReturnsRemoved.count,
-      challansRemoved: challansRemoved.count,
-      runsRemoved: runsRemoved.count,
-      inboxRemoved: inboxRemoved.count,
-      salesOrdersRemoved: salesOrdersRemoved.count,
-      grnsRemoved: grnsRemoved.count,
-      posRemoved: posRemoved.count,
-      notificationsRemoved: notificationsRemoved.count,
-      balancesUpdated,
-    };
-  },
-    { timeout: 120_000 },
-  );
-
-  // eslint-disable-next-line no-console
-  console.log(`Enterprise orders purged for ${companyName}`);
+  logStep(`Enterprise orders purged for ${companyName}`);
   for (const [key, val] of Object.entries(stats)) {
-    // eslint-disable-next-line no-console
-    console.log(`  ${key}: ${val}`);
+    logStep(`  ${key}: ${val}`);
   }
+  logStep('Done.');
 }
 
 async function main(): Promise<void> {
@@ -324,8 +269,12 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((e) => {
-  // eslint-disable-next-line no-console
-  console.error(e instanceof Error ? e.message : e);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((e) => {
+    // eslint-disable-next-line no-console
+    console.error(e instanceof Error ? e.message : e);
+    process.exit(1);
+  });
