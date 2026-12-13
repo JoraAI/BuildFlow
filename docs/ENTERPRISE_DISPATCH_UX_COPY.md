@@ -9,16 +9,20 @@ Clerk-facing labels in Sales → Dispatch & challans. Ride-first dispatch (one l
    - **Driver for this ride** — Editable per ride (may differ from fleet default driver).
    - **Own lorry** / **Hired transport** — Transporter name required when hired.
 3. **Lines** — Open order lines (partial qty allowed); tentative reach per line optional.
-4. **Start ride** / **Save draft ride** — Start moves stock and creates challans.
+4. **Add to ride** — Saves a draft only. Stock and challans do not move here.
 
 ## Ride board
+
+- A draft shows lines **grouped by customer, then sales order**.
+- **Add lines** reopens the sheet for that draft.
+- **Start ride** moves stock and creates challans. Warehouse is the default store; start time is now.
 
 | Section | Empty state |
 |---------|-------------|
 | Planned rides | No draft rides for this day. |
 | On the road | No lorries out right now. Started rides show up here. |
 | Closed rides | Delivered/cancelled rides for the day |
-| Whole day | No rides planned. Start from Ready to ship or save a draft. |
+| Whole day | No rides planned. Add lines from Ready to ship or New ride, then start the ride here. |
 
 ## Post-start invoice
 

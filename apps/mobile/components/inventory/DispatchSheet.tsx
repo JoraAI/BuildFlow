@@ -16,12 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Button, BusyOverlay, useBusy, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
-import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import {
   useOpenShipments,
   useCreateDeliveryRun,
   useUpdateDeliveryRun,
-  useDispatchDeliveryRun,
   useDeliveryRunConflicts,
   useDeliveryRuns,
   useDeliveryRun,
@@ -30,8 +28,7 @@ import {
 } from '@/services/sales.queries';
 import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
 import { dateOnlyFromDate, todayDateOnly } from '@/utils/date-field';
-import { nowIso, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
-import { DispatchPostSuccess } from '@/components/inventory/DispatchPostSuccess';
+import { parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 
 type VehicleDraft = {
   code: string;
@@ -208,19 +205,10 @@ export function DispatchSheet({
   open,
   onClose,
   preset,
-  onInvoiceChallan,
-  onViewChallans,
 }: {
   open: boolean;
   onClose: () => void;
   preset?: DispatchSheetPreset | null;
-  onInvoiceChallan?: (challan: {
-    id: string;
-    dcNumber: string;
-    customerName: string;
-    status: string;
-  }) => void;
-  onViewChallans?: () => void;
 }) {
   const router = useRouter();
   const { isPhone, height: viewportHeight } = useViewport();
@@ -230,8 +218,6 @@ export function DispatchSheet({
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
   const updateRun = useUpdateDeliveryRun();
-  const dispatchRun = useDispatchDeliveryRun();
-  const { data: warehouses } = useWarehouses();
   const fleetQ = useFleetVehicles(true);
 
   const today = todayDateOnly();
@@ -247,11 +233,8 @@ export function DispatchSheet({
 
   const [lorry, setLorry] = useState<VehicleDraft>(defaultVehicleDraft());
   const [rows, setRows] = useState<PickRow[]>([]);
-  const [locationId, setLocationId] = useState<string | undefined>();
   const [notes, setNotes] = useState('');
   const [runDate, setRunDate] = useState(() => dateOnlyFromDate(new Date()));
-  const [dispatchAtLocal, setDispatchAtLocal] = useState(() => toDateTimeLocalValue(new Date()));
-  const [successRun, setSuccessRun] = useState<DeliveryRun | null>(null);
 
   const [sessionId, setSessionId] = useState(0);
   const lastInitSession = useRef(-1);
@@ -279,15 +262,10 @@ export function DispatchSheet({
     setLorry(vehicleDraftFromRun(existing));
     setNotes(existing?.notes?.trim() ?? '');
     setRunDate(existing?.runDate?.slice(0, 10) ?? dateOnlyFromDate(new Date()));
-    setDispatchAtLocal(toDateTimeLocalValue(new Date()));
-    setSuccessRun(null);
-    const defaultWh = warehouses?.find((w: Warehouse) => w.isDefault)?.id ?? warehouses?.[0]?.id;
-    setLocationId(defaultWh);
   }, [
     open,
     sessionId,
     openShipments.data,
-    warehouses,
     preset,
     draftTarget,
     existingRunQ.data,
@@ -410,26 +388,12 @@ export function DispatchSheet({
     return createRun.mutateAsync(payload);
   };
 
-  const saveDraft = async () => {
+  const addToRide = async () => {
     if (!validateSelection()) return;
     await run(async () => {
       const saved = await persistRide();
-      toast.success(`Draft ride ${saved.runNumber} saved`);
+      toast.success(`Added to ride ${saved.runNumber}. Start it from the ride board.`);
       onClose();
-    });
-  };
-
-  const submit = async () => {
-    if (!validateSelection()) return;
-    const dispatchedAt = parseDateTimeLocalValue(dispatchAtLocal)?.toISOString() ?? nowIso();
-    await run(async () => {
-      const saved = await persistRide();
-      const dispatched = await dispatchRun.mutateAsync({ id: saved.id, locationId, dispatchedAt });
-      const challanCount = dispatched.challans?.length ?? rideSummary.challanCount;
-      toast.success(
-        `Ride ${dispatched.runNumber} started · ${challanCount} challan${challanCount === 1 ? '' : 's'}`,
-      );
-      setSuccessRun(dispatched);
     });
   };
 
@@ -460,26 +424,6 @@ export function DispatchSheet({
 
   const dispatchFields = (
     <View className="mt-4 pt-3 border-t border-border gap-2">
-      <View className="mb-1">
-        <Text className="text-xs font-semibold text-muted mb-1">Dispatch from warehouse</Text>
-        {(warehouses?.length ?? 0) === 0 ? (
-          <Text className="text-xs text-muted">Default store</Text>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            {warehouses!.map((w: Warehouse) => (
-              <Pressable
-                key={w.id}
-                onPress={() => setLocationId(w.id)}
-                className={`mr-2 px-2 py-1 rounded-md border ${
-                  locationId === w.id ? 'border-primary bg-primary/10' : 'border-border'
-                }`}
-              >
-                <Text className="text-xs text-text">{w.name}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        )}
-      </View>
       <Text className="text-[11px] text-muted mb-1">Ride date</Text>
       <TextInput
         className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
@@ -487,31 +431,6 @@ export function DispatchSheet({
         onChangeText={setRunDate}
         placeholder="YYYY-MM-DD"
       />
-      <Text className="text-[11px] text-muted mb-1">
-        Start time (when the lorry left; defaults to now)
-      </Text>
-      {Platform.OS === 'web' ? (
-        <input
-          type="datetime-local"
-          value={dispatchAtLocal}
-          onChange={(e) => setDispatchAtLocal(e.target.value)}
-          style={{
-            borderWidth: 1,
-            borderRadius: 8,
-            padding: 8,
-            marginBottom: 8,
-            width: '100%',
-            boxSizing: 'border-box',
-          }}
-        />
-      ) : (
-        <TextInput
-          className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
-          value={dispatchAtLocal}
-          onChangeText={setDispatchAtLocal}
-          placeholder="YYYY-MM-DDTHH:mm"
-        />
-      )}
       <TextInput
         className="border border-border rounded-lg px-3 py-2 text-sm text-text"
         placeholder="Notes (optional)"
@@ -526,20 +445,14 @@ export function DispatchSheet({
       {rideSummary.lineCount > 0 ? (
         <Text className="text-[11px] text-muted text-center">
           {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} ·{' '}
-          {rideSummary.challanCount} challan{rideSummary.challanCount === 1 ? '' : 's'}
+          {rideSummary.lineCount} line{rideSummary.lineCount === 1 ? '' : 's'}
         </Text>
       ) : null}
       <Button
-        label={`Start ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
+        label={`Add to ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
         variant="accent"
         disabled={busy}
-        onPress={() => void submit()}
-      />
-      <Button
-        label="Save draft ride"
-        variant="secondary"
-        disabled={busy}
-        onPress={() => void saveDraft()}
+        onPress={() => void addToRide()}
       />
       <Button label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
     </View>
@@ -569,8 +482,8 @@ export function DispatchSheet({
             <View className="px-4 pt-4 pb-2 shrink-0">
               <Text className="text-lg font-bold text-text">Plan ride</Text>
               <Text className="text-xs text-muted mt-1">
-                Choose a draft ride or start new, pick the lorry and driver for this ride, select lines,
-                then start the ride or save a draft.
+                Choose a draft ride or start new, pick lines and the lorry, then add them to the ride.
+                Start the ride from the ride board.
               </Text>
             </View>
 
@@ -711,29 +624,6 @@ export function DispatchSheet({
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-      <DispatchPostSuccess
-        run={successRun}
-        open={Boolean(successRun)}
-        onClose={() => {
-          setSuccessRun(null);
-          onClose();
-        }}
-        onInvoiceChallan={(challan) => {
-          setSuccessRun(null);
-          onClose();
-          onInvoiceChallan?.(challan);
-        }}
-        onViewChallans={() => {
-          setSuccessRun(null);
-          onClose();
-          onViewChallans?.();
-        }}
-        onPlanAnother={() => {
-          setSuccessRun(null);
-          lastInitSession.current = -1;
-          setSessionId((s) => s + 1);
-        }}
-      />
     </Modal>
   );
 }

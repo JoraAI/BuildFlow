@@ -26,11 +26,42 @@ function stopCount(run: DeliveryRun): number {
   return customers.size;
 }
 
+type RideLine = DeliveryRun['lines'][number];
+
+function groupRideLines(lines: RideLine[]) {
+  const customers = new Map<
+    string,
+    Map<string, { salesOrderId: string; soNumber: string; lines: RideLine[] }>
+  >();
+  for (const line of lines) {
+    const customer = line.customerName?.trim() || 'Customer';
+    const orderKey = line.salesOrderId;
+    let orders = customers.get(customer);
+    if (!orders) {
+      orders = new Map();
+      customers.set(customer, orders);
+    }
+    const existing = orders.get(orderKey);
+    if (existing) existing.lines.push(line);
+    else {
+      orders.set(orderKey, {
+        salesOrderId: orderKey,
+        soNumber: line.soNumber?.trim() || 'Sales order',
+        lines: [line],
+      });
+    }
+  }
+  return [...customers.entries()].map(([customerName, orders]) => ({
+    customerName,
+    orders: [...orders.values()],
+  }));
+}
+
 export function DispatchTripsBoard({
   onOpenDispatch,
   onInvoiceChallan,
 }: {
-  onOpenDispatch: () => void;
+  onOpenDispatch: (opts?: { draftRunId?: string }) => void;
   onInvoiceChallan: (challanId: string) => void;
 }) {
   const router = useRouter();
@@ -114,7 +145,7 @@ export function DispatchTripsBoard({
     <View className="gap-1">
       {dayTrips.length === 0 ? (
         <Text className="text-xs text-muted px-1">
-          No rides planned. Start from Ready to ship or save a draft ride.
+          No rides planned. Add lines from Ready to ship or New ride, then start the ride here.
         </Text>
       ) : (
         <>
@@ -152,12 +183,22 @@ export function DispatchTripsBoard({
           {v.plannedDepartAt ? ` · depart ${formatDateTimeLabel(v.plannedDepartAt)}` : ''}
         </Text>
       ))}
-      <Text className="text-[11px] font-semibold text-muted uppercase mt-3 mb-1">Lines</Text>
-      {focusRun.lines.map((l: DeliveryRun['lines'][number]) => (
-        <Text key={l.id} className="text-[11px] text-text">
-          {l.customerName} · {l.itemName} · {Number(l.quantity)} {l.unit}
-          {l.tentativeDeliveryAt ? ` · reach ${formatDateTimeLabel(l.tentativeDeliveryAt)}` : ''}
-        </Text>
+      <Text className="text-[11px] font-semibold text-muted uppercase mt-3 mb-1">On this ride</Text>
+      {groupRideLines(focusRun.lines).map((customer) => (
+        <View key={customer.customerName} className="mb-2">
+          <Text className="text-xs font-semibold text-text">{customer.customerName}</Text>
+          {customer.orders.map((order) => (
+            <View key={order.salesOrderId} className="mt-1 pl-2">
+              <Text className="text-[11px] font-semibold text-muted">{order.soNumber}</Text>
+              {order.lines.map((l) => (
+                <Text key={l.id} className="text-[11px] text-text">
+                  {l.itemName} · {Number(l.quantity)} {l.unit}
+                  {l.tentativeDeliveryAt ? ` · reach ${formatDateTimeLabel(l.tentativeDeliveryAt)}` : ''}
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>
       ))}
       {(focusRun.challans ?? []).length > 0 ? (
         <View className="mt-3">
@@ -184,6 +225,13 @@ export function DispatchTripsBoard({
               variant="accent"
               disabled={busy}
               onPress={() => dispatchDraft(focusRun.id)}
+            />
+            <Button
+              label="Add lines"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => onOpenDispatch({ draftRunId: focusRun.id })}
             />
             <Button
               label="Cancel draft"
@@ -213,7 +261,7 @@ export function DispatchTripsBoard({
       <BusyOverlay visible={busy} />
       <View className="flex-row items-center justify-between gap-2 mb-2">
         <Text className="text-sm font-semibold text-text">Ride board</Text>
-        <Button label="New ride" size="sm" variant="accent" onPress={onOpenDispatch} />
+        <Button label="New ride" size="sm" variant="accent" onPress={() => onOpenDispatch()} />
       </View>
       {!isPhone ? (
         <View className="flex-row gap-4">

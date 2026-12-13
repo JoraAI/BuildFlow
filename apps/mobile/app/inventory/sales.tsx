@@ -1220,7 +1220,9 @@ export default function InventorySalesScreen() {
                 />
               ) : (
                 <DispatchTripsBoard
-                  onOpenDispatch={() => openDispatch(null)}
+                  onOpenDispatch={(opts) =>
+                    openDispatch(opts?.draftRunId ? { draftRunId: opts.draftRunId } : null)
+                  }
                   onInvoiceChallan={openChallanInvoice}
                 />
               )}
@@ -1341,11 +1343,6 @@ export default function InventorySalesScreen() {
           onClose={() => {
             setDispatchOpen(false);
             setDispatchPreset(null);
-          }}
-          onInvoiceChallan={(c) => openChallanInvoice(c.id, c)}
-          onViewChallans={() => {
-            setTab('deliveries');
-            setDeliveriesView('challans');
           }}
         />
       ) : null}

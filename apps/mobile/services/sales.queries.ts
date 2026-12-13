@@ -355,6 +355,7 @@ export type DeliveryRun = {
     salesOrderId: string;
     salesOrderLineId: string;
     customerName: string;
+    soNumber?: string;
     itemName: string;
     unit: string;
     quantity: string | number;

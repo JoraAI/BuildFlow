@@ -21,7 +21,7 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 - Naming: staff B2B API is `/api/inventory/b2b` only; mobile uses `b2b-buyer.queries` + `useInventoryVertical`.
 - A future enterprise ERP customer uses a **different** branch (e.g. `enterprise/erp-<customer>`), created from `main`, not from this branch.
 - **Migration history on this branch is IM-only** (baseline + later IM-only migrations). Do **not** cherry-pick `apps/backend/prisma/migrations/*` folders from `main`.
-- **Dispatch** is **ride-first** (`DeliveryRun`): one lorry + per-ride driver, lines from confirmed orders, **Start ride** moves stock and generates challans. See [ENTERPRISE_DISPATCH_UX_COPY.md](./ENTERPRISE_DISPATCH_UX_COPY.md).
+- **Dispatch** is **ride-first** (`DeliveryRun`): one lorry + per-ride driver. **Add to ride** saves a draft; **Start ride** on the ride board moves stock and generates challans. See [ENTERPRISE_DISPATCH_UX_COPY.md](./ENTERPRISE_DISPATCH_UX_COPY.md).
 - **Fulfillment cleanup (ops):** `pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales" --draft-only` removes draft rides/challans and logs orphan draft challans (no `delivery_run_id`). Does not delete confirmed sales orders or posted invoices.
 
 ## Demo login (enterprise Neon)

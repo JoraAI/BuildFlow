@@ -44,6 +44,27 @@ const runInclude = {
   },
 } as const;
 
+type RunWithOrderLines = { lines: Array<{ salesOrderId: string }> };
+
+async function attachLineSoNumbers<T extends RunWithOrderLines>(runs: T[]) {
+  const ids = [...new Set(runs.flatMap((run) => run.lines.map((line) => line.salesOrderId)))];
+  const orders =
+    ids.length === 0
+      ? []
+      : await prisma.salesOrder.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, soNumber: true },
+        });
+  const soNumberById = new Map(orders.map((order) => [order.id, order.soNumber]));
+  return runs.map((run) => ({
+    ...run,
+    lines: run.lines.map((line) => ({
+      ...line,
+      soNumber: soNumberById.get(line.salesOrderId) ?? '',
+    })),
+  }));
+}
+
 /** Exported for unit tests — true when [a0,a1] and [b0,b1] overlap (inclusive). */
 export function tripTimeWindowsOverlap(a0: Date, a1: Date, b0: Date, b1: Date): boolean {
   return a0.getTime() <= b1.getTime() && b0.getTime() <= a1.getTime();
@@ -578,7 +599,7 @@ export async function listDeliveryRuns(
   const projectId = await resolveProject(companyId, userId, role);
   const from = query.from ? parseDateOnlyToDate(query.from) : undefined;
   const to = query.to ? parseDateOnlyToDate(query.to) : undefined;
-  return prisma.deliveryRun.findMany({
+  const runs = await prisma.deliveryRun.findMany({
     where: {
       companyId,
       projectId,
@@ -596,6 +617,7 @@ export async function listDeliveryRuns(
     include: runInclude,
     take: 100,
   });
+  return attachLineSoNumbers(runs);
 }
 
 export async function getDeliveryRun(
@@ -610,7 +632,8 @@ export async function getDeliveryRun(
     include: runInclude,
   });
   if (!run) throw ApiError.notFound('Delivery run not found');
-  return run;
+  const [withNumbers] = await attachLineSoNumbers([run]);
+  return withNumbers!;
 }
 
 export async function patchDeliveryRunTransport(
