@@ -31,8 +31,6 @@ import {
   extractionMethodFromRoute,
   filterPoInboundAttachments,
   isImageAttachment,
-  poAttachmentFingerprint,
-  poFingerprintExternalId,
   SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
@@ -462,30 +460,12 @@ export async function ingestInboundMessage(input: IngestInboundInput) {
     return null;
   }
 
-  const fp = poAttachmentFingerprint(attachments);
-  let externalId = input.externalId;
-  if (fp) {
-    externalId = poFingerprintExternalId(fp);
-    const crossChannelDup = await prisma.inboundOrderMessage.findFirst({
-      where: { companyId: input.companyId, externalId },
-    });
-    if (crossChannelDup) {
-      logger.info('Skipping duplicate PO attachment already ingested', {
-        companyId: input.companyId,
-        channel: input.channel,
-        existingChannel: crossChannelDup.channel,
-        externalId,
-      });
-      return crossChannelDup;
-    }
-  }
-
   const existing = await prisma.inboundOrderMessage.findUnique({
     where: {
       companyId_channel_externalId: {
         companyId: input.companyId,
         channel: input.channel,
-        externalId,
+        externalId: input.externalId,
       },
     },
   });
@@ -504,7 +484,7 @@ export async function ingestInboundMessage(input: IngestInboundInput) {
       id: randomUUID(),
       companyId: input.companyId,
       channel: input.channel,
-      externalId,
+      externalId: input.externalId,
       fromAddress: input.fromAddress ?? null,
       fromPhone: input.fromPhone ?? null,
       subject: input.subject ?? null,

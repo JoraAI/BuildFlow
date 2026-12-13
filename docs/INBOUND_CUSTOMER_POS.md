@@ -119,7 +119,7 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 4. Wait until status is **CONNECTED** (phone number may appear). If the QR expires, tap **Connect / show QR** again.
 5. Customers send PO text, photos, or PDF documents in a direct chat to that WhatsApp number.
 
-Only **PO file attachments** (PDF, Excel, or photo/scan of a PO) are downloaded and extracted; plain chat text without a file is ignored. The same file sent on both WhatsApp and Gmail creates **one** PO inbox row (duplicate file bytes are skipped).
+Only **PO file attachments** (PDF, Excel, or photo/scan of a PO) are downloaded and extracted; plain chat text without a file is ignored. The same file may be sent again on WhatsApp, Gmail, or both — each delivery can create its own PO inbox row for you to review.
 
 To unlink: **Disconnect** in Settings (clears the linked session).
 
@@ -161,7 +161,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Status `FAILED`, no extractable text | Blurry photo / scanned PDF; retake or send clearer file |
 | Gmail Test connection fails | Wrong app password, 2FA off, or “less secure” blocked — use App password + IMAP enabled |
 | Gmail never ingests | Worker not running; no PO file attached — send **PDF / image / Excel**; text-only mail is skipped |
-| WhatsApp message received but no PO inbox row | Send the PO as **PDF / Excel / image** (document or clear photo); stickers, voice notes, and text-only chats are ignored. Same bytes already ingested from email are skipped. |
+| WhatsApp message received but no PO inbox row | Send the PO as **PDF / Excel / image** (document or clear photo); stickers, voice notes, and text-only chats are ignored. |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
 | Lines unmatched | Map in the split mapper, or confirm to **add to stock master** for that line |

@@ -1,7 +1,6 @@
 /**
  * Inbound PO extraction route selection (unit-tested).
  */
-import { createHash } from 'crypto';
 import type { VisionImageInput } from './tender-extract.service';
 
 export const SPARSE_TEXT_CHARS = 200;
@@ -70,19 +69,6 @@ export function filterPoInboundAttachments<T extends AttachmentMeta>(
       size: sizeOf(att),
     }),
   );
-}
-
-/** Dedupe the same PO file sent on both WhatsApp and email within ingest. */
-export function poAttachmentFingerprint(attachments: AttachmentMeta[]): string | null {
-  const withContent = attachments.filter((a) => a.base64);
-  if (withContent.length === 0) return null;
-  const primary =
-    withContent.find((a) => isPdfAttachment(a) || looksLikeExcel(a)) ?? withContent[0]!;
-  return createHash('sha256').update(Buffer.from(primary.base64!, 'base64')).digest('hex');
-}
-
-export function poFingerprintExternalId(fingerprint: string): string {
-  return `po-fp:${fingerprint}`;
 }
 
 export function collectVisionImages(attachments: AttachmentMeta[]): VisionImageInput[] {

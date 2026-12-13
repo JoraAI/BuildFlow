@@ -1,8 +1,4 @@
-import {
-  isPoInboundAttachment,
-  poAttachmentFingerprint,
-  poFingerprintExternalId,
-} from '../../services/inbound-po-routing';
+import { isPoInboundAttachment } from '../../services/inbound-po-routing';
 
 describe('PO inbound attachment gate', () => {
   it('accepts PDF, excel, and document-sized images', () => {
@@ -41,15 +37,4 @@ describe('PO inbound attachment gate', () => {
     ).toBe(false);
   });
 
-  it('fingerprints file bytes for cross-channel dedupe', () => {
-    const att = {
-      filename: 'po.pdf',
-      contentType: 'application/pdf',
-      base64: Buffer.from('same-bytes').toString('base64'),
-    };
-    const fp = poAttachmentFingerprint([att]);
-    expect(fp).toBeTruthy();
-    expect(poFingerprintExternalId(fp!)).toBe(`po-fp:${fp}`);
-    expect(poAttachmentFingerprint([att])).toBe(fp);
-  });
 });
