@@ -1038,20 +1038,29 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
   });
   const s = (row?.settings ?? {}) as Record<string, unknown>;
-  const status = (s.status as string) || 'DISCONNECTED';
-  // Resume pairing / post-scan reconnect when the worker died (e.g. server restart).
-  if (s.enabled !== false && ['RECONNECTING', 'CONNECTING', 'QR'].includes(status)) {
+  let status = (s.status as string) || 'DISCONNECTED';
+  const sessionActive = status !== 'DISCONNECTED' && status !== 'ERROR' && s.enabled !== false;
+  const authState = s.authState;
+  const hasAuth =
+    authState &&
+    typeof authState === 'object' &&
+    Object.keys(authState as object).length > 0;
+  if (status === 'QR' && hasAuth) {
+    status = 'RECONNECTING';
+  }
+  // Resume post-scan reconnect only — do not respawn QR pairing on every status poll.
+  if (sessionActive && ['RECONNECTING', 'CONNECTING'].includes(status)) {
     const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
     void ensureWhatsAppBridgeForCompany(companyId).catch(() => undefined);
   }
   const storedQr = (s.qr as string) || null;
-  // Stale QR strings can remain in settings after scan; never show once linked or reconnecting.
   const qr =
-    status === 'CONNECTED' || status === 'RECONNECTING' || status === 'DISCONNECTED'
+    status === 'CONNECTED' || status === 'RECONNECTING' || status === 'DISCONNECTED' || !sessionActive
       ? null
       : storedQr;
   return {
     configured: Boolean(row),
+    enabled: sessionActive,
     status,
     phone: (s.phone as string) || null,
     lastSyncAt: (s.lastSyncAt as string) || null,
@@ -1107,21 +1116,30 @@ export async function requestWhatsAppQr(companyId: string, userId: string, role:
 export async function disconnectWhatsAppBridge(companyId: string, userId: string, role: string) {
   await resolveProject(companyId, userId, role);
   if (role !== 'OWNER') throw ApiError.forbidden('Only the owner can disconnect WhatsApp');
-  const { disconnectWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
-  await disconnectWhatsAppBridgeForCompany(companyId);
+  const disconnected = {
+    status: 'DISCONNECTED' as const,
+    enabled: false,
+    authState: null,
+    qr: null,
+    phone: null,
+    reconnectAttempts: 0,
+    lastError: null,
+  };
   await prisma.companyIntegration.upsert({
     where: { companyId_provider: { companyId, provider: 'WHATSAPP_BRIDGE' } },
     create: {
       id: randomUUID(),
       companyId,
       provider: 'WHATSAPP_BRIDGE',
-      settings: { status: 'DISCONNECTED', enabled: false, authState: null, qr: null },
+      settings: disconnected,
       configuredBy: userId,
     },
     update: {
-      settings: { status: 'DISCONNECTED', enabled: false, authState: null, qr: null, phone: null },
+      settings: disconnected,
       configuredBy: userId,
     },
   });
+  const { disconnectWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
+  await disconnectWhatsAppBridgeForCompany(companyId);
   return getWhatsAppBridgeStatus(companyId, userId, role);
 }

@@ -105,6 +105,8 @@ export type EmailInboxSettings = {
 
 export type WhatsAppBridgeStatus = {
   configured: boolean;
+  /** False after cancel/disconnect — no pairing actions until Connect again. */
+  enabled?: boolean;
   status: string;
   phone: string | null;
   lastSyncAt: string | null;

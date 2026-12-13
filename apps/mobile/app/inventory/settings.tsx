@@ -1339,9 +1339,15 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
   const [folder, setFolder] = useState('INBOX');
 
   const waStatus = wa.data?.status ?? 'DISCONNECTED';
-  const showWaQr = Boolean(wa.data?.qr) && (waStatus === 'QR' || waStatus === 'CONNECTING');
+  const waSessionActive = wa.data?.enabled !== false && waStatus !== 'DISCONNECTED';
+  const showWaQr =
+    waSessionActive && Boolean(wa.data?.qr) && (waStatus === 'QR' || waStatus === 'CONNECTING');
   const showWaDisconnect =
-    waStatus === 'CONNECTED' || waStatus === 'RECONNECTING' || waStatus === 'QR';
+    waSessionActive &&
+    (waStatus === 'CONNECTED' ||
+      waStatus === 'RECONNECTING' ||
+      waStatus === 'CONNECTING' ||
+      (waStatus === 'QR' && showWaQr));
 
   useEffect(() => {
     const s = emailQ.data;
@@ -1378,7 +1384,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
         Status: {waStatus === 'DISCONNECTED' && !wa.data ? '…' : waStatus}
         {wa.data?.phone ? ` · ${wa.data.phone}` : ''}
       </Text>
-      {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' ? (
+      {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' || (waStatus === 'QR' && !showWaQr) ? (
         <Text className="text-[11px] text-muted mb-2">
           Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED shortly.
         </Text>
@@ -1404,7 +1410,10 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       {wa.data?.lastError ? <Text className="text-xs text-danger mb-2">{wa.data.lastError}</Text> : null}
       {isOwner ? (
         <View className="flex-row gap-2 flex-wrap">
-          {waStatus !== 'CONNECTED' && waStatus !== 'CONNECTING' && waStatus !== 'RECONNECTING' ? (
+          {waSessionActive &&
+          waStatus !== 'CONNECTED' &&
+          waStatus !== 'CONNECTING' &&
+          waStatus !== 'RECONNECTING' ? (
             <Button
               label={showWaQr ? 'Refresh QR' : 'Connect / show QR'}
               variant="accent"
@@ -1417,7 +1426,20 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
               }}
             />
           ) : null}
-          {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' ? (
+          {!waSessionActive ? (
+            <Button
+              label="Connect / show QR"
+              variant="accent"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  await requestQr.mutateAsync();
+                  toast.success('WhatsApp bridge starting — wait for QR or CONNECTED');
+                });
+              }}
+            />
+          ) : null}
+          {waSessionActive && (waStatus === 'RECONNECTING' || waStatus === 'CONNECTING') ? (
             <Button
               label="Retry connect"
               variant="secondary"
@@ -1437,8 +1459,13 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
               size="sm"
               onPress={() => {
                 void run(async () => {
-                  await disconnectWa.mutateAsync();
-                  toast.success('WhatsApp disconnected');
+                  try {
+                    await disconnectWa.mutateAsync();
+                    toast.success('WhatsApp disconnected');
+                  } catch (e) {
+                    const msg = e instanceof Error ? e.message : 'Could not disconnect';
+                    toast.error(msg);
+                  }
                 });
               }}
             />
