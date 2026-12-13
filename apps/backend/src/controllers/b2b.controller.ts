@@ -179,23 +179,6 @@ export async function salesDashboard(req: Request, res: Response, next: NextFunc
   }
 }
 
-export async function updateShipping(req: Request, res: Response, next: NextFunction) {
-  try {
-    res.json({
-      success: true,
-      data: await salesOrderSvc.updateSalesOrderShipping(
-        companyId(req),
-        userId(req),
-        role(req),
-        req.params.id,
-        req.body,
-      ),
-    });
-  } catch (e) {
-    next(e);
-  }
-}
-
 export async function cashBookDay(req: Request, res: Response, next: NextFunction) {
   try {
     const date = String(req.query.date ?? '');

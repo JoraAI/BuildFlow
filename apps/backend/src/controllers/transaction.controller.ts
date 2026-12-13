@@ -166,46 +166,9 @@ export async function listOpenShipments(req: Request, res: Response, next: NextF
     next(err);
   }
 }
-export async function listDeliveryRuns(req: Request, res: Response, next: NextFunction) {
-  try {
-    ok(res, await deliveryRunService.listDeliveryRuns(req.user!.companyId, req.user!.id, req.user!.role));
-  } catch (err) {
-    next(err);
-  }
-}
-export async function getDeliveryRun(req: Request, res: Response, next: NextFunction) {
-  try {
-    ok(res, await deliveryRunService.getDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!));
-  } catch (err) {
-    next(err);
-  }
-}
 export async function createDeliveryRun(req: Request, res: Response, next: NextFunction) {
   try {
     created(res, await deliveryRunService.createDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.body));
-  } catch (err) {
-    next(err);
-  }
-}
-export async function updateDeliveryRun(req: Request, res: Response, next: NextFunction) {
-  try {
-    ok(
-      res,
-      await deliveryRunService.updateDeliveryRun(
-        req.user!.companyId,
-        req.user!.id,
-        req.user!.role,
-        req.params.id!,
-        req.body,
-      ),
-    );
-  } catch (err) {
-    next(err);
-  }
-}
-export async function cancelDeliveryRun(req: Request, res: Response, next: NextFunction) {
-  try {
-    ok(res, await deliveryRunService.cancelDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!));
   } catch (err) {
     next(err);
   }
@@ -222,14 +185,6 @@ export async function dispatchDeliveryRun(req: Request, res: Response, next: Nex
     next(err);
   }
 }
-export async function deliverDeliveryRun(req: Request, res: Response, next: NextFunction) {
-  try {
-    ok(res, await deliveryRunService.deliverDeliveryRun(req.user!.companyId, req.user!.id, req.user!.role, req.params.id!));
-  } catch (err) {
-    next(err);
-  }
-}
-
 /* ── Returns ──────────────────────────────────────────────────────── */
 export async function createSalesReturn(req: Request, res: Response, next: NextFunction) {
   try {

@@ -22,7 +22,6 @@ import {
   previewBuyerInviteSchema,
   buyerUpdateProfileSchema,
   setB2bPublishedSchema,
-  updateSalesShippingSchema,
   buyerLoginSchema,
   buyerSendOtpSchema,
   buyerPlaceOrderSchema,
@@ -128,14 +127,6 @@ b2bStaffRouter.get(
   requireInventoryFeature('b2b_buyer_app'),
   ctrl.salesDashboard,
 );
-b2bStaffRouter.patch(
-  '/sales-orders/:id/shipping',
-  requireInventoryFeature('b2b_buyer_app'),
-  requireRole(Role.OWNER, Role.INVENTORY_MANAGER),
-  validate({ body: updateSalesShippingSchema }),
-  ctrl.updateShipping,
-);
-
 // Legacy aliases — prefer /api/inventory/cash-book (all verticals).
 b2bStaffRouter.get('/cash-book', requireInventoryFeature('cash_book'), ctrl.cashBookDay);
 b2bStaffRouter.post(

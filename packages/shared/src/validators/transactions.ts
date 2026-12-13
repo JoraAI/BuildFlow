@@ -133,9 +133,6 @@ export const createDeliveryRunSchema = z.object({
 });
 export type CreateDeliveryRunInput = z.infer<typeof createDeliveryRunSchema>;
 
-export const updateDeliveryRunSchema = createDeliveryRunSchema;
-export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
-
 export const dispatchDeliveryRunSchema = z.object({
   locationId: z.string().uuid().optional(),
 });

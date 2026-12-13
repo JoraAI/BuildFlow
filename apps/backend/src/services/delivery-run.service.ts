@@ -10,7 +10,7 @@ import { nextSequentialNumber, nextSequentialNumberTx } from '../lib/id-generato
 import { getOrCreateProjectStockLocation } from './procurement.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
 import { notifyLowStock, notifySalesOrderDispatchProgress } from './inventory-alerts.service';
-import type { CreateDeliveryRunInput, UpdateDeliveryRunInput } from '@buildflow/shared';
+import type { CreateDeliveryRunInput } from '@buildflow/shared';
 
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
@@ -132,29 +132,89 @@ export async function listOpenShipments(companyId: string, userId: string, role:
   return rows;
 }
 
-export async function listDeliveryRuns(companyId: string, userId: string, role: string) {
-  const projectId = await resolveProject(companyId, userId, role);
-  return prisma.deliveryRun.findMany({
-    where: { companyId, projectId },
-    orderBy: { createdAt: 'desc' },
-    take: 100,
-    include: runInclude,
-  });
-}
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-export async function getDeliveryRun(companyId: string, userId: string, role: string, id: string) {
-  const projectId = await resolveProject(companyId, userId, role);
-  const run = await prisma.deliveryRun.findFirst({
-    where: { id, companyId, projectId },
-    include: runInclude,
+/** Record a dispatched trip for a draft challan dispatched outside the run builder (audit parity). */
+export async function attachDispatchedChallanToTrip(
+  tx: Tx,
+  companyId: string,
+  projectId: string,
+  userId: string,
+  dc: {
+    id: string;
+    dcNumber: string;
+    customerId: string | null;
+    customerName: string;
+    salesOrderId: string | null;
+    lines: Array<{
+      salesOrderLineId: string | null;
+      resourceId: string;
+      itemName: string;
+      unit: string;
+      quantity: { toString(): string } | number;
+      rate: { toString(): string } | number;
+      batchCode: string | null;
+    }>;
+  },
+): Promise<{ deliveryRunId: string; deliveryRunVehicleId: string; runNumber: string }> {
+  const now = new Date();
+  const runNumber = await nextSequentialNumberTx(tx, companyId, 'dr');
+  const runId = randomUUID();
+  const vehicleId = randomUUID();
+  await tx.deliveryRun.create({
+    data: {
+      id: runId,
+      companyId,
+      projectId,
+      runNumber,
+      status: 'DISPATCHED',
+      runDate: now,
+      notes: `Draft challan ${dc.dcNumber}`,
+      dispatchedAt: now,
+      createdBy: userId,
+      updatedAt: now,
+    },
   });
-  if (!run) throw ApiError.notFound('Delivery run not found');
-  return run;
+  await tx.deliveryRunVehicle.create({
+    data: {
+      id: vehicleId,
+      deliveryRunId: runId,
+      code: 'V1',
+      label: 'Delivery',
+      driverName: null,
+    },
+  });
+  for (const line of dc.lines) {
+    if (!line.salesOrderLineId) continue;
+    const sol = await tx.salesOrderLine.findFirst({
+      where: { id: line.salesOrderLineId },
+      include: { salesOrder: { select: { id: true, customerId: true, customerName: true } } },
+    });
+    if (!sol) continue;
+    await tx.deliveryRunLine.create({
+      data: {
+        id: randomUUID(),
+        deliveryRunId: runId,
+        vehicleId,
+        salesOrderId: sol.salesOrderId,
+        salesOrderLineId: line.salesOrderLineId,
+        customerId: sol.salesOrder.customerId,
+        customerName: sol.salesOrder.customerName,
+        resourceId: line.resourceId,
+        itemName: line.itemName,
+        unit: line.unit,
+        quantity: Number(line.quantity),
+        rate: Number(line.rate),
+        batchCode: line.batchCode,
+      },
+    });
+  }
+  return { deliveryRunId: runId, deliveryRunVehicleId: vehicleId, runNumber };
 }
 
 async function buildValidatedLines(
   companyId: string,
-  input: CreateDeliveryRunInput | UpdateDeliveryRunInput,
+  input: CreateDeliveryRunInput,
   excludeRunId?: string,
 ) {
   const vehicleCodes = new Set(input.vehicles.map((v) => v.code));
@@ -255,79 +315,6 @@ export async function createDeliveryRun(
       });
     }
     return tx.deliveryRun.findUniqueOrThrow({ where: { id: run.id }, include: runInclude });
-  });
-}
-
-export async function updateDeliveryRun(
-  companyId: string,
-  userId: string,
-  role: string,
-  id: string,
-  input: UpdateDeliveryRunInput,
-) {
-  const projectId = await resolveProject(companyId, userId, role);
-  const existing = await prisma.deliveryRun.findFirst({ where: { id, companyId, projectId } });
-  if (!existing) throw ApiError.notFound('Delivery run not found');
-  if (existing.status !== 'DRAFT') throw ApiError.badRequest('Only draft runs can be edited');
-
-  const resolvedLines = await buildValidatedLines(companyId, input, id);
-
-  return prisma.$transaction(async (tx) => {
-    await tx.deliveryRunLine.deleteMany({ where: { deliveryRunId: id } });
-    await tx.deliveryRunVehicle.deleteMany({ where: { deliveryRunId: id } });
-    await tx.deliveryRun.update({
-      where: { id },
-      data: {
-        runDate: input.runDate ?? existing.runDate,
-        notes: input.notes?.trim() || null,
-      },
-    });
-    const vehicles = [];
-    for (const v of input.vehicles) {
-      vehicles.push(
-        await tx.deliveryRunVehicle.create({
-          data: {
-            id: randomUUID(),
-            deliveryRunId: id,
-            code: v.code,
-            label: v.label,
-            driverName: v.driverName?.trim() || null,
-          },
-        }),
-      );
-    }
-    const byCode = new Map(vehicles.map((v) => [v.code, v]));
-    for (const line of resolvedLines) {
-      const vehicle = byCode.get(line.vehicleCode)!;
-      await tx.deliveryRunLine.create({
-        data: {
-          id: randomUUID(),
-          deliveryRunId: id,
-          vehicleId: vehicle.id,
-          salesOrderId: line.salesOrderId,
-          salesOrderLineId: line.salesOrderLineId,
-          customerId: line.customerId,
-          customerName: line.customerName,
-          resourceId: line.resourceId,
-          itemName: line.itemName,
-          unit: line.unit,
-          quantity: line.quantity,
-          rate: line.rate,
-          batchCode: line.batchCode,
-        },
-      });
-    }
-    return tx.deliveryRun.findUniqueOrThrow({ where: { id }, include: runInclude });
-  });
-}
-
-export async function cancelDeliveryRun(companyId: string, userId: string, role: string, id: string) {
-  const run = await getDeliveryRun(companyId, userId, role, id);
-  if (run.status !== 'DRAFT') throw ApiError.badRequest('Only draft runs can be cancelled');
-  return prisma.deliveryRun.update({
-    where: { id },
-    data: { status: 'CANCELLED' },
-    include: runInclude,
   });
 }
 
@@ -488,26 +475,4 @@ export async function dispatchDeliveryRun(
   }
 
   return updated;
-}
-
-export async function deliverDeliveryRun(companyId: string, userId: string, role: string, id: string) {
-  const projectId = await resolveProject(companyId, userId, role);
-  const run = await prisma.deliveryRun.findFirst({
-    where: { id, companyId, projectId },
-    include: { challans: true },
-  });
-  if (!run) throw ApiError.notFound('Delivery run not found');
-  if (run.status !== 'DISPATCHED') throw ApiError.badRequest('Only dispatched runs can be marked delivered');
-
-  return prisma.$transaction(async (tx) => {
-    await tx.deliveryChallan.updateMany({
-      where: { deliveryRunId: id, status: 'DISPATCHED' },
-      data: { status: 'DELIVERED', deliveredAt: new Date() },
-    });
-    return tx.deliveryRun.update({
-      where: { id },
-      data: { status: 'DELIVERED', deliveredAt: new Date() },
-      include: runInclude,
-    });
-  });
 }

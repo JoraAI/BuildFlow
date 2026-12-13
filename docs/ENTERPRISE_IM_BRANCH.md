@@ -130,4 +130,18 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - **Challan history** shows **Trip {runNumber} · vehicle label** when linked to a run; audit fields include `dispatched_at` and line qty; partial progress on `sales_order_lines.delivered_qty`.
 - **Vehicles** are always shown in the dispatch sheet (add trucks/drivers); no separate “runs” tab.
 - In-app notifications: `SALES_ORDER_PARTIAL_DISPATCH` / `SALES_ORDER_FULLY_DELIVERED` for owners and inventory managers.
-- **Draft challan only** remains available for paperwork before stock move.
+- **Draft challan only** remains available for paperwork before stock move; dispatching that challan still records an auto **delivery run** for trip labels in history.
+
+### Removed (legacy shipping)
+
+- B2B `PATCH /api/inventory/b2b/sales-orders/:id/shipping` (status-only ship/deliver without stock/challan).
+- Delivery-run **list / get / update / cancel / deliver** HTTP APIs — mobile uses **create + dispatch** only (`open-shipments`, `POST delivery-runs`, `POST …/dispatch`).
+- Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
+
+Demo reset (PO inbox, draft SOs, draft runs/challans, no stock reversal on dispatched history):
+
+```bash
+cd apps/backend && pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales"
+```
+
+PO inbox only: `pnpm db:clean-po-inbox --name "Sree Vijaya Sales"`.

@@ -20,7 +20,7 @@ import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import {
   useOpenShipments,
   useCreateDeliveryRun,
-  useDeliveryRunAction,
+  useDispatchDeliveryRun,
   type OpenShipmentLine,
 } from '@/services/sales.queries';
 
@@ -209,7 +209,7 @@ export function DispatchSheet({
   const { busy, run } = useBusy();
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
-  const runAction = useDeliveryRunAction();
+  const dispatchRun = useDispatchDeliveryRun();
   const { data: warehouses } = useWarehouses();
 
   const [vehicles, setVehicles] = useState<VehicleDraft[]>([
@@ -313,7 +313,7 @@ export function DispatchSheet({
           vehicleCode: r.vehicleCode,
         })),
       });
-      const dispatched = await runAction.mutateAsync({ id: created.id, action: 'dispatch', locationId });
+      const dispatched = await dispatchRun.mutateAsync({ id: created.id, locationId });
       const challanCount = dispatched.challans?.length ?? tripSummary.challanCount;
       toast.success(
         `Trip ${dispatched.runNumber} dispatched · ${challanCount} challan${challanCount === 1 ? '' : 's'}`,

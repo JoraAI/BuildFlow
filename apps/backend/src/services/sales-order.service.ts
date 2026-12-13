@@ -26,6 +26,7 @@ import { notifyLowStock, notifySalesOrderDispatchProgress } from './inventory-al
 import { resolveEffectiveRates } from './price-list.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
+import { attachDispatchedChallanToTrip } from './delivery-run.service';
 import type {
   CreateSalesOrderInput,
   CreateScheduledSaleInput,
@@ -163,44 +164,6 @@ export async function createSalesOrder(
       createdBy: opts?.skipProjectAccess ? null : userId,
       lines: { create: lines },
     },
-    include: withLinesInclude(),
-  });
-}
-
-export async function updateSalesOrderShipping(
-  companyId: string,
-  userId: string,
-  role: string,
-  id: string,
-  input: {
-    carrier?: string | null;
-    trackingRef?: string | null;
-    shippedAt?: Date | null;
-    statusAction?: 'confirm' | 'dispatch' | 'deliver' | 'cancel';
-  },
-) {
-  const so = await getSalesOrder(companyId, userId, role, id);
-  const data: Record<string, unknown> = {};
-  if (input.carrier !== undefined) data.carrier = input.carrier?.trim() || null;
-  if (input.trackingRef !== undefined) data.trackingRef = input.trackingRef?.trim() || null;
-  if (input.shippedAt !== undefined) data.shippedAt = input.shippedAt;
-  if (input.statusAction === 'confirm') {
-    if (so.status !== 'DRAFT') throw ApiError.badRequest('Only draft orders can be confirmed');
-    data.status = 'CONFIRMED';
-  } else if (input.statusAction === 'dispatch') {
-    if (so.status !== 'CONFIRMED' && so.status !== 'DRAFT') {
-      throw ApiError.badRequest('Order must be confirmed before dispatch');
-    }
-    data.status = 'CONFIRMED';
-    data.shippedAt = input.shippedAt ?? new Date();
-  } else if (input.statusAction === 'deliver') {
-    data.status = 'DELIVERED';
-  } else if (input.statusAction === 'cancel') {
-    return updateSalesOrderStatus(companyId, userId, role, id, 'cancel');
-  }
-  return prisma.salesOrder.update({
-    where: { id },
-    data,
     include: withLinesInclude(),
   });
 }
@@ -391,9 +354,15 @@ export async function dispatchDeliveryChallan(
         batchCode: line.batchCode,
       })),
     });
+    const trip = await attachDispatchedChallanToTrip(tx, companyId, projectId, userId, dc);
     const dispatched = await tx.deliveryChallan.update({
       where: { id: dc.id },
-      data: { status: 'DISPATCHED', dispatchedAt: new Date() },
+      data: {
+        status: 'DISPATCHED',
+        dispatchedAt: new Date(),
+        deliveryRunId: trip.deliveryRunId,
+        deliveryRunVehicleId: trip.deliveryRunVehicleId,
+      },
       include: { lines: true },
     });
     if (dc.salesOrderId) {

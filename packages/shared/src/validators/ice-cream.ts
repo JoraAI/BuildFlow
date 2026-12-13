@@ -112,13 +112,6 @@ export const buyerPlaceOrderSchema = z.object({
   expectedDelivery: z.coerce.date().optional(),
 });
 
-export const updateSalesShippingSchema = z.object({
-  carrier: z.string().trim().max(100).optional().nullable(),
-  trackingRef: z.string().trim().max(100).optional().nullable(),
-  shippedAt: z.coerce.date().optional().nullable(),
-  statusAction: z.enum(['confirm', 'dispatch', 'deliver', 'cancel']).optional(),
-});
-
 export const setB2bPublishedSchema = z.object({
   resourceId: z.string().uuid(),
   published: z.boolean(),

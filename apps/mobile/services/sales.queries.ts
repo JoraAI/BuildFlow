@@ -131,7 +131,6 @@ export interface DebitNote {
 const transactionKeys = {
   salesOrders: ['transactions', 'sales-orders'] as const,
   deliveryChallans: ['transactions', 'delivery-challans'] as const,
-  deliveryRuns: ['transactions', 'delivery-runs'] as const,
   openShipments: ['transactions', 'delivery-runs', 'open-shipments'] as const,
   salesReturns: ['transactions', 'returns', 'sales'] as const,
   purchaseReturns: ['transactions', 'returns', 'purchase'] as const,
@@ -344,13 +343,6 @@ export function useOpenShipments(
   });
 }
 
-export function useDeliveryRuns() {
-  return useQuery({
-    queryKey: transactionKeys.deliveryRuns,
-    queryFn: () => apiFetch<DeliveryRun[]>('/inventory/transactions/delivery-runs'),
-  });
-}
-
 export function useCreateDeliveryRun() {
   const qc = useQueryClient();
   return useMutation({
@@ -372,19 +364,11 @@ export function useCreateDeliveryRun() {
   });
 }
 
-export function useDeliveryRunAction() {
+export function useDispatchDeliveryRun() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      id,
-      action,
-      locationId,
-    }: {
-      id: string;
-      action: 'dispatch' | 'deliver' | 'cancel';
-      locationId?: string;
-    }) =>
-      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/${action}`, {
+    mutationFn: ({ id, locationId }: { id: string; locationId?: string }) =>
+      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}/dispatch`, {
         method: 'POST',
         body: JSON.stringify(locationId ? { locationId } : {}),
       }),
