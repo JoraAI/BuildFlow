@@ -134,25 +134,93 @@ function disconnectStatusCode(err: unknown): number | undefined {
 }
 
 function looksLikeOrder(text: string): boolean {
-  return /(purchase\s*order|\bpo\b|\border\b|qty|quantity|please\s+supply|pcs|kg|nos)/i.test(text);
+  return /(purchase\s*order|\bpo\b|\border\b|qty|quantity|please\s+supply|pcs|kg|nos|supply|cement)/i.test(
+    text,
+  );
 }
 
-async function handleIncomingMessage(companyId: string, msg: {
-  key?: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null };
-  message?: Record<string, unknown> | null;
-  pushName?: string | null;
-}): Promise<void> {
+type WaMediaSock = {
+  updateMediaMessage: (message: unknown) => Promise<unknown>;
+  logger?: { info: (o: unknown, msg?: string) => void; warn: (o: unknown, msg?: string) => void };
+};
+
+async function extractInboundMedia(
+  baileys: typeof import('@whiskeysockets/baileys'),
+  sock: WaMediaSock,
+  m: Record<string, unknown>,
+): Promise<{ filename: string; contentType: string; base64: string } | null> {
+  const content = baileys.extractMessageContent(
+    (m as { message?: unknown }).message as never,
+  );
+  if (!content) return null;
+  const contentType = baileys.getContentType(content);
+  if (!contentType || !['imageMessage', 'documentMessage'].includes(contentType)) {
+    return null;
+  }
+  try {
+    const buf = await baileys.downloadMediaMessage(
+      m as never,
+      'buffer',
+      {},
+      {
+        logger: (sock.logger ?? logger) as never,
+        reuploadRequest: (msg) => sock.updateMediaMessage(msg) as Promise<never>,
+      },
+    );
+    const doc = content.documentMessage as { fileName?: string; mimetype?: string } | undefined;
+    const img = content.imageMessage as { mimetype?: string } | undefined;
+    return {
+      filename: doc?.fileName || (contentType === 'documentMessage' ? 'whatsapp-document' : 'whatsapp-image'),
+      contentType: doc?.mimetype || img?.mimetype || 'application/octet-stream',
+      base64: Buffer.from(buf).toString('base64'),
+    };
+  } catch (err) {
+    logger.warn('WhatsApp media download failed', { error: String(err) });
+    return null;
+  }
+}
+
+function conversationFromContent(
+  baileys: typeof import('@whiskeysockets/baileys'),
+  rawMessage: Record<string, unknown> | null | undefined,
+): string {
+  const content = baileys.extractMessageContent(rawMessage as never);
+  if (!content) return '';
+  return (
+    (content.conversation as string) ||
+    content.extendedTextMessage?.text ||
+    content.imageMessage?.caption ||
+    content.documentMessage?.caption ||
+    content.documentMessage?.fileName ||
+    ''
+  );
+}
+
+function hasInboundMediaContent(
+  baileys: typeof import('@whiskeysockets/baileys'),
+  rawMessage: Record<string, unknown> | null | undefined,
+): boolean {
+  const content = baileys.extractMessageContent(rawMessage as never);
+  if (!content) return false;
+  const contentType = baileys.getContentType(content);
+  return Boolean(contentType && ['imageMessage', 'documentMessage'].includes(contentType));
+}
+
+async function handleIncomingMessage(
+  companyId: string,
+  msg: {
+    key?: { id?: string | null; remoteJid?: string | null; fromMe?: boolean | null };
+    message?: Record<string, unknown> | null;
+    pushName?: string | null;
+  },
+  baileys: typeof import('@whiskeysockets/baileys'),
+): Promise<void> {
   if (msg.key?.fromMe) return;
   const remoteJid = msg.key?.remoteJid || '';
-  if (!remoteJid || remoteJid.endsWith('@g.us')) return; // v1: DMs only
+  if (!remoteJid || remoteJid.endsWith('@g.us') || remoteJid.endsWith('@broadcast')) return;
 
   const message = msg.message || {};
-  const conversation =
-    (message.conversation as string) ||
-    ((message.extendedTextMessage as { text?: string } | undefined)?.text) ||
-    ((message.imageMessage as { caption?: string } | undefined)?.caption) ||
-    ((message.documentMessage as { caption?: string } | undefined)?.caption) ||
-    '';
+  const conversation = conversationFromContent(baileys, message);
 
   const attachments: Array<{ filename: string; contentType: string; base64: string }> = [];
   const media = message.__bfMedia as
@@ -160,8 +228,9 @@ async function handleIncomingMessage(companyId: string, msg: {
     | undefined;
   if (media?.base64) attachments.push(media);
 
-  if (!conversation.trim() && attachments.length === 0) return;
-  if (!looksLikeOrder(conversation) && attachments.length === 0) return;
+  const isMedia = hasInboundMediaContent(baileys, message);
+  if (!conversation.trim() && attachments.length === 0 && !isMedia) return;
+  if (!looksLikeOrder(conversation) && attachments.length === 0 && !isMedia) return;
 
   const phone = remoteJid.replace(/@.*/, '');
   const externalId = msg.key?.id || `wa-${Date.now()}`;
@@ -172,9 +241,10 @@ async function handleIncomingMessage(companyId: string, msg: {
     externalId: String(externalId),
     fromPhone: phone.startsWith('+') ? phone : `+${phone}`,
     subject: msg.pushName ? `WhatsApp from ${msg.pushName}` : `WhatsApp ${phone}`,
-    rawText: conversation || null,
+    rawText: conversation.trim() || (isMedia ? 'WhatsApp attachment' : null),
     attachments,
   });
+  logger.info('WhatsApp PO ingested', { companyId, externalId, attachmentCount: attachments.length });
 }
 
 async function endSocket(companyId: string, sock: BridgeSock | undefined, logout = false) {
@@ -232,9 +302,7 @@ export async function ensureWhatsAppBridgeForCompany(
     printQRInTerminal: false,
     syncFullHistory: false,
     markOnlineOnConnect: false,
-  }) as unknown as BridgeSock & {
-    downloadMediaMessage?: (msg: unknown) => Promise<Buffer>;
-  };
+  }) as unknown as BridgeSock & WaMediaSock;
 
   sockets.set(companyId, sock);
   await writeSettings(companyId, {
@@ -366,23 +434,12 @@ export async function ensureWhatsAppBridgeForCompany(
       void (async () => {
         try {
           const message = (m.message || {}) as Record<string, unknown>;
-          const hasMedia = Boolean(message.imageMessage || message.documentMessage);
-          if (hasMedia && typeof sock.downloadMediaMessage === 'function') {
-            try {
-              const buf = await sock.downloadMediaMessage(m);
-              const doc = message.documentMessage as { fileName?: string; mimetype?: string } | undefined;
-              const img = message.imageMessage as { mimetype?: string } | undefined;
-              message.__bfMedia = {
-                filename: doc?.fileName || 'whatsapp-media',
-                contentType: doc?.mimetype || img?.mimetype || 'application/octet-stream',
-                base64: Buffer.from(buf).toString('base64'),
-              };
-              m.message = message;
-            } catch (err) {
-              logger.warn('WhatsApp media download failed', { companyId, error: String(err) });
-            }
+          const downloaded = await extractInboundMedia(baileys, sock, m);
+          if (downloaded) {
+            message.__bfMedia = downloaded;
+            m.message = message;
           }
-          await handleIncomingMessage(companyId, m as never);
+          await handleIncomingMessage(companyId, m as never, baileys);
         } catch (err) {
           logger.warn('WhatsApp inbound handle failed', { companyId, error: String(err) });
         }

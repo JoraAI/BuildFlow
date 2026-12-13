@@ -159,6 +159,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Status `FAILED`, no extractable text | Blurry photo / scanned PDF; retake or send clearer file |
 | Gmail Test connection fails | Wrong app password, 2FA off, or “less secure” blocked — use App password + IMAP enabled |
 | Gmail never ingests | Worker not running; mail filtered; subject doesn’t look like an order — try attachment + “PO” in subject |
+| WhatsApp message received but no PO inbox row | Often fixed by using Baileys `downloadMediaMessage` from the package (v7+); redeploy backend. Send **PO** in text and/or image/PDF as **document**; text-only without order keywords is ignored |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
 | Lines unmatched | Map in the split mapper, or confirm to **add to stock master** for that line |
