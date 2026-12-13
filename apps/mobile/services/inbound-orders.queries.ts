@@ -173,12 +173,12 @@ function mergeAcceptedInboundRow(
   qc: ReturnType<typeof useQueryClient>,
   accepted: InboundOrderMessage,
 ) {
-  qc.setQueriesData<InboundOrderMessage[]>(
+  qc.setQueriesData<InboundOrderMessage[] | InboundOrderMessage>(
     { queryKey: KEY },
-    (data: InboundOrderMessage[] | undefined) =>
-      data?.map((row: InboundOrderMessage) =>
-        row.id === accepted.id ? { ...row, ...accepted } : row,
-      ),
+    (data: InboundOrderMessage[] | InboundOrderMessage | undefined) => {
+      if (!Array.isArray(data)) return data;
+      return data.map((row) => (row.id === accepted.id ? { ...row, ...accepted } : row));
+    },
   );
   qc.setQueryData([...KEY, accepted.id], accepted);
 }
