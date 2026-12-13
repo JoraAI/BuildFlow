@@ -1,8 +1,9 @@
 /**
- * Open order lines awaiting dispatch (partial-friendly).
+ * Open order lines awaiting dispatch — select rows then open full dispatch sheet for qty.
  */
 import React, { useMemo, useState } from 'react';
-import { View, Text, Pressable, TextInput } from 'react-native';
+import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Button } from '@/components/ui';
 import { useOpenShipments, type OpenShipmentLine } from '@/services/sales.queries';
 
@@ -11,11 +12,10 @@ export function ReadyToShipPanel({
   onOpenDispatch,
 }: {
   query: string;
-  onOpenDispatch: (opts?: { preselectLineIds: string[]; qtyByLineId?: Record<string, string> }) => void;
+  onOpenDispatch: (opts?: { preselectLineIds: string[] }) => void;
 }) {
-  const { data, isLoading } = useOpenShipments(true);
+  const { data, isLoading } = useOpenShipments(true, { refetchOnWindowFocus: true });
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [qtyByLine, setQtyByLine] = useState<Record<string, string>>({});
 
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => {
@@ -43,12 +43,7 @@ export function ReadyToShipPanel({
       onOpenDispatch();
       return;
     }
-    const ids = [...selected];
-    const qtyByLineId: Record<string, string> = {};
-    for (const id of ids) {
-      if (qtyByLine[id]?.trim()) qtyByLineId[id] = qtyByLine[id]!.trim();
-    }
-    onOpenDispatch({ preselectLineIds: ids, qtyByLineId });
+    onOpenDispatch({ preselectLineIds: [...selected] });
   };
 
   if (isLoading) {
@@ -77,34 +72,34 @@ export function ReadyToShipPanel({
       {rows.slice(0, 12).map((l: OpenShipmentLine) => {
         const on = selected.has(l.salesOrderLineId);
         return (
-          <Pressable
+          <View
             key={l.salesOrderLineId}
-            onPress={() => toggle(l.salesOrderLineId)}
-            className={`mb-2 p-3 rounded-xl border ${on ? 'border-primary bg-primary/5' : 'border-border'}`}
+            className={`mb-2 p-3 rounded-xl border flex-row items-start gap-2 ${
+              on ? 'border-primary bg-primary/5' : 'border-border'
+            }`}
           >
-            <Text className="text-xs font-semibold text-text">
-              {l.customerName} · {l.soNumber}
-            </Text>
-            <Text className="text-[11px] text-muted mt-0.5">
-              {l.itemName} · rem {l.remainingQty} {l.unit}
-            </Text>
-            {on ? (
-              <View className="mt-2 flex-row items-center gap-2">
-                <Text className="text-[11px] text-muted">Qty</Text>
-                <TextInput
-                  className="w-20 border border-border rounded-lg px-2 py-1 text-xs text-text"
-                  keyboardType="decimal-pad"
-                  placeholder={String(l.remainingQty)}
-                  value={qtyByLine[l.salesOrderLineId] ?? ''}
-                  onChangeText={(t) => setQtyByLine((p) => ({ ...p, [l.salesOrderLineId]: t }))}
-                />
-              </View>
-            ) : null}
-          </Pressable>
+            <Pressable
+              onPress={() => toggle(l.salesOrderLineId)}
+              hitSlop={8}
+              className={`w-6 h-6 rounded-md border items-center justify-center mt-0.5 ${
+                on ? 'border-primary bg-primary' : 'border-border bg-card'
+              }`}
+            >
+              {on ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+            </Pressable>
+            <View className="flex-1 min-w-0">
+              <Text className="text-xs font-semibold text-text">
+                {l.customerName} · {l.soNumber}
+              </Text>
+              <Text className="text-[11px] text-muted mt-0.5">
+                {l.itemName} · rem {l.remainingQty} {l.unit}
+              </Text>
+            </View>
+          </View>
         );
       })}
       {rows.length > 12 ? (
-        <Text className="text-[11px] text-muted">+ {rows.length - 12} more — use Dispatch to see all lines</Text>
+        <Text className="text-[11px] text-muted">+ {rows.length - 12} more — open Dispatch to see all lines</Text>
       ) : null}
     </View>
   );

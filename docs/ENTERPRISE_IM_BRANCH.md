@@ -125,9 +125,9 @@ See **[INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md)** for Gmail IMAP, Wha
 
 Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatch & challans**:
 
-- **Ready to ship** lists open line qty on confirmed orders; **Dispatch** picks partial qty and moves stock OUT in one step (creates + dispatches challan(s)).
+- **Ready to ship** lists open line qty; **Dispatch trip** assigns qty + vehicle per line. Every live dispatch creates a **delivery run** (even one truck / one order) and stock OUT + challan(s) per customer × vehicle.
 - **Sales orders** show shipped/ordered per line, a **Partial** badge when applicable, and a shipment history of challans.
-- **Challan history** on the same tab is the audit trail (`dispatched_at`, line qty); partial progress is also on `sales_order_lines.delivered_qty`.
-- **Multi-order / multi-vehicle** trips: optional **Trip / multiple vehicles** in the dispatch sheet (backend delivery run; no separate “runs” tab).
+- **Challan history** shows **Trip {runNumber} · vehicle label** when linked to a run; audit fields include `dispatched_at` and line qty; partial progress on `sales_order_lines.delivered_qty`.
+- **Vehicles** are always shown in the dispatch sheet (add trucks/drivers); no separate “runs” tab.
 - In-app notifications: `SALES_ORDER_PARTIAL_DISPATCH` / `SALES_ORDER_FULLY_DELIVERED` for owners and inventory managers.
 - **Draft challan only** remains available for paperwork before stock move.

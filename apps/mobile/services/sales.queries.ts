@@ -56,6 +56,8 @@ export interface DeliveryChallan {
     rate: string;
   }>;
   salesOrder?: { id: string; soNumber: string } | null;
+  deliveryRun?: { id: string; runNumber: string; runDate: string } | null;
+  deliveryRunVehicle?: { id: string; code: string; label: string; driverName?: string | null } | null;
 }
 
 export interface SalesReturn {
@@ -329,10 +331,14 @@ export type DeliveryRun = {
   challans?: Array<{ id: string; dcNumber: string; customerName: string; status: string }>;
 };
 
-export function useOpenShipments(enabled = true) {
+export function useOpenShipments(
+  enabled = true,
+  opts?: { refetchOnWindowFocus?: boolean },
+) {
   return useQuery({
     queryKey: transactionKeys.openShipments,
     enabled,
+    refetchOnWindowFocus: opts?.refetchOnWindowFocus ?? true,
     queryFn: () =>
       apiFetch<OpenShipmentLine[]>('/inventory/transactions/delivery-runs/open-shipments'),
   });

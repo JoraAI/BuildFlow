@@ -285,6 +285,8 @@ export async function listDeliveryChallans(companyId: string, userId: string, ro
     include: {
       lines: true,
       salesOrder: { select: { id: true, soNumber: true } },
+      deliveryRun: { select: { id: true, runNumber: true, runDate: true } },
+      deliveryRunVehicle: { select: { id: true, code: true, label: true, driverName: true } },
     },
   });
 }

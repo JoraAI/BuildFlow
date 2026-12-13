@@ -17,7 +17,12 @@ import {
 } from '@/components/inventory/TransactionModals';
 import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/DispatchSheet';
 import { ReadyToShipPanel } from '@/components/inventory/ReadyToShipPanel';
-import { orderHasRemainingShipment, orderIsPartiallyShipped, shipmentBatchesForOrder } from '@/utils/sales-fulfillment';
+import {
+  challanTripLabel,
+  orderHasRemainingShipment,
+  orderIsPartiallyShipped,
+  shipmentBatchesForOrder,
+} from '@/utils/sales-fulfillment';
 import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
 import { useCompany } from '@/services/settings.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
@@ -550,6 +555,7 @@ export default function InventorySalesScreen() {
 
   const renderChallan = ({ item }: { item: DeliveryChallan }) => {
     const batchLabel = challanBatchLabel(item);
+    const tripLabel = challanTripLabel(item);
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
@@ -620,8 +626,9 @@ export default function InventorySalesScreen() {
             <Text className="text-sm font-bold text-text">{item.dcNumber}</Text>
             <PartyLabel kind="customer" name={item.customerName} />
             <Text className="text-[11px] text-muted mt-0.5">
-              {item.salesOrder ? `From ${item.salesOrder.soNumber}` : 'No sales order'}
+              {tripLabel ?? (item.salesOrder ? `From ${item.salesOrder.soNumber}` : 'No sales order')}
               {batchLabel ? ` · ${batchLabel}` : ''}
+              {tripLabel && item.salesOrder ? ` · ${item.salesOrder.soNumber}` : ''}
             </Text>
           </View>
           <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
@@ -917,7 +924,18 @@ export default function InventorySalesScreen() {
   /** Searchable fields per tab - document number, party and free text. */
   const haystack = (row: any): Array<string | null | undefined> => {
     if (tab === 'orders') return [row.soNumber, row.customerName, row.notes];
-    if (tab === 'deliveries') return [row.dcNumber, row.customerName, row.salesOrder?.soNumber, row.notes];
+    if (tab === 'deliveries') {
+      const dc = row as DeliveryChallan;
+      return [
+        row.dcNumber,
+        row.customerName,
+        row.salesOrder?.soNumber,
+        row.notes,
+        dc.deliveryRun?.runNumber,
+        dc.deliveryRunVehicle?.label,
+        dc.deliveryRunVehicle?.code,
+      ];
+    }
     if (tab === 'returns') return [row.returnNumber, row.customerName, row.vendorName, row.reason];
     return [row.number, row.party];
   };
@@ -1054,11 +1072,7 @@ export default function InventorySalesScreen() {
                 <ReadyToShipPanel
                   query={filters.debouncedQuery}
                   onOpenDispatch={(opts) =>
-                    openDispatch(
-                      opts
-                        ? { preselectLineIds: opts.preselectLineIds, qtyByLineId: opts.qtyByLineId }
-                        : null,
-                    )
+                    openDispatch(opts ? { preselectLineIds: opts.preselectLineIds } : null)
                   }
                 />
               ) : null}

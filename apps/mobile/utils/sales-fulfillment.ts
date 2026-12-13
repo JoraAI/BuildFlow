@@ -1,7 +1,7 @@
 /**
  * Helpers for partial sales-order fulfillment (shipped vs ordered).
  */
-import type { SalesOrder, SalesOrderLine } from '@/services/sales.queries';
+import type { DeliveryChallan, SalesOrder, SalesOrderLine } from '@/services/sales.queries';
 
 export function lineRemainingQty(line: Pick<SalesOrderLine, 'quantity' | 'deliveredQty'>): number {
   const rem = Number(line.quantity) - Number(line.deliveredQty);
@@ -28,4 +28,16 @@ export function openLineCount(order: SalesOrder): number {
 /** Active challans linked to this SO (excludes cancelled). */
 export function shipmentBatchesForOrder(order: SalesOrder): number {
   return order.deliveryChallans.filter((d) => d.status !== 'CANCELLED').length;
+}
+
+/** Trip + vehicle label for challan history (delivery-run dispatches). */
+export function challanTripLabel(item: DeliveryChallan): string | null {
+  const runNo = item.deliveryRun?.runNumber;
+  const vehicle = item.deliveryRunVehicle?.label?.trim() || item.deliveryRunVehicle?.code;
+  const date = item.deliveryRun?.runDate?.slice(0, 10);
+  if (runNo && vehicle) {
+    return `Trip ${runNo} · ${vehicle}${date ? ` · ${date}` : ''}`;
+  }
+  if (runNo) return `Trip ${runNo}`;
+  return null;
 }
