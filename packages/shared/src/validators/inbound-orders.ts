@@ -111,5 +111,7 @@ export const emailInboxSettingsSchema = z.object({
   password: z.string().max(500).optional(),
   folder: z.string().min(1).max(100).default('INBOX'),
   enabled: z.boolean().default(true),
+  /** When true, advances IMAP cursor to now (skip mail already in the folder). */
+  ingestFromNow: z.boolean().optional(),
 });
 export type EmailInboxSettingsInput = z.infer<typeof emailInboxSettingsSchema>;

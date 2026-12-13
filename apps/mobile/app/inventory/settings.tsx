@@ -68,6 +68,7 @@ import {
   useEmailInboxSettings,
   useSaveEmailInboxSettings,
   useTestEmailInbox,
+  useSkipEmailInboxHistory,
 } from '@/services/inbound-orders.queries';
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
@@ -1331,6 +1332,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
   const emailQ = useEmailInboxSettings(isOwner);
   const saveEmail = useSaveEmailInboxSettings();
   const testEmail = useTestEmailInbox();
+  const skipEmailHistory = useSkipEmailInboxHistory();
 
   const [host, setHost] = useState('');
   const [port, setPort] = useState('993');
@@ -1511,8 +1513,9 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
                     password,
                     folder: folder.trim() || 'INBOX',
                     enabled: true,
+                    ingestFromNow: true,
                   });
-                  toast.success('Email inbox saved');
+                  toast.success('Email inbox saved — only new mail will be ingested');
                 });
               }}
             />
@@ -1523,6 +1526,17 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
               onPress={() => {
                 void run(async () => {
                   const res = await testEmail.mutateAsync();
+                  toast.success(res.message);
+                });
+              }}
+            />
+            <Button
+              label="Skip old mail"
+              variant="secondary"
+              size="sm"
+              onPress={() => {
+                void run(async () => {
+                  const res = await skipEmailHistory.mutateAsync();
                   toast.success(res.message);
                 });
               }}

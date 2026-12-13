@@ -103,6 +103,12 @@ export type EmailInboxSettings = {
   lastError: string | null;
 };
 
+export type SaveEmailInboxBody = Partial<EmailInboxSettings> & {
+  host: string;
+  user: string;
+  ingestFromNow?: boolean;
+};
+
 export type WhatsAppBridgeStatus = {
   configured: boolean;
   /** False after cancel/disconnect — no pairing actions until Connect again. */
@@ -232,7 +238,7 @@ export function useEmailInboxSettings(enabled = true) {
 export function useSaveEmailInboxSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: Partial<EmailInboxSettings> & { host: string; user: string }) =>
+    mutationFn: (body: SaveEmailInboxBody) =>
       apiFetch<EmailInboxSettings>('/inventory/inbound-orders/email-inbox', {
         method: 'PUT',
         body: JSON.stringify(body),
@@ -249,6 +255,20 @@ export function useTestEmailInbox() {
       apiFetch<{ ok: boolean; message: string }>('/inventory/inbound-orders/email-inbox/test', {
         method: 'POST',
       }),
+  });
+}
+
+export function useSkipEmailInboxHistory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ ok: boolean; message: string; lastUid: number }>(
+        '/inventory/inbound-orders/email-inbox/skip-history',
+        { method: 'POST' },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, 'email-inbox'] });
+    },
   });
 }
 

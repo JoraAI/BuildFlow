@@ -86,11 +86,12 @@ Sign in as **OWNER** → Inventory → **Settings** → **Customer PO channels**
 | Password | Google **app password** |
 | Folder | `INBOX` (or a Gmail label folder if you filter POs there) |
 
-1. Click **Save inbox**.
+1. Click **Save inbox** (also marks existing Gmail as already seen — **only new mail** is ingested).
 2. Click **Test connection** — expect a success message.
-3. Ask customers to email POs (PDF / image / plain text) to that address.
+3. Optional: **Skip old mail** if you connected IMAP before and still see backlog risk — advances the IMAP cursor to now.
+4. Ask customers to email POs as **PDF / image / Excel attachments** to that address.
 
-The backend worker polls configured inboxes about every **60 seconds**. Mail that looks like an order (subject/body keywords such as PO, order, qty, etc., or with attachments) is ingested.
+The backend worker polls configured inboxes about every **60 seconds**. Only messages with **ingestible attachments** are pulled in (PDF, spreadsheet, image, or explicit file attachments)—not plain-text mail that merely mentions “order” in the subject or body.
 
 ### Other mail providers
 
@@ -158,7 +159,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Status `FAILED`, “AI extraction is not configured” | Missing `LLM_*` on Render / company LLM |
 | Status `FAILED`, no extractable text | Blurry photo / scanned PDF; retake or send clearer file |
 | Gmail Test connection fails | Wrong app password, 2FA off, or “less secure” blocked — use App password + IMAP enabled |
-| Gmail never ingests | Worker not running; mail filtered; subject doesn’t look like an order — try attachment + “PO” in subject |
+| Gmail never ingests | Worker not running; no PO file attached — send **PDF / image / Excel**; text-only mail is skipped |
 | WhatsApp message received but no PO inbox row | Often fixed by using Baileys `downloadMediaMessage` from the package (v7+); redeploy backend. Send **PO** in text and/or image/PDF as **document**; text-only without order keywords is ignored |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |

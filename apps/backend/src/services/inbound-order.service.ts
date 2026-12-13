@@ -999,7 +999,36 @@ export async function saveEmailInboxSettings(
     update: { settings: settingsJson, configuredBy: userId },
   });
 
+  if (input.ingestFromNow) {
+    const { markEmailInboxCaughtUp } = await import('./email-inbox.worker');
+    try {
+      await markEmailInboxCaughtUp(companyId);
+    } catch (err) {
+      throw ApiError.badRequest(`Could not skip existing mail: ${String(err)}`);
+    }
+  }
+
   return getEmailInboxSettings(companyId, userId, role);
+}
+
+export async function skipEmailInboxHistory(companyId: string, userId: string, role: string) {
+  await resolveProject(companyId, userId, role);
+  if (role !== 'OWNER') throw ApiError.forbidden('Only the owner can manage the order inbox');
+  const row = await prisma.companyIntegration.findUnique({
+    where: { companyId_provider: { companyId, provider: 'EMAIL_INBOX' } },
+  });
+  if (!row) throw ApiError.badRequest('Save IMAP settings first');
+  const { markEmailInboxCaughtUp } = await import('./email-inbox.worker');
+  try {
+    const lastUid = await markEmailInboxCaughtUp(companyId);
+    return {
+      ok: true as const,
+      lastUid,
+      message: `Only new mail will be ingested (skipped everything up to UID ${lastUid}).`,
+    };
+  } catch (err) {
+    throw ApiError.badRequest(`Could not skip existing mail: ${String(err)}`);
+  }
 }
 
 export async function testEmailInboxConnection(companyId: string, userId: string, role: string) {

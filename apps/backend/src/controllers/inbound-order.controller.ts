@@ -12,6 +12,7 @@ import {
   deleteInboundOrder,
   getEmailInboxSettings,
   saveEmailInboxSettings,
+  skipEmailInboxHistory,
   testEmailInboxConnection,
   getWhatsAppBridgeStatus,
   requestWhatsAppQr,
@@ -136,6 +137,15 @@ export async function testEmail(req: Request, res: Response, next: NextFunction)
   try {
     const { companyId, id: userId, role } = req.user!;
     ok(res, await testEmailInboxConnection(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function skipEmailHistory(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await skipEmailInboxHistory(companyId, userId, role));
   } catch (err) {
     next(err);
   }
