@@ -39,6 +39,7 @@ import {
   inboundErrorNotesForDisplay,
 } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
+import { inventorySalesHref } from '@/utils/navigation-paths';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -140,6 +141,9 @@ export default function InboundOrdersScreen() {
                     <Text className="text-xs text-muted mt-0.5">
                       {new Date(item.receivedAt).toLocaleString('en-IN')}
                       {item.salesOrder?.soNumber ? ` · ${item.salesOrder.soNumber}` : ''}
+                      {item.status === 'ACCEPTED' && item.salesOrder?.soNumber
+                        ? ` · ${item.salesOrder.status}`
+                        : ''}
                     </Text>
                     {inboundErrorNotesForDisplay(item.errorNotes) ? (
                       <Text className="text-xs text-danger mt-1" numberOfLines={3}>
@@ -149,6 +153,18 @@ export default function InboundOrdersScreen() {
                   </Pressable>
                   <View className="items-end gap-2">
                     <Badge label={inboundStatusLabel(item.status)} color={statusColor(item.status)} />
+                    {item.status === 'ACCEPTED' && item.salesOrderId ? (
+                      <Button
+                        label="Sales order"
+                        size="sm"
+                        variant="secondary"
+                        onPress={() =>
+                          router.push(
+                            inventorySalesHref({ tab: 'orders', focus: item.salesOrderId! }) as never,
+                          )
+                        }
+                      />
+                    ) : null}
                     {item.status !== 'ACCEPTED' ? (
                       <Pressable
                         onPress={() => void confirmDeletePo(item)}
@@ -170,9 +186,16 @@ export default function InboundOrdersScreen() {
         <ReviewModal
           message={review}
           onClose={() => setReview(null)}
-          onAccepted={() => {
+          onAccepted={(salesOrderId, soNumber) => {
             setReview(null);
-            toast.success('Sales order confirmed — see Sales → Orders');
+            toast.success(
+              soNumber ? `Sales order ${soNumber} confirmed` : 'Sales order confirmed',
+            );
+            if (salesOrderId) {
+              router.push(
+                inventorySalesHref({ tab: 'orders', focus: salesOrderId }) as never,
+              );
+            }
           }}
           onRejected={() => {
             setReview(null);
@@ -198,7 +221,7 @@ function ReviewModal({
 }: {
   message: InboundOrderMessage;
   onClose: () => void;
-  onAccepted: () => void;
+  onAccepted: (salesOrderId?: string | null, soNumber?: string) => void;
   onRejected: () => void;
   accept: ReturnType<typeof useAcceptInboundOrder>;
   reject: ReturnType<typeof useRejectInboundOrder>;
@@ -262,8 +285,8 @@ function ReviewModal({
           lines: lineSnapshot,
         });
       }
-      await accept.mutateAsync(message.id);
-      onAccepted();
+      const accepted = await accept.mutateAsync(message.id);
+      onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
     });
   };
 

@@ -971,6 +971,21 @@ export default function InventorySalesScreen() {
     [allDataForTab, query, status, tab],
   );
 
+  // Deep-link focus (e.g. after PO inbox confirm) must not hide the row behind a stale status chip.
+  useEffect(() => {
+    if (tab !== 'orders' || !filters.focusId) return;
+    const all = (orders.data ?? []) as SalesOrder[];
+    if (!all.some((o) => o.id === filters.focusId)) return;
+    if (dataForTab.some((row) => row.id === filters.focusId)) return;
+    if (filters.status && filters.status.toUpperCase() !== 'ALL') {
+      filters.setStatus('ALL');
+      return;
+    }
+    if (filters.query.trim()) {
+      filters.setQuery('');
+    }
+  }, [tab, filters.focusId, filters.status, filters.query, filters.setStatus, filters.setQuery, orders.data, dataForTab]);
+
   const { listRef, focusedClassName } = useFocusedRow<{ id: string }>({
     // On the Schedule tab `focus` is a delivery DATE (not a row id). Row focus
     // auto-clears the param after ~2.5s, which used to drop the date and send the

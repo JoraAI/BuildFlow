@@ -844,8 +844,14 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   if (!salesOrderId) {
     salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, null);
   } else {
-    // Ensure SO lines match latest extract before confirm.
-    salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, salesOrderId);
+    const linkedDraft = await prisma.salesOrder.findFirst({
+      where: { id: salesOrderId, companyId, status: 'DRAFT' },
+      select: { id: true },
+    });
+    // Patch before accept already rebuilds the linked draft; avoid a second rebuild that leaves extra cancelled SOs.
+    if (!linkedDraft) {
+      salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, salesOrderId);
+    }
   }
   if (!salesOrderId) throw ApiError.badRequest('Could not build draft sales order');
 

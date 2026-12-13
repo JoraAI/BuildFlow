@@ -8,6 +8,7 @@ import { invalidateTransactions } from '@/services/sales.queries';
 function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: KEY });
   invalidateTransactions(qc);
+  void qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
 }
 
 export type InboundOrderChannel = 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
