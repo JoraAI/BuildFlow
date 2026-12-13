@@ -13,7 +13,7 @@ Clerk-facing labels in Sales → Dispatch & challans. Two-phase ride dispatch (p
 
 - Draft detail shows lines **grouped by customer, then sales order**.
 - **Lorry and driver** — Fleet picker, driver, hired transport, warehouse, planned departure (assign here before start).
-- **Start ride** — Confirmation dialog, then stock out and challans.
+- **Start ride** — Confirmation dialog, then stock out and challans. Tap a **fleet registration chip** (not only the free-text lorry field). If start fails, a toast shows the server reason (e.g. insufficient stock, qty over remaining, lorry not assigned).
 - **Add lines** — Reopens the add sheet for that draft.
 - **On the road** — **Deliver** per challan or **Deliver all**; optional **Invoice** on challan rows.
 

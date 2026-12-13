@@ -27,7 +27,7 @@ import {
 import { dateOnlyFromDate, todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { rideDisplayName } from '@/utils/ride-display';
-import { ApiError } from '@/lib/api-client';
+import { errorMessageFromUnknown } from '@/utils/validation-errors';
 
 export const RIDE_PLACEHOLDER_VEHICLE_CODE = 'RIDE';
 
@@ -410,9 +410,7 @@ export function DispatchSheet({
         toast.success(`Added to ${rideDisplayName(saved)}. Start it from the ride board.`);
         onClose();
       } catch (e) {
-        const msg =
-          e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Could not save ride';
-        toast.error(msg);
+        toast.error(errorMessageFromUnknown(e, 'Could not save ride'));
       }
     });
   };

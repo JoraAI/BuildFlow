@@ -18,7 +18,7 @@ import { todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { inventorySalesHref } from '@/utils/navigation-paths';
 import { rideDisplayName } from '@/utils/ride-display';
-import { ApiError } from '@/lib/api-client';
+import { errorMessageFromUnknown } from '@/utils/validation-errors';
 
 type LorryDraft = {
   label: string;
@@ -202,29 +202,31 @@ export function DispatchTripsBoard({
         toast.success(`${rideDisplayName(ride)} started`);
         setConfirmStart(null);
       } catch (e) {
-        const msg =
-          e instanceof ApiError
-            ? e.message
-            : e instanceof Error
-              ? e.message
-              : 'Could not start ride';
-        toast.error(msg);
+        toast.error(errorMessageFromUnknown(e, 'Could not start ride'));
       }
     });
   };
 
   const cancelDraft = (id: string) => {
     void run(async () => {
-      await cancelRun.mutateAsync(id);
-      toast.info('Draft ride cancelled');
-      if (focusRunId === id) setFocusRunId(null);
+      try {
+        await cancelRun.mutateAsync(id);
+        toast.info('Draft ride cancelled');
+        if (focusRunId === id) setFocusRunId(null);
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not cancel draft ride'));
+      }
     });
   };
 
   const deliverOne = (challanId: string) => {
     void run(async () => {
-      await deliverChallan.mutateAsync(challanId);
-      toast.success('Delivery recorded');
+      try {
+        await deliverChallan.mutateAsync(challanId);
+        toast.success('Delivery recorded');
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not record delivery'));
+      }
     });
   };
 
@@ -235,10 +237,14 @@ export function DispatchTripsBoard({
       return;
     }
     void run(async () => {
-      for (const c of pending) {
-        await deliverChallan.mutateAsync(c.id);
+      try {
+        for (const c of pending) {
+          await deliverChallan.mutateAsync(c.id);
+        }
+        toast.success(`Marked ${pending.length} challan(s) delivered`);
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not deliver all challans'));
       }
-      toast.success(`Marked ${pending.length} challan(s) delivered`);
     });
   };
 

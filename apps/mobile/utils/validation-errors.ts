@@ -1,7 +1,7 @@
 /**
  * Helpers to surface API / Zod validation details in the UI.
  */
-import type { ApiError } from '@/lib/api-client';
+import { ApiError } from '@/lib/api-client';
 
 export type ValidationDetail = { field?: string; message: string };
 
@@ -69,4 +69,11 @@ export function formatApiErrorMessage(err: ApiError, fallback = 'Request failed'
     return formatValidationSummary(err.details, err.message || fallback);
   }
   return err.message || fallback;
+}
+
+/** Toast-friendly text from a failed mutation (API validation or server message). */
+export function errorMessageFromUnknown(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) return formatApiErrorMessage(e, fallback);
+  if (e instanceof Error && e.message.trim()) return e.message;
+  return fallback;
 }
