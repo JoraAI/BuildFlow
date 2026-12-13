@@ -19,14 +19,14 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useSalesOrders, useCreateSalesOrder, useSalesOrderAction, useInvoiceFromDeliveryChallan,
-  useDeliveryChallans, useCreateDeliveryChallan, useChallanTransition, useChallanReturn,
+  useDeliveryChallans, useChallanTransition, useChallanReturn,
   useSalesReturns, useCreateSalesReturn, useApproveSalesReturn,
   usePurchaseReturns, useCreatePurchaseReturn,
   useCreditNotes, useDebitNotes, useIssueCreditNote, useIssueDebitNote,
   type SalesOrder, type DeliveryChallan, type SalesReturn, type PurchaseReturn, type CreditNote, type DebitNote,
 } from '@/services/sales.queries';
 import {
-  NewSalesOrderModal, NewChallanModal, SalesReturnModal, PurchaseReturnModal, DispatchChallanSheet, ChallanReturnModal,
+  NewSalesOrderModal, SalesReturnModal, PurchaseReturnModal, DispatchChallanSheet, ChallanReturnModal,
 } from '@/components/inventory/TransactionModals';
 import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/DispatchSheet';
 import { ReadyToShipPanel } from '@/components/inventory/ReadyToShipPanel';
@@ -199,7 +199,6 @@ export default function InventorySalesScreen() {
   const tab = (TABS.some((t) => t.value === filters.tab) ? filters.tab : 'orders') as Tab;
   const setTab = filters.setTab;
   const [soOpen, setSoOpen] = useState(false);
-  const [challanOpen, setChallanOpen] = useState(false);
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchPreset, setDispatchPreset] = useState<DispatchSheetPreset | null>(null);
   const [deliveriesView, setDeliveriesView] = useState<DeliveriesView>('ready');
@@ -235,7 +234,6 @@ export default function InventorySalesScreen() {
   const createSO = useCreateSalesOrder();
   const soAction = useSalesOrderAction();
   const invoiceFromChallan = useInvoiceFromDeliveryChallan();
-  const createChallan = useCreateDeliveryChallan();
   const challanTransition = useChallanTransition();
   const challanReturn = useChallanReturn();
   const createSalesReturn = useCreateSalesReturn();
@@ -391,7 +389,7 @@ export default function InventorySalesScreen() {
     if (canShip) {
       items.push({
         key: 'ship',
-        label: 'Ship / dispatch',
+        label: 'Add to ride',
         icon: 'bus-outline',
         tone: 'accent',
         onPress: () => openDispatch({ salesOrderId: item.id }),
@@ -954,12 +952,12 @@ export default function InventorySalesScreen() {
   const deliveriesSubTabs: readonly SegmentedTab<DeliveriesView>[] = isPhone
     ? [
         { value: 'ready', label: 'Ready' },
-        { value: 'trips', label: 'Trips' },
+        { value: 'trips', label: 'Rides' },
         { value: 'challans', label: 'Challans' },
       ]
     : [
         { value: 'ready', label: 'Ready to ship' },
-        { value: 'trips', label: 'Trip board' },
+        { value: 'trips', label: 'Ride board' },
         { value: 'challans', label: 'Challan history' },
       ];
 
@@ -979,20 +977,12 @@ export default function InventorySalesScreen() {
       const items: OverflowMenuItem[] = [
         {
           key: 'dispatch',
-          label: 'Dispatch',
+          label: 'Plan ride',
           icon: 'bus-outline',
           tone: 'accent',
           onPress: () => openDispatch(null),
         },
       ];
-      if (deliveriesView === 'ready') {
-        items.push({
-          key: 'draft-challan',
-          label: 'Draft challan only',
-          icon: 'document-outline',
-          onPress: () => setChallanOpen(true),
-        });
-      }
       return items;
     }
     if (tab === 'returns') {
@@ -1030,7 +1020,7 @@ export default function InventorySalesScreen() {
           <Button label="New order" size="sm" variant="accent" disabled={busy} onPress={() => setSoOpen(true)} />
         ) : null}
         {tab === 'deliveries' ? (
-          <Button label="Dispatch" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
+          <Button label="Plan ride" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
         ) : null}
         {salesPageActionItems.filter((i) => i.key !== 'new-order' && i.key !== 'dispatch').length > 0 ? (
           <RowActionsMenu
@@ -1218,7 +1208,14 @@ export default function InventorySalesScreen() {
                 <ReadyToShipPanel
                   query={filters.debouncedQuery}
                   onOpenDispatch={(opts) =>
-                    openDispatch(opts ? { preselectLineIds: opts.preselectLineIds } : null)
+                    openDispatch(
+                      opts
+                        ? {
+                            preselectLineIds: opts.preselectLineIds,
+                            draftRunId: opts.draftRunId,
+                          }
+                        : null,
+                    )
                   }
                 />
               ) : (
@@ -1333,19 +1330,6 @@ export default function InventorySalesScreen() {
               await createSO.mutateAsync(input);
               toast.success('Sales order created');
               setSoOpen(false);
-            });
-          }}
-        />
-      ) : null}
-      {challanOpen ? (
-        <NewChallanModal
-          open={challanOpen}
-          onClose={() => setChallanOpen(false)}
-          onSubmit={async (input) => {
-            await run(async () => {
-              await createChallan.mutateAsync(input);
-              toast.success('Challan created');
-              setChallanOpen(false);
             });
           }}
         />

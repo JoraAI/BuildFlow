@@ -38,13 +38,13 @@ export function DispatchPostSuccess({
           className="bg-card rounded-2xl w-full max-w-lg max-h-[85vh] p-4"
           onPress={(e) => e.stopPropagation()}
         >
-          <Text className="text-lg font-bold text-text">Trip dispatched. Create the invoice?</Text>
+          <Text className="text-lg font-bold text-text">Ride started. Create the invoice?</Text>
           <Text className="text-sm text-muted mt-1">
-            {run.runNumber} · left {dispatchedLabel}
+            {run.runNumber} · started {dispatchedLabel}
           </Text>
           <Text className="text-xs text-muted mt-2">
-            Challans are ready ({transportHint}). Make the invoice now, or do it later from the Trip or challan
-            history.
+            Challans are ready ({transportHint}). Make the invoice now, or do it later from the ride board or
+            challan history.
           </Text>
           <ScrollView className="mt-3 max-h-64" nestedScrollEnabled>
             {challans.map((c) => {
@@ -100,7 +100,7 @@ export function DispatchPostSuccess({
             ) : null}
             <Button label="Remind me later" variant="secondary" size="sm" onPress={onViewChallans} />
             <Button label="Skip for now" variant="ghost" size="sm" onPress={onClose} />
-            <Button label="Plan another trip" variant="ghost" size="sm" onPress={onPlanAnother} />
+            <Button label="Plan another ride" variant="ghost" size="sm" onPress={onPlanAnother} />
           </View>
         </Pressable>
       </Pressable>

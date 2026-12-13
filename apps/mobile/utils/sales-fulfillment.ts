@@ -53,7 +53,7 @@ export function shipmentBatchesForOrder(order: SalesOrder): number {
   return order.deliveryChallans.filter((d) => d.status !== 'CANCELLED').length;
 }
 
-/** Trip + vehicle label for challan history (delivery-run dispatches). */
+/** Ride + vehicle label for challan history (delivery-run dispatches). */
 export function challanTripLabel(item: DeliveryChallan): string | null {
   const runNo = item.deliveryRun?.runNumber;
   const fleetPlate = item.deliveryRunVehicle?.fleetVehicle?.registrationNumber;
@@ -69,9 +69,9 @@ export function challanTripLabel(item: DeliveryChallan): string | null {
         : 'Hired transport'
       : null;
   if (runNo && vehicle) {
-    return `Trip ${runNo} · ${vehicle}${mode ? ` · ${mode}` : ''}${date ? ` · ${date}` : ''}`;
+    return `Ride ${runNo} · ${vehicle}${mode ? ` · ${mode}` : ''}${date ? ` · ${date}` : ''}`;
   }
-  if (runNo) return `Trip ${runNo}`;
+  if (runNo) return `Ride ${runNo}`;
   return null;
 }
 

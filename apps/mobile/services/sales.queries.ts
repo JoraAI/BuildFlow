@@ -458,6 +458,18 @@ export function useCreateDeliveryRun() {
   });
 }
 
+export function useUpdateDeliveryRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: CreateDeliveryRunPayload & { id: string }) =>
+      apiFetch<DeliveryRun>(`/inventory/transactions/delivery-runs/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => invalidateTransactions(qc),
+  });
+}
+
 export function useCancelDeliveryRun() {
   const qc = useQueryClient();
   return useMutation({

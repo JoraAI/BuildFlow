@@ -78,6 +78,9 @@ async function purgeDraftOnly(prisma: PrismaClient, companyId: string): Promise<
   const draftRuns = await prisma.deliveryRun.deleteMany({
     where: { companyId, status: 'DRAFT' },
   });
+  const orphanDraftChallans = await prisma.deliveryChallan.deleteMany({
+    where: { companyId, status: 'DRAFT', deliveryRunId: null },
+  });
   const draftChallansRemoved = await prisma.deliveryChallan.deleteMany({
     where: { companyId, status: 'DRAFT' },
   });
@@ -94,6 +97,7 @@ async function purgeDraftOnly(prisma: PrismaClient, companyId: string): Promise<
 
   logStep('Enterprise fulfillment reset (draft-only)');
   logStep(`  draft delivery runs removed: ${draftRuns.count}`);
+  logStep(`  orphan draft challans (no ride): ${orphanDraftChallans.count}`);
   logStep(`  draft challans removed: ${draftChallansRemoved.count}`);
   logStep(`  draft sales orders removed: ${draftsRemoved.count}`);
   logStep(`  inbound PO rows removed: ${inboxRemoved.count}`);

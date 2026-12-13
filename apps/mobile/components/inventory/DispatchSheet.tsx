@@ -1,5 +1,5 @@
 /**
- * Trip-first dispatch: partial qty, vehicles always on, always via delivery run API.
+ * Ride-first dispatch: one lorry per ride, lines from open orders, always via delivery run API.
  */
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -20,13 +20,16 @@ import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import {
   useOpenShipments,
   useCreateDeliveryRun,
+  useUpdateDeliveryRun,
   useDispatchDeliveryRun,
   useDeliveryRunConflicts,
+  useDeliveryRuns,
+  useDeliveryRun,
   type DeliveryRun,
   type OpenShipmentLine,
 } from '@/services/sales.queries';
 import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
-import { dateOnlyFromDate } from '@/utils/date-field';
+import { dateOnlyFromDate, todayDateOnly } from '@/utils/date-field';
 import { nowIso, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { DispatchPostSuccess } from '@/components/inventory/DispatchPostSuccess';
 
@@ -42,7 +45,6 @@ type VehicleDraft = {
 type PickRow = OpenShipmentLine & {
   shipQty: string;
   selected: boolean;
-  vehicleCode: string;
   tentativeReachLocal: string;
 };
 
@@ -50,128 +52,53 @@ export type DispatchSheetPreset = {
   salesOrderId?: string;
   preselectLineIds?: string[];
   qtyByLineId?: Record<string, string>;
+  draftRunId?: string;
 };
 
-function estimateTripSummary(lines: PickRow[]) {
+function estimateRideSummary(lines: PickRow[]) {
   const active = lines.filter((r) => r.selected && Number(r.shipQty) > 0);
-  const challanKeys = new Set(active.map((r) => `${r.customerId ?? r.customerName}::${r.vehicleCode}`));
   const customers = new Set(active.map((r) => r.customerName));
   return {
     lineCount: active.length,
     customerCount: customers.size,
-    challanCount: challanKeys.size,
+    challanCount: customers.size,
   };
 }
 
-type LineRowProps = {
-  row: PickRow;
-  tableMode: boolean;
-  vehicles: VehicleDraft[];
-  onToggle: (lineId: string) => void;
-  onQty: (lineId: string, qty: string) => void;
-  onVehicle: (lineId: string, code: string) => void;
-  onFillMax: (lineId: string, max: number) => void;
-  onTentativeReach: (lineId: string, value: string) => void;
-};
-
 const DispatchLineRow = memo(function DispatchLineRow({
   row: r,
-  tableMode,
-  vehicles,
   onToggle,
   onQty,
-  onVehicle,
   onFillMax,
   onTentativeReach,
-}: LineRowProps) {
+}: {
+  row: PickRow;
+  onToggle: (lineId: string) => void;
+  onQty: (lineId: string, qty: string) => void;
+  onFillMax: (lineId: string, max: number) => void;
+  onTentativeReach: (lineId: string, value: string) => void;
+}) {
   const qtyNum = Number(r.shipQty);
   const qtyInvalid =
     r.selected &&
     (!Number.isFinite(qtyNum) || qtyNum <= 0 || qtyNum > r.remainingQty + 0.0001);
-
-  const checkbox = (
-    <Pressable
-      onPress={() => onToggle(r.salesOrderLineId)}
-      hitSlop={8}
-      className={`w-6 h-6 rounded-md border items-center justify-center ${
-        r.selected ? 'border-primary bg-primary' : 'border-border bg-card'
-      }`}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: r.selected }}
-    >
-      {r.selected ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
-    </Pressable>
-  );
-
-  const qtyBlock = (
-    <View className="flex-row items-center gap-1">
-      <TextInput
-        className={`border rounded-lg px-2 py-1 text-sm text-text bg-card ${
-          qtyInvalid ? 'border-danger' : 'border-border'
-        } ${tableMode ? 'w-20' : 'w-24'}`}
-        keyboardType="decimal-pad"
-        value={r.shipQty}
-        editable={r.selected}
-        onChangeText={(t) => onQty(r.salesOrderLineId, t)}
-      />
-      <Pressable
-        onPress={() => onFillMax(r.salesOrderLineId, r.remainingQty)}
-        disabled={!r.selected}
-        className="px-2 py-1 rounded-md border border-border"
-      >
-        <Text className="text-[10px] font-semibold text-muted">Max</Text>
-      </Pressable>
-    </View>
-  );
-
-  const vehicleBlock = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="max-w-full">
-      {vehicles.map((v) => (
-        <Pressable
-          key={v.code}
-          onPress={() => onVehicle(r.salesOrderLineId, v.code)}
-          disabled={!r.selected}
-          className={`mr-1 px-2 py-1 rounded-md border ${
-            r.vehicleCode === v.code ? 'border-primary bg-primary/10' : 'border-border'
-          }`}
-        >
-          <Text className="text-[10px] text-text">{v.label.trim() || v.code}</Text>
-        </Pressable>
-      ))}
-    </ScrollView>
-  );
-
-  if (tableMode) {
-    return (
-      <View
-        className={`flex-row items-center gap-2 py-2 border-b border-border/40 ${
-          r.selected ? 'bg-primary/5' : ''
-        }`}
-      >
-        <View className="w-8">{checkbox}</View>
-        <View className="flex-[1.4] min-w-0">
-          <Text className="text-xs font-semibold text-text" numberOfLines={1}>
-            {r.customerName} · {r.soNumber}
-          </Text>
-          <Text className="text-[11px] text-muted" numberOfLines={1}>
-            {r.itemName}
-          </Text>
-        </View>
-        <Text className="w-14 text-xs text-muted text-right">
-          {r.remainingQty} {r.unit}
-        </Text>
-        <View className="w-28">{qtyBlock}</View>
-        <View className="flex-1 min-w-[100px]">{vehicleBlock}</View>
-      </View>
-    );
-  }
 
   return (
     <View
       className={`mb-2 p-3 rounded-xl border ${r.selected ? 'border-primary bg-primary/5' : 'border-border'}`}
     >
       <View className="flex-row items-start gap-2">
-        {checkbox}
+        <Pressable
+          onPress={() => onToggle(r.salesOrderLineId)}
+          hitSlop={8}
+          className={`w-6 h-6 rounded-md border items-center justify-center mt-0.5 ${
+            r.selected ? 'border-primary bg-primary' : 'border-border bg-card'
+          }`}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: r.selected }}
+        >
+          {r.selected ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+        </Pressable>
         <View className="flex-1 min-w-0">
           <Text className="text-sm font-semibold text-text">
             {r.customerName} · {r.soNumber}
@@ -185,11 +112,22 @@ const DispatchLineRow = memo(function DispatchLineRow({
         <View className="mt-2 gap-2 pl-8" onStartShouldSetResponder={() => true}>
           <View className="flex-row flex-wrap items-center gap-2">
             <Text className="text-[11px] text-muted">Qty</Text>
-            {qtyBlock}
-          </View>
-          <View>
-            <Text className="text-[11px] text-muted mb-1">Vehicle</Text>
-            {vehicleBlock}
+            <View className="flex-row items-center gap-1">
+              <TextInput
+                className={`border rounded-lg px-2 py-1 text-sm text-text bg-card w-24 ${
+                  qtyInvalid ? 'border-danger' : 'border-border'
+                }`}
+                keyboardType="decimal-pad"
+                value={r.shipQty}
+                onChangeText={(t) => onQty(r.salesOrderLineId, t)}
+              />
+              <Pressable
+                onPress={() => onFillMax(r.salesOrderLineId, r.remainingQty)}
+                className="px-2 py-1 rounded-md border border-border"
+              >
+                <Text className="text-[10px] font-semibold text-muted">Max</Text>
+              </Pressable>
+            </View>
           </View>
           <View>
             <Text className="text-[11px] text-muted mb-1">Tentative reach (optional)</Text>
@@ -209,32 +147,60 @@ const DispatchLineRow = memo(function DispatchLineRow({
 function buildRowsFromShipments(
   list: OpenShipmentLine[],
   preset?: DispatchSheetPreset | null,
+  existingRun?: DeliveryRun | null,
 ): PickRow[] {
   const scoped = preset?.salesOrderId ? list.filter((l) => l.salesOrderId === preset.salesOrderId) : list;
   const preselect = new Set(preset?.preselectLineIds ?? []);
+  const onRun = new Map((existingRun?.lines ?? []).map((l) => [l.salesOrderLineId, l]));
+
   return scoped.map((l) => {
     const qtyOverride = preset?.qtyByLineId?.[l.salesOrderLineId];
+    const runLine = onRun.get(l.salesOrderLineId);
+    const onDraft = Boolean(runLine);
     return {
       ...l,
-      shipQty: qtyOverride?.trim() ? qtyOverride : String(l.remainingQty),
-      selected: preset?.preselectLineIds?.length
-        ? preselect.has(l.salesOrderLineId)
-        : Boolean(preset?.salesOrderId),
-      vehicleCode: 'V1',
-      tentativeReachLocal: '',
+      shipQty: qtyOverride?.trim()
+        ? qtyOverride
+        : runLine
+          ? String(runLine.quantity)
+          : String(l.remainingQty),
+      selected: onDraft
+        ? true
+        : preset?.preselectLineIds?.length
+          ? preselect.has(l.salesOrderLineId)
+          : Boolean(preset?.salesOrderId),
+      tentativeReachLocal: runLine?.tentativeDeliveryAt
+        ? toDateTimeLocalValue(new Date(runLine.tentativeDeliveryAt))
+        : '',
     };
   });
 }
 
-function defaultVehicleDraft(code = 'V1', label = 'Truck 1'): VehicleDraft {
+function defaultVehicleDraft(): VehicleDraft {
   const now = new Date();
   return {
-    code,
-    label,
+    code: 'V1',
+    label: 'Truck 1',
     driverName: '',
     transportMode: 'OWN',
     transporterName: '',
     plannedDepartLocal: toDateTimeLocalValue(now),
+  };
+}
+
+function vehicleDraftFromRun(run: DeliveryRun | null | undefined): VehicleDraft {
+  const v = run?.vehicles?.[0];
+  if (!v) return defaultVehicleDraft();
+  return {
+    code: v.code || 'V1',
+    label: v.label || v.fleetVehicle?.registrationNumber || 'Truck 1',
+    driverName: v.driverName ?? '',
+    fleetVehicleId: v.fleetVehicleId ?? undefined,
+    transportMode: v.transportMode === 'THIRD_PARTY' ? 'THIRD_PARTY' : 'OWN',
+    transporterName: v.transporterName ?? '',
+    plannedDepartLocal: v.plannedDepartAt
+      ? toDateTimeLocalValue(new Date(v.plannedDepartAt))
+      : toDateTimeLocalValue(new Date()),
   };
 }
 
@@ -261,11 +227,23 @@ export function DispatchSheet({
   const { busy, run } = useBusy();
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
+  const updateRun = useUpdateDeliveryRun();
   const dispatchRun = useDispatchDeliveryRun();
   const { data: warehouses } = useWarehouses();
   const fleetQ = useFleetVehicles(true);
 
-  const [vehicles, setVehicles] = useState<VehicleDraft[]>([defaultVehicleDraft()]);
+  const today = todayDateOnly();
+  const draftsQ = useDeliveryRuns(today, today, open);
+  const draftRides = useMemo(
+    () => (draftsQ.data ?? []).filter((r: DeliveryRun) => r.status === 'DRAFT'),
+    [draftsQ.data],
+  );
+
+  const [draftTarget, setDraftTarget] = useState<'new' | string>('new');
+  const loadedDraftId = draftTarget === 'new' ? null : draftTarget;
+  const existingRunQ = useDeliveryRun(loadedDraftId);
+
+  const [lorry, setLorry] = useState<VehicleDraft>(defaultVehicleDraft());
   const [rows, setRows] = useState<PickRow[]>([]);
   const [locationId, setLocationId] = useState<string | undefined>();
   const [notes, setNotes] = useState('');
@@ -277,8 +255,11 @@ export function DispatchSheet({
   const lastInitSession = useRef(-1);
 
   useEffect(() => {
-    if (open) setSessionId((s) => s + 1);
-  }, [open, preset?.salesOrderId, preset?.preselectLineIds?.join(',')]);
+    if (open) {
+      setSessionId((s) => s + 1);
+      setDraftTarget(preset?.draftRunId ?? 'new');
+    }
+  }, [open, preset?.salesOrderId, preset?.preselectLineIds?.join(','), preset?.draftRunId]);
 
   useEffect(() => {
     if (!open) {
@@ -286,76 +267,79 @@ export function DispatchSheet({
       return;
     }
     if (!openShipments.data) return;
+    if (draftTarget !== 'new' && existingRunQ.isLoading) return;
+    if (draftTarget !== 'new' && existingRunQ.data?.status !== 'DRAFT') return;
     if (lastInitSession.current === sessionId) return;
     lastInitSession.current = sessionId;
-    setRows(buildRowsFromShipments(openShipments.data, preset));
-    setVehicles([defaultVehicleDraft()]);
-    setNotes('');
-    setRunDate(dateOnlyFromDate(new Date()));
+
+    const existing = draftTarget === 'new' ? null : existingRunQ.data ?? null;
+    setRows(buildRowsFromShipments(openShipments.data, preset, existing));
+    setLorry(vehicleDraftFromRun(existing));
+    setNotes(existing?.notes?.trim() ?? '');
+    setRunDate(existing?.runDate?.slice(0, 10) ?? dateOnlyFromDate(new Date()));
     setDispatchAtLocal(toDateTimeLocalValue(new Date()));
     setSuccessRun(null);
     const defaultWh = warehouses?.find((w: Warehouse) => w.isDefault)?.id ?? warehouses?.[0]?.id;
     setLocationId(defaultWh);
-  }, [open, sessionId, openShipments.data, warehouses, preset]);
+  }, [
+    open,
+    sessionId,
+    openShipments.data,
+    warehouses,
+    preset,
+    draftTarget,
+    existingRunQ.data,
+    existingRunQ.isLoading,
+  ]);
 
   const selected = useMemo(() => rows.filter((r) => r.selected && Number(r.shipQty) > 0), [rows]);
-  const tripSummary = useMemo(() => estimateTripSummary(rows), [rows]);
+  const rideSummary = useMemo(() => estimateRideSummary(rows), [rows]);
 
-  const primaryFleet = vehicles[0];
   const conflictProbe = useMemo(() => {
-    if (!primaryFleet?.fleetVehicleId) return null;
-    const depart = parseDateTimeLocalValue(primaryFleet.plannedDepartLocal);
+    if (!lorry.fleetVehicleId) return null;
+    const depart = parseDateTimeLocalValue(lorry.plannedDepartLocal);
     if (!depart) return null;
     const end = new Date(depart.getTime() + 4 * 3600000);
     return {
-      fleetVehicleId: primaryFleet.fleetVehicleId,
+      fleetVehicleId: lorry.fleetVehicleId,
       from: depart.toISOString(),
       to: end.toISOString(),
+      excludeRunId: draftTarget === 'new' ? undefined : draftTarget,
     };
-  }, [primaryFleet?.fleetVehicleId, primaryFleet?.plannedDepartLocal]);
+  }, [lorry.fleetVehicleId, lorry.plannedDepartLocal, draftTarget]);
   const conflictsQ = useDeliveryRunConflicts(open ? conflictProbe : null);
 
-  const addVehicle = () => {
-    const n = vehicles.length + 1;
-    const code = `V${n}`;
-    setVehicles((prev) => [...prev, defaultVehicleDraft(code, `Truck ${n}`)]);
-  };
-
-  const applyFleetToVehicle = (idx: number, fleetId: string) => {
+  const applyFleet = (fleetId: string) => {
     const fleet = fleetQ.data?.find((f: FleetVehicle) => f.id === fleetId);
     if (!fleet) return;
-    setVehicles((prev) =>
-      prev.map((x, i) =>
-        i === idx
-          ? {
-              ...x,
-              fleetVehicleId: fleet.id,
-              label: fleet.displayName?.trim() || fleet.registrationNumber,
-              driverName: fleet.defaultDriverName ?? x.driverName,
-              transportMode: fleet.ownership === 'HIRED_STANDING' ? 'THIRD_PARTY' : 'OWN',
-              transporterName: fleet.transporterName ?? x.transporterName,
-            }
-          : x,
-      ),
-    );
+    setLorry((prev) => ({
+      ...prev,
+      fleetVehicleId: fleet.id,
+      label: fleet.displayName?.trim() || fleet.registrationNumber,
+      driverName: fleet.defaultDriverName ?? prev.driverName,
+      transportMode: fleet.ownership === 'HIRED_STANDING' ? 'THIRD_PARTY' : 'OWN',
+      transporterName: fleet.transporterName ?? prev.transporterName,
+    }));
   };
 
   const buildPayload = () => ({
     runDate,
     notes: notes.trim() || undefined,
-    vehicles: vehicles.map((v) => ({
-      code: v.code,
-      label: v.label.trim() || v.code,
-      driverName: v.driverName.trim() || null,
-      fleetVehicleId: v.fleetVehicleId,
-      transportMode: v.transportMode,
-      transporterName: v.transporterName.trim() || null,
-      plannedDepartAt: parseDateTimeLocalValue(v.plannedDepartLocal)?.toISOString(),
-    })),
+    vehicles: [
+      {
+        code: lorry.code,
+        label: lorry.label.trim() || lorry.code,
+        driverName: lorry.driverName.trim() || null,
+        fleetVehicleId: lorry.fleetVehicleId,
+        transportMode: lorry.transportMode,
+        transporterName: lorry.transporterName.trim() || null,
+        plannedDepartAt: parseDateTimeLocalValue(lorry.plannedDepartLocal)?.toISOString(),
+      },
+    ],
     lines: selected.map((r) => ({
       salesOrderLineId: r.salesOrderLineId,
       quantity: Number(r.shipQty),
-      vehicleCode: r.vehicleCode,
+      vehicleCode: lorry.code,
       tentativeDeliveryAt: parseDateTimeLocalValue(r.tentativeReachLocal)?.toISOString(),
     })),
   });
@@ -369,12 +353,6 @@ export function DispatchSheet({
   const setLineQty = useCallback((lineId: string, qty: string) => {
     setRows((prev) =>
       prev.map((x) => (x.salesOrderLineId === lineId ? { ...x, shipQty: qty } : x)),
-    );
-  }, []);
-
-  const setLineVehicle = useCallback((lineId: string, code: string) => {
-    setRows((prev) =>
-      prev.map((x) => (x.salesOrderLineId === lineId ? { ...x, vehicleCode: code } : x)),
     );
   }, []);
 
@@ -415,20 +393,26 @@ export function DispatchSheet({
         return false;
       }
     }
-    for (const v of vehicles) {
-      if (v.transportMode === 'THIRD_PARTY' && !v.transporterName.trim()) {
-        toast.error(`Transporter name required for hired transport (${v.label})`);
-        return false;
-      }
+    if (lorry.transportMode === 'THIRD_PARTY' && !lorry.transporterName.trim()) {
+      toast.error('Transporter name required for hired transport');
+      return false;
     }
     return true;
+  };
+
+  const persistRide = async () => {
+    const payload = buildPayload();
+    if (draftTarget !== 'new') {
+      return updateRun.mutateAsync({ id: draftTarget, ...payload });
+    }
+    return createRun.mutateAsync(payload);
   };
 
   const saveDraft = async () => {
     if (!validateSelection()) return;
     await run(async () => {
-      const created = await createRun.mutateAsync(buildPayload());
-      toast.success(`Draft trip ${created.runNumber} saved`);
+      const saved = await persistRide();
+      toast.success(`Draft ride ${saved.runNumber} saved`);
       onClose();
     });
   };
@@ -437,19 +421,20 @@ export function DispatchSheet({
     if (!validateSelection()) return;
     const dispatchedAt = parseDateTimeLocalValue(dispatchAtLocal)?.toISOString() ?? nowIso();
     await run(async () => {
-      const created = await createRun.mutateAsync(buildPayload());
-      const dispatched = await dispatchRun.mutateAsync({ id: created.id, locationId, dispatchedAt });
-      const challanCount = dispatched.challans?.length ?? tripSummary.challanCount;
+      const saved = await persistRide();
+      const dispatched = await dispatchRun.mutateAsync({ id: saved.id, locationId, dispatchedAt });
+      const challanCount = dispatched.challans?.length ?? rideSummary.challanCount;
       toast.success(
-        `Trip ${dispatched.runNumber} dispatched · ${challanCount} challan${challanCount === 1 ? '' : 's'}`,
+        `Ride ${dispatched.runNumber} started · ${challanCount} challan${challanCount === 1 ? '' : 's'}`,
       );
       setSuccessRun(dispatched);
     });
   };
 
-  // Card rows inside the modal scroll region — table rows use flex widths that often collapse to
-  // zero height on react-native-web, and nested FlatList + ScrollView does not paint list items on web.
-  const linesInTableLayout = false;
+  const goManageFleet = () => {
+    onClose();
+    router.push('/inventory/fleet' as never);
+  };
 
   const linesBlock =
     openShipments.isLoading && !openShipments.data ? (
@@ -462,11 +447,8 @@ export function DispatchSheet({
           <DispatchLineRow
             key={r.salesOrderLineId}
             row={r}
-            tableMode={linesInTableLayout}
-            vehicles={vehicles}
             onToggle={toggleLine}
             onQty={setLineQty}
-            onVehicle={setLineVehicle}
             onFillMax={fillMax}
             onTentativeReach={setLineTentativeReach}
           />
@@ -476,10 +458,10 @@ export function DispatchSheet({
 
   const footer = (
     <View className="shrink-0 pt-3 mt-2 border-t border-border gap-2">
-      {tripSummary.lineCount > 0 ? (
+      {rideSummary.lineCount > 0 ? (
         <Text className="text-[11px] text-muted text-center">
-          {tripSummary.customerCount} customer{tripSummary.customerCount === 1 ? '' : 's'} · ~
-          {tripSummary.challanCount} challan{tripSummary.challanCount === 1 ? '' : 's'}
+          {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} · ~
+          {rideSummary.challanCount} challan{rideSummary.challanCount === 1 ? '' : 's'}
         </Text>
       ) : null}
       <View className="mb-1">
@@ -502,7 +484,7 @@ export function DispatchSheet({
           </ScrollView>
         )}
       </View>
-      <Text className="text-[11px] text-muted mb-1">Trip date</Text>
+      <Text className="text-[11px] text-muted mb-1">Ride date</Text>
       <TextInput
         className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
         value={runDate}
@@ -510,7 +492,7 @@ export function DispatchSheet({
         placeholder="YYYY-MM-DD"
       />
       <Text className="text-[11px] text-muted mb-1">
-        Dispatch date & time (when the vehicle left; defaults to now)
+        Start time (when the lorry left; defaults to now)
       </Text>
       {Platform.OS === 'web' ? (
         <input
@@ -540,13 +522,13 @@ export function DispatchSheet({
         onChangeText={setNotes}
       />
       <Button
-        label={`Dispatch now (${selected.length} line${selected.length === 1 ? '' : 's'})`}
+        label={`Start ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
         variant="accent"
         disabled={busy}
         onPress={() => void submit()}
       />
       <Button
-        label="Save draft trip"
+        label="Save draft ride"
         variant="secondary"
         disabled={busy}
         onPress={() => void saveDraft()}
@@ -573,10 +555,10 @@ export function DispatchSheet({
           >
             <BusyOverlay visible={busy} />
             <View className="px-4 pt-4 pb-2 shrink-0">
-              <Text className="text-lg font-bold text-text">Dispatch trip</Text>
+              <Text className="text-lg font-bold text-text">Plan ride</Text>
               <Text className="text-xs text-muted mt-1">
-                Pick open lines for this Trip, choose transport, set tentative reach if needed, then dispatch or
-                save a draft.
+                Choose a draft ride or start new, pick the lorry and driver for this ride, select lines,
+                then start the ride or save a draft.
               </Text>
             </View>
 
@@ -586,27 +568,56 @@ export function DispatchSheet({
               nestedScrollEnabled
               contentContainerStyle={{ paddingBottom: 8, flexGrow: 1 }}
             >
+              <Text className="text-sm font-semibold text-text mb-1">Add to ride</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
+                <Pressable
+                  onPress={() => {
+                    lastInitSession.current = -1;
+                    setDraftTarget('new');
+                    setSessionId((s) => s + 1);
+                  }}
+                  className={`mr-2 px-3 py-2 rounded-lg border ${
+                    draftTarget === 'new' ? 'border-primary bg-primary/10' : 'border-border'
+                  }`}
+                >
+                  <Text className="text-xs font-semibold text-text">New ride</Text>
+                </Pressable>
+                {draftRides.map((d: DeliveryRun) => (
+                  <Pressable
+                    key={d.id}
+                    onPress={() => {
+                      lastInitSession.current = -1;
+                      setDraftTarget(d.id);
+                      setSessionId((s) => s + 1);
+                    }}
+                    className={`mr-2 px-3 py-2 rounded-lg border ${
+                      draftTarget === d.id ? 'border-primary bg-primary/10' : 'border-border'
+                    }`}
+                  >
+                    <Text className="text-xs font-semibold text-text">{d.runNumber}</Text>
+                    <Text className="text-[10px] text-muted">{d.lines.length} line(s)</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+
               <View className="flex-row items-center justify-between mb-2">
                 <View className="flex-1 mr-2">
-                  <Text className="text-sm font-semibold text-text">Transport</Text>
+                  <Text className="text-sm font-semibold text-text">Lorry for this ride</Text>
                   <Text className="text-[11px] text-muted">
-                    Own lorry: our vehicle and driver. Hired transport: enter transporter name and plate.
+                    Vehicle is tagged to this ride. Change the driver here if someone else is driving today.
                   </Text>
                 </View>
-                <Button
-                  label="Manage fleet"
-                  variant="ghost"
-                  size="sm"
-                  onPress={() => router.push('/inventory/fleet' as never)}
-                />
+                <Button label="Manage fleet" variant="ghost" size="sm" onPress={goManageFleet} />
               </View>
               {(fleetQ.data ?? []).length > 0 ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-2">
                   {(fleetQ.data ?? []).map((f: FleetVehicle) => (
                     <Pressable
                       key={f.id}
-                      onPress={() => applyFleetToVehicle(0, f.id)}
-                      className="mr-2 px-2 py-1 rounded-md border border-border"
+                      onPress={() => applyFleet(f.id)}
+                      className={`mr-2 px-2 py-1 rounded-md border ${
+                        lorry.fleetVehicleId === f.id ? 'border-primary bg-primary/10' : 'border-border'
+                      }`}
                     >
                       <Text className="text-[10px] text-text">{f.registrationNumber}</Text>
                     </Pressable>
@@ -619,87 +630,62 @@ export function DispatchSheet({
                   {formatConflictWindow(conflictsQ.data[0]!)})
                 </Text>
               ) : null}
-              {vehicles.map((v, idx) => (
-                <View key={v.code} className="mb-3 p-2 rounded-lg border border-border/60">
-                  <View className="flex-row gap-2 items-center mb-2">
-                    <Text className="text-xs text-muted w-8">{v.code}</Text>
-                    <TextInput
-                      className="flex-1 border border-border rounded-lg px-2 py-1.5 text-sm text-text"
-                      value={v.label}
-                      onChangeText={(t) =>
-                        setVehicles((prev) => prev.map((x, i) => (i === idx ? { ...x, label: t } : x)))
-                      }
-                      placeholder="Lorry / plate"
-                    />
-                  </View>
-                  <View className="flex-row flex-wrap gap-2 mb-2">
-                    <Pressable
-                      onPress={() =>
-                        setVehicles((prev) =>
-                          prev.map((x, i) =>
-                            i === idx ? { ...x, transportMode: 'OWN', transporterName: '' } : x,
-                          ),
-                        )
-                      }
-                      className={`px-2 py-1 rounded-md border ${v.transportMode === 'OWN' ? 'border-primary bg-primary/10' : 'border-border'}`}
-                    >
-                      <Text className="text-[10px]">Own lorry</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() =>
-                        setVehicles((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, transportMode: 'THIRD_PARTY' } : x)),
-                        )
-                      }
-                      className={`px-2 py-1 rounded-md border ${v.transportMode === 'THIRD_PARTY' ? 'border-primary bg-primary/10' : 'border-border'}`}
-                    >
-                      <Text className="text-[10px]">Hired transport</Text>
-                    </Pressable>
-                  </View>
-                  {v.transportMode === 'THIRD_PARTY' ? (
-                    <TextInput
-                      className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
-                      value={v.transporterName}
-                      onChangeText={(t) =>
-                        setVehicles((prev) => prev.map((x, i) => (i === idx ? { ...x, transporterName: t } : x)))
-                      }
-                      placeholder="Transporter name"
-                    />
-                  ) : null}
+              <View className="mb-3 p-2 rounded-lg border border-border/60">
+                <TextInput
+                  className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
+                  value={lorry.label}
+                  onChangeText={(t) => setLorry((prev) => ({ ...prev, label: t }))}
+                  placeholder="Lorry / plate"
+                />
+                <View className="flex-row flex-wrap gap-2 mb-2">
+                  <Pressable
+                    onPress={() =>
+                      setLorry((prev) => ({ ...prev, transportMode: 'OWN', transporterName: '' }))
+                    }
+                    className={`px-2 py-1 rounded-md border ${lorry.transportMode === 'OWN' ? 'border-primary bg-primary/10' : 'border-border'}`}
+                  >
+                    <Text className="text-[10px]">Own lorry</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setLorry((prev) => ({ ...prev, transportMode: 'THIRD_PARTY' }))}
+                    className={`px-2 py-1 rounded-md border ${lorry.transportMode === 'THIRD_PARTY' ? 'border-primary bg-primary/10' : 'border-border'}`}
+                  >
+                    <Text className="text-[10px]">Hired transport</Text>
+                  </Pressable>
+                </View>
+                {lorry.transportMode === 'THIRD_PARTY' ? (
                   <TextInput
                     className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
-                    value={v.driverName}
-                    onChangeText={(t) =>
-                      setVehicles((prev) => prev.map((x, i) => (i === idx ? { ...x, driverName: t } : x)))
-                    }
-                    placeholder="Driver"
+                    value={lorry.transporterName}
+                    onChangeText={(t) => setLorry((prev) => ({ ...prev, transporterName: t }))}
+                    placeholder="Transporter name"
                   />
-                  <Text className="text-[10px] text-muted mb-1">Planned departure</Text>
-                  {Platform.OS === 'web' ? (
-                    <input
-                      type="datetime-local"
-                      value={v.plannedDepartLocal}
-                      onChange={(e) =>
-                        setVehicles((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, plannedDepartLocal: e.target.value } : x)),
-                        )
-                      }
-                      style={{ borderWidth: 1, borderRadius: 8, padding: 6, width: '100%' }}
-                    />
-                  ) : (
-                    <TextInput
-                      className="border border-border rounded-lg px-2 py-1.5 text-sm text-text"
-                      value={v.plannedDepartLocal}
-                      onChangeText={(t) =>
-                        setVehicles((prev) => prev.map((x, i) => (i === idx ? { ...x, plannedDepartLocal: t } : x)))
-                      }
-                    />
-                  )}
-                </View>
-              ))}
-              <Button label="Add vehicle" variant="secondary" size="sm" onPress={addVehicle} />
+                ) : null}
+                <Text className="text-[11px] font-semibold text-muted mb-1">Driver for this ride</Text>
+                <TextInput
+                  className="border border-border rounded-lg px-2 py-1.5 text-sm text-text mb-2"
+                  value={lorry.driverName}
+                  onChangeText={(t) => setLorry((prev) => ({ ...prev, driverName: t }))}
+                  placeholder="Driver name"
+                />
+                <Text className="text-[10px] text-muted mb-1">Planned departure</Text>
+                {Platform.OS === 'web' ? (
+                  <input
+                    type="datetime-local"
+                    value={lorry.plannedDepartLocal}
+                    onChange={(e) => setLorry((prev) => ({ ...prev, plannedDepartLocal: e.target.value }))}
+                    style={{ borderWidth: 1, borderRadius: 8, padding: 6, width: '100%' }}
+                  />
+                ) : (
+                  <TextInput
+                    className="border border-border rounded-lg px-2 py-1.5 text-sm text-text"
+                    value={lorry.plannedDepartLocal}
+                    onChangeText={(t) => setLorry((prev) => ({ ...prev, plannedDepartLocal: t }))}
+                  />
+                )}
+              </View>
 
-              <View className="flex-row items-center justify-between mt-4 mb-2">
+              <View className="flex-row items-center justify-between mt-2 mb-2">
                 <Text className="text-sm font-semibold text-text">Lines to ship</Text>
                 {preset?.salesOrderId ? (
                   <Button label="Select all on order" variant="ghost" size="sm" onPress={selectAllOnOrder} />

@@ -14,6 +14,7 @@ import type {
   CreateDeliveryRunInput,
   DeliveryRunConflictsQuery,
   ListDeliveryRunsQuery,
+  PatchDeliveryRunTransportInput,
   UpdateDeliveryRunInput,
 } from '@buildflow/shared';
 import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
@@ -612,6 +613,64 @@ export async function getDeliveryRun(
   return run;
 }
 
+export async function patchDeliveryRunTransport(
+  companyId: string,
+  userId: string,
+  role: string,
+  id: string,
+  input: PatchDeliveryRunTransportInput,
+) {
+  const projectId = await resolveProject(companyId, userId, role);
+  const run = await prisma.deliveryRun.findFirst({
+    where: { id, companyId, projectId },
+    include: { vehicles: { orderBy: { code: 'asc' }, take: 1 } },
+  });
+  if (!run) throw ApiError.notFound('Delivery run not found');
+  if (run.status !== 'DRAFT') {
+    throw ApiError.badRequest('Only draft rides can be edited');
+  }
+  const vehicle = run.vehicles[0];
+  if (!vehicle) throw ApiError.badRequest('Ride has no lorry row');
+
+  let label = input.label?.trim() || vehicle.label;
+  let driverName =
+    input.driverName !== undefined ? input.driverName?.trim() || null : vehicle.driverName;
+  let transportMode = input.transportMode ?? vehicle.transportMode;
+  let transporterName =
+    input.transporterName !== undefined
+      ? input.transporterName?.trim() || null
+      : vehicle.transporterName;
+  let fleetVehicleId = input.fleetVehicleId ?? vehicle.fleetVehicleId;
+
+  if (input.fleetVehicleId) {
+    const fleet = await assertFleetVehicleForCompany(companyId, input.fleetVehicleId);
+    label = input.label?.trim() || fleet.displayName?.trim() || fleet.registrationNumber;
+    if (input.driverName === undefined && fleet.defaultDriverName) driverName = fleet.defaultDriverName;
+    if (fleet.ownership === 'HIRED_STANDING') {
+      transportMode = 'THIRD_PARTY';
+      if (input.transporterName === undefined && fleet.transporterName) {
+        transporterName = fleet.transporterName;
+      }
+    }
+  }
+  if (transportMode === 'THIRD_PARTY' && !transporterName) {
+    throw ApiError.badRequest('Transporter name required for hired transport');
+  }
+
+  await prisma.deliveryRunVehicle.update({
+    where: { id: vehicle.id },
+    data: {
+      label,
+      driverName,
+      fleetVehicleId,
+      transportMode,
+      transporterName,
+      plannedDepartAt: input.plannedDepartAt ?? vehicle.plannedDepartAt,
+    },
+  });
+  return getDeliveryRun(companyId, userId, role, id);
+}
+
 export async function updateDeliveryRun(
   companyId: string,
   userId: string,
@@ -625,7 +684,7 @@ export async function updateDeliveryRun(
   });
   if (!existing) throw ApiError.notFound('Delivery run not found');
   if (existing.status !== 'DRAFT') {
-    throw ApiError.badRequest('Only draft trips can be edited');
+    throw ApiError.badRequest('Only draft rides can be edited');
   }
 
   const resolvedLines = await buildValidatedLines(companyId, input, id);

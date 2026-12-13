@@ -21,6 +21,7 @@ import {
   dispatchDeliveryRunSchema,
   listDeliveryRunsQuerySchema,
   updateDeliveryRunSchema,
+  patchDeliveryRunTransportSchema,
   deliveryRunConflictsQuerySchema,
   updateChallanTentativeDeliverySchema,
   createInvoiceFromSalesOrderSchema,
@@ -94,6 +95,12 @@ transactionRouter.patch(
   canManage,
   validate({ params: idParams, body: updateDeliveryRunSchema }),
   transactionController.updateDeliveryRun,
+);
+transactionRouter.patch(
+  '/delivery-runs/:id/transport',
+  canManage,
+  validate({ params: idParams, body: patchDeliveryRunTransportSchema }),
+  transactionController.patchDeliveryRunTransport,
 );
 transactionRouter.post(
   '/delivery-runs/:id/cancel',

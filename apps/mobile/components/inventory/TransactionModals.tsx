@@ -849,43 +849,7 @@ export function NewChallanModal({
   };
 
   const submit = async () => {
-    setError('');
-    if (!salesOrderId) {
-      setError('Pick a confirmed sales order.');
-      return;
-    }
-    const so = eligible.find((o: { id: string }) => o.id === salesOrderId);
-    const lines = (so?.lines ?? [])
-      .filter((l: { id: string; quantity: string; deliveredQty: string }) => remainingFor(l) > 0)
-      .map((l: { id: string; quantity: string; deliveredQty: string }) => {
-        const qty = qtyByLine[l.id] !== undefined ? Number(qtyByLine[l.id]) : remainingFor(l);
-        return {
-          salesOrderLineId: l.id,
-          quantity: qty,
-          ...(batchByLine[l.id]?.trim() ? { batchCode: batchByLine[l.id].trim() } : {}),
-        };
-      })
-      .filter((l: { quantity: number }) => l.quantity > 0);
-    if (lines.length === 0) {
-      setError('Choose at least one line with quantity.');
-      return;
-    }
-    setSaving(true);
-    try {
-      const warehouseNote = selectedWarehouse ? `[Dispatched from: ${selectedWarehouse.name}]` : '';
-      const finalNotes = [warehouseNote, notes.trim()].filter(Boolean).join(' ');
-
-      await onSubmit({
-        salesOrderId,
-        ...(locationId ? { locationId } : {}),
-        ...(finalNotes ? { notes: finalNotes } : {}),
-        lines,
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not create challan');
-    } finally {
-      setSaving(false);
-    }
+    setError('Use Plan ride on Sales → Dispatch & challans to move stock and create challans.');
   };
 
   if (!open) return null;
@@ -894,11 +858,18 @@ export function NewChallanModal({
     <Sheet
       visible={open}
       title="New delivery challan"
-      subtitle="Pick undelivered lines to ship from the selected warehouse. Dispatch moves stock OUT."
+      subtitle="Stock moves through Plan ride (ride board). Draft challans here are retired."
       fullScreen
       saving={saving}
       onClose={onClose}
     >
+      <View className="mb-4 p-3 rounded-xl border border-warning/50 bg-warning/5">
+        <Text className="text-sm font-semibold text-text">Use Plan ride instead</Text>
+        <Text className="text-xs text-muted mt-1">
+          Sales → Dispatch & challans → Ready to ship or Ride board → Plan ride. Starting a ride creates
+          challans and moves stock. This standalone challan form no longer dispatches inventory.
+        </Text>
+      </View>
       <Select
         label="Dispatch From Warehouse / Store"
         value={locationId || undefined}

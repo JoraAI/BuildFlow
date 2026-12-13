@@ -68,14 +68,14 @@ export function DispatchTripsBoard({
   const dispatchDraft = (id: string) => {
     void run(async () => {
       await dispatchRun.mutateAsync({ id, locationId: defaultWh });
-      toast.success('Trip dispatched');
+      toast.success('Ride started');
     });
   };
 
   const cancelDraft = (id: string) => {
     void run(async () => {
       await cancelRun.mutateAsync(id);
-      toast.info('Draft trip cancelled');
+      toast.info('Draft ride cancelled');
       if (focusRunId === id) setFocusRunId(null);
     });
   };
@@ -105,7 +105,7 @@ export function DispatchTripsBoard({
         {tripVehicleSummary(trip)} · {stopCount(trip)} stop(s)
       </Text>
       {trip.dispatchedAt ? (
-        <Text className="text-[11px] text-muted">Dispatched {formatDateTimeLabel(trip.dispatchedAt)}</Text>
+        <Text className="text-[11px] text-muted">Started {formatDateTimeLabel(trip.dispatchedAt)}</Text>
       ) : null}
     </Pressable>
   );
@@ -114,25 +114,25 @@ export function DispatchTripsBoard({
     <View className="gap-1">
       {dayTrips.length === 0 ? (
         <Text className="text-xs text-muted px-1">
-          No Trips planned. Start by dispatching from Ready to ship or save a draft trip.
+          No rides planned. Start from Ready to ship or save a draft ride.
         </Text>
       ) : (
         <>
-          <Text className="text-[11px] font-bold text-muted uppercase mt-1">Planned trips</Text>
+          <Text className="text-[11px] font-bold text-muted uppercase mt-1">Planned rides</Text>
           {plannedTrips.length === 0 ? (
-            <Text className="text-xs text-muted px-1 mb-2">No draft trips for this day.</Text>
+            <Text className="text-xs text-muted px-1 mb-2">No draft rides for this day.</Text>
           ) : (
             plannedTrips.map(renderTripRow)
           )}
           <Text className="text-[11px] font-bold text-muted uppercase mt-2">On the road</Text>
           {onRoadTrips.length === 0 ? (
-            <Text className="text-xs text-muted px-1 mb-2">No lorries out right now. Dispatched Trips show up here.</Text>
+            <Text className="text-xs text-muted px-1 mb-2">No lorries out right now. Started rides show up here.</Text>
           ) : (
             onRoadTrips.map(renderTripRow)
           )}
           {otherTrips.length > 0 ? (
             <>
-              <Text className="text-[11px] font-bold text-muted uppercase mt-2">Closed trips</Text>
+              <Text className="text-[11px] font-bold text-muted uppercase mt-2">Closed rides</Text>
               {otherTrips.map(renderTripRow)}
             </>
           ) : null}
@@ -179,7 +179,7 @@ export function DispatchTripsBoard({
         {focusRun.status === 'DRAFT' ? (
           <>
             <Button
-              label="Dispatch trip"
+              label="Start ride"
               size="sm"
               variant="accent"
               disabled={busy}
@@ -212,8 +212,8 @@ export function DispatchTripsBoard({
     <View className="px-4 pb-3">
       <BusyOverlay visible={busy} />
       <View className="flex-row items-center justify-between gap-2 mb-2">
-        <Text className="text-sm font-semibold text-text">Trip board</Text>
-        <Button label="New dispatch" size="sm" variant="accent" onPress={onOpenDispatch} />
+        <Text className="text-sm font-semibold text-text">Ride board</Text>
+        <Button label="New ride" size="sm" variant="accent" onPress={onOpenDispatch} />
       </View>
       {!isPhone ? (
         <View className="flex-row gap-4">
@@ -221,7 +221,7 @@ export function DispatchTripsBoard({
             <DateCalendar value={selected} onSelect={setSelected} fluid />
           </View>
           <View className="flex-1 min-w-0">
-            <Text className="text-xs font-semibold text-muted mb-2">Trips on {selected}</Text>
+            <Text className="text-xs font-semibold text-muted mb-2">Rides on {selected}</Text>
             {tripList}
             <View className="mt-3">{detail}</View>
           </View>
@@ -234,7 +234,7 @@ export function DispatchTripsBoard({
           <View className="mt-3">{detail}</View>
         </View>
       )}
-      {tripsQ.isError ? <EmptyState title="Could not load trips" description="Pull to refresh or retry." /> : null}
+      {tripsQ.isError ? <EmptyState title="Could not load rides" description="Pull to refresh or retry." /> : null}
     </View>
   );
 }

@@ -248,6 +248,23 @@ export async function updateDeliveryRun(req: Request, res: Response, next: NextF
   }
 }
 
+export async function patchDeliveryRunTransport(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await deliveryRunService.patchDeliveryRunTransport(
+        req.user!.companyId,
+        req.user!.id,
+        req.user!.role,
+        req.params.id!,
+        req.body,
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function cancelDeliveryRun(req: Request, res: Response, next: NextFunction) {
   try {
     ok(

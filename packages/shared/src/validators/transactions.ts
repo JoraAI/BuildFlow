@@ -133,12 +133,38 @@ export const deliveryRunLineInputSchema = z.object({
   tentativeDeliveryAt: z.coerce.date().optional(),
 });
 
-export const createDeliveryRunSchema = z.object({
-  runDate: z.coerce.date().optional(),
-  notes: z.string().max(2000).optional(),
-  vehicles: z.array(deliveryRunVehicleInputSchema).min(1),
-  lines: z.array(deliveryRunLineInputSchema).min(1),
-});
+function refineSingleVehicleRide(
+  data: { vehicles: Array<{ code: string }>; lines: Array<{ vehicleCode: string }> },
+  ctx: z.RefinementCtx,
+) {
+  if (data.vehicles.length !== 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Exactly one lorry per ride',
+      path: ['vehicles'],
+    });
+    return;
+  }
+  const code = data.vehicles[0]!.code;
+  data.lines.forEach((line, i) => {
+    if (line.vehicleCode !== code) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'All lines must use the ride lorry',
+        path: ['lines', i, 'vehicleCode'],
+      });
+    }
+  });
+}
+
+export const createDeliveryRunSchema = z
+  .object({
+    runDate: z.coerce.date().optional(),
+    notes: z.string().max(2000).optional(),
+    vehicles: z.array(deliveryRunVehicleInputSchema).length(1),
+    lines: z.array(deliveryRunLineInputSchema).min(1),
+  })
+  .superRefine(refineSingleVehicleRide);
 export type CreateDeliveryRunInput = z.infer<typeof createDeliveryRunSchema>;
 
 export const dispatchDeliveryRunSchema = z.object({
@@ -156,6 +182,16 @@ export type ListDeliveryRunsQuery = z.infer<typeof listDeliveryRunsQuerySchema>;
 
 export const updateDeliveryRunSchema = createDeliveryRunSchema;
 export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
+
+export const patchDeliveryRunTransportSchema = z.object({
+  driverName: z.string().max(100).nullable().optional(),
+  fleetVehicleId: z.string().uuid().optional(),
+  label: z.string().min(1).max(100).optional(),
+  transportMode: transportModeSchema.optional(),
+  transporterName: z.string().max(120).nullable().optional(),
+  plannedDepartAt: z.coerce.date().optional(),
+});
+export type PatchDeliveryRunTransportInput = z.infer<typeof patchDeliveryRunTransportSchema>;
 
 export const deliveryRunConflictsQuerySchema = z.object({
   fleetVehicleId: z.string().uuid(),

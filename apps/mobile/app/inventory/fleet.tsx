@@ -55,7 +55,8 @@ export default function FleetScreen() {
         <View className="flex-1 min-w-0">
           <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>Fleet</Text>
           <Text className="text-sm text-muted mt-0.5">
-            Own lorries and standing hired vehicles for dispatch.
+            Own lorries and standing hired vehicles. Default driver is a hint — set the actual driver on each ride
+            when you plan dispatch.
           </Text>
         </View>
         {isPhone ? (

@@ -1,34 +1,36 @@
 # Enterprise dispatch UI copy (Vijaya Sales)
 
-Clerk-facing labels in Sales → Dispatch & challans. Aligned with UX review (phone wizard, trips board, post-dispatch invoice).
+Clerk-facing labels in Sales → Dispatch & challans. Ride-first dispatch (one lorry per ride).
 
-## Dispatch sheet (single sheet; wizard-style sections)
+## Plan ride sheet
 
-1. **Lines** — Pick the Challan lines going on this Trip (partial qty allowed).
-2. **Transport** — Choose how the goods will travel.
-   - **Own lorry** — Our vehicle and driver; pick from fleet or enter plate.
-   - **Hired transport** — Outside transporter; transporter name required.
-3. **Reach & dispatch**
-   - **Tentative reach** — When you expect the stop to complete (estimate; can change later).
-   - **Dispatch date & time** — When the vehicle left (defaults to now).
-   - **Confirm dispatch** / **Save draft trip**
+1. **Add to ride** — New ride or append to a **draft ride** for today.
+2. **Lorry for this ride** — Pick from fleet master; vehicle is tagged to this ride.
+   - **Driver for this ride** — Editable per ride (may differ from fleet default driver).
+   - **Own lorry** / **Hired transport** — Transporter name required when hired.
+3. **Lines** — Open order lines (partial qty allowed); tentative reach per line optional.
+4. **Start ride** / **Save draft ride** — Start moves stock and creates challans.
 
-## Trips board
+## Ride board
 
 | Section | Empty state |
 |---------|-------------|
-| Planned trips | No draft trips for this day. |
-| On the road | No lorries out right now. Dispatched Trips show up here. |
-| Closed trips | (Delivered/cancelled runs for the day) |
-| Whole day | No Trips planned. Start from Ready to ship or save a draft. |
+| Planned rides | No draft rides for this day. |
+| On the road | No lorries out right now. Started rides show up here. |
+| Closed rides | Delivered/cancelled rides for the day |
+| Whole day | No rides planned. Start from Ready to ship or save a draft. |
 
-## Post-dispatch invoice
+## Post-start invoice
 
-- **Title:** Trip dispatched. Create the invoice?
+- **Title:** Ride started. Create the invoice?
 - **Body:** Challans ready (Own lorry / Hired transport). Tentative reach on each line when set.
-- **Buttons:** Create invoice · Remind me later (challan history) · Skip for now · Plan another trip
+- **Buttons:** Create invoice · Remind me later (challan history) · Skip for now · Plan another ride
 
-## Schedule vs trips
+## Schedule vs rides
 
 - **Schedule** tab — Customer **promised** date on the sales order.
-- **Trips** — Execution plan (vehicle, tentative reach).
+- **Rides** — Execution (lorry, driver for this ride, tentative reach). One lorry per ride.
+
+## Retired paths
+
+- Standalone **New delivery challan** modal no longer moves stock — use **Plan ride**.

@@ -12,7 +12,7 @@ export function ReadyToShipPanel({
   onOpenDispatch,
 }: {
   query: string;
-  onOpenDispatch: (opts?: { preselectLineIds: string[] }) => void;
+  onOpenDispatch: (opts?: { preselectLineIds: string[]; draftRunId?: string }) => void;
 }) {
   const { data, isLoading } = useOpenShipments(true, { refetchOnWindowFocus: true });
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -63,7 +63,7 @@ export function ReadyToShipPanel({
       <View className="flex-row items-center justify-between gap-2 mb-2">
         <Text className="text-sm font-semibold text-text">Ready to ship</Text>
         <Button
-          label={selected.size > 0 ? `Dispatch (${selected.size})` : 'Dispatch…'}
+          label={selected.size > 0 ? `Add to ride (${selected.size})` : 'Add to ride…'}
           size="sm"
           variant="accent"
           onPress={openFullDispatch}
