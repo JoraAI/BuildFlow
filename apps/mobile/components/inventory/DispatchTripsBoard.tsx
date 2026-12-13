@@ -18,6 +18,7 @@ import { todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { inventorySalesHref } from '@/utils/navigation-paths';
 import { rideDisplayName } from '@/utils/ride-display';
+import { ApiError } from '@/lib/api-client';
 
 type LorryDraft = {
   label: string;
@@ -171,11 +172,16 @@ export function DispatchTripsBoard({
   const openStartConfirm = () => {
     if (!focusRun || focusRun.status !== 'DRAFT') return;
     if (!lorry.fleetVehicleId) {
-      toast.error('Select a lorry before starting this ride');
+      toast.error('Select a lorry from the fleet row before starting this ride');
       return;
     }
     if (lorry.transportMode === 'THIRD_PARTY' && !lorry.transporterName.trim()) {
       toast.error('Transporter name required for hired transport');
+      return;
+    }
+    const wh = locationId ?? defaultWh;
+    if (!wh) {
+      toast.error('Select a dispatch warehouse');
       return;
     }
     setConfirmStart(focusRun);
@@ -183,12 +189,27 @@ export function DispatchTripsBoard({
 
   const executeStartRide = () => {
     const ride = confirmStart;
-    if (!ride) return;
+    if (!ride || busy) return;
+    const wh = locationId ?? defaultWh;
+    if (!wh) {
+      toast.error('Select a dispatch warehouse');
+      return;
+    }
     void run(async () => {
-      await saveTransport(ride.id);
-      await dispatchRun.mutateAsync({ id: ride.id, locationId: locationId ?? defaultWh });
-      toast.success(`${rideDisplayName(ride)} started`);
-      setConfirmStart(null);
+      try {
+        await saveTransport(ride.id);
+        await dispatchRun.mutateAsync({ id: ride.id, locationId: wh });
+        toast.success(`${rideDisplayName(ride)} started`);
+        setConfirmStart(null);
+      } catch (e) {
+        const msg =
+          e instanceof ApiError
+            ? e.message
+            : e instanceof Error
+              ? e.message
+              : 'Could not start ride';
+        toast.error(msg);
+      }
     });
   };
 
@@ -404,6 +425,7 @@ export function DispatchTripsBoard({
               size="sm"
               variant="accent"
               disabled={busy}
+              loading={busy}
               onPress={openStartConfirm}
             />
             <Button
@@ -495,32 +517,51 @@ export function DispatchTripsBoard({
       )}
       {tripsQ.isError ? <EmptyState title="Could not load rides" description="Pull to refresh or retry." /> : null}
 
-      <Modal visible={Boolean(confirmStart)} transparent animationType="fade" onRequestClose={() => setConfirmStart(null)}>
-        <Pressable className="flex-1 bg-black/50 items-center justify-center p-4" onPress={() => setConfirmStart(null)}>
-          <Pressable className="bg-card rounded-2xl w-full max-w-md p-4" onPress={(e) => e.stopPropagation()}>
-            <Text className="text-lg font-bold text-text">Start this ride?</Text>
-            {confirmStart ? (
-              <Text className="text-sm text-muted mt-2">
-                {rideDisplayName(confirmStart)} ({confirmStart.runNumber}) · {confirmStart.lines.length} line(s) ·{' '}
-                {new Set(confirmStart.lines.map((l) => l.customerName)).size} customer(s)
-                {'\n'}
-                Lorry: {lorry.label || '—'}
-                {'\n'}
-                Warehouse: {warehouseName}
-                {'\n'}
-                Depart: {formatDateTimeLabel(parseDateTimeLocalValue(lorry.plannedDepartLocal)?.toISOString() ?? null)}
+      <Modal visible={Boolean(confirmStart)} transparent animationType="fade" onRequestClose={() => !busy && setConfirmStart(null)}>
+        <View className="flex-1">
+          <Pressable
+            className="absolute inset-0 bg-black/50"
+            onPress={busy ? undefined : () => setConfirmStart(null)}
+          />
+          <View className="flex-1 items-center justify-center p-4" pointerEvents="box-none">
+            <View className="bg-card rounded-2xl w-full max-w-md p-4">
+              <Text className="text-lg font-bold text-text">Start this ride?</Text>
+              {confirmStart ? (
+                <Text className="text-sm text-muted mt-2">
+                  {rideDisplayName(confirmStart)} ({confirmStart.runNumber}) · {confirmStart.lines.length} line(s) ·{' '}
+                  {new Set(confirmStart.lines.map((l) => l.customerName)).size} customer(s)
+                  {'\n'}
+                  Lorry: {lorry.label || '—'}
+                  {'\n'}
+                  Warehouse: {warehouseName}
+                  {'\n'}
+                  Depart: {formatDateTimeLabel(parseDateTimeLocalValue(lorry.plannedDepartLocal)?.toISOString() ?? null)}
+                </Text>
+              ) : null}
+              <Text className="text-xs text-muted mt-2">
+                Stock will leave the warehouse and delivery challans will be created. This cannot be undone from this
+                screen.
               </Text>
-            ) : null}
-            <Text className="text-xs text-muted mt-2">
-              Stock will leave the warehouse and delivery challans will be created. This cannot be undone from this
-              screen.
-            </Text>
-            <View className="flex-row flex-wrap gap-2 mt-4">
-              <Button label="Start ride" variant="accent" size="sm" disabled={busy} onPress={executeStartRide} />
-              <Button label="Cancel" variant="secondary" size="sm" disabled={busy} onPress={() => setConfirmStart(null)} />
+              <View className="flex-row flex-wrap gap-2 mt-4">
+                <Button
+                  label="Start ride"
+                  variant="accent"
+                  size="sm"
+                  disabled={busy}
+                  loading={busy}
+                  onPress={executeStartRide}
+                />
+                <Button
+                  label="Cancel"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onPress={() => setConfirmStart(null)}
+                />
+              </View>
             </View>
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </View>
   );
