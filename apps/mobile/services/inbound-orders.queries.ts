@@ -258,6 +258,19 @@ export function useTestEmailInbox() {
   });
 }
 
+export function useStopEmailInbox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<EmailInboxSettings>('/inventory/inbound-orders/email-inbox/stop', {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [...KEY, 'email-inbox'] });
+    },
+  });
+}
+
 export function useSkipEmailInboxHistory() {
   const qc = useQueryClient();
   return useMutation({

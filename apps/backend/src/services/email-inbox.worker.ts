@@ -7,7 +7,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { ingestInboundMessage } from './inbound-order.service';
-import { isImageAttachment, looksLikeExcel } from './inbound-po-routing';
+import { isPoInboundAttachment } from './inbound-po-routing';
 
 export type EmailInboxConfig = {
   companyId: string;
@@ -56,8 +56,6 @@ async function saveInboxMeta(
   });
 }
 
-const MIN_INLINE_IMAGE_BYTES = 12_000;
-
 type ParsedMailAttachment = {
   filename?: string;
   contentType?: string;
@@ -66,36 +64,28 @@ type ParsedMailAttachment = {
   contentDisposition?: string;
 };
 
-/** v1: ingest email only when it carries PO-like files — not subject/body keyword matches alone. */
-export function isIngestibleEmailAttachment(att: ParsedMailAttachment): boolean {
-  const filename = att.filename || 'attachment';
-  const contentType = att.contentType || 'application/octet-stream';
-  const meta = { filename, contentType };
-  const size = att.size ?? att.content?.length ?? 0;
-  if (!size) return false;
-
-  if (looksLikeExcel(meta) || contentType.includes('pdf') || filename.toLowerCase().endsWith('.pdf')) {
-    return true;
-  }
-  if (isImageAttachment(meta)) {
-    const disp = (att.contentDisposition || '').toLowerCase();
-    if (disp === 'inline' && size < MIN_INLINE_IMAGE_BYTES) return false;
-    return true;
-  }
-  const disp = (att.contentDisposition || '').toLowerCase();
-  return disp === 'attachment';
-}
-
 export function pickIngestibleEmailAttachments(
   attachments: ParsedMailAttachment[],
 ): Array<{ filename: string; contentType: string; base64: string }> {
   const out: Array<{ filename: string; contentType: string; base64: string }> = [];
   for (const att of attachments) {
     if (!att.content || att.content.length > 8_000_000) continue;
-    if (!isIngestibleEmailAttachment(att)) continue;
+    const filename = att.filename || 'attachment';
+    const contentType = att.contentType || 'application/octet-stream';
+    const size = att.size ?? att.content.length;
+    if (
+      !isPoInboundAttachment({
+        filename,
+        contentType,
+        size,
+        contentDisposition: att.contentDisposition,
+      })
+    ) {
+      continue;
+    }
     out.push({
-      filename: att.filename || 'attachment',
-      contentType: att.contentType || 'application/octet-stream',
+      filename,
+      contentType,
       base64: Buffer.from(att.content).toString('base64'),
     });
   }
@@ -150,7 +140,7 @@ export async function pollCompanyEmailInbox(companyId: string): Promise<number> 
         const attachments = pickIngestibleEmailAttachments(parsed.attachments ?? []);
         if (attachments.length === 0) continue;
 
-        await ingestInboundMessage({
+        const row = await ingestInboundMessage({
           companyId,
           channel: 'EMAIL',
           externalId: `imap-uid-${nUid}`,
@@ -160,7 +150,7 @@ export async function pollCompanyEmailInbox(companyId: string): Promise<number> 
           rawText: text.slice(0, 50_000) || null,
           attachments,
         });
-        ingested += 1;
+        if (row) ingested += 1;
       }
 
       await saveInboxMeta(companyId, {

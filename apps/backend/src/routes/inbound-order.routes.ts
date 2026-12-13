@@ -33,6 +33,7 @@ inboundOrderRouter.put(
 );
 inboundOrderRouter.post('/email-inbox/test', ownerOnly, ctrl.testEmail);
 inboundOrderRouter.post('/email-inbox/skip-history', ownerOnly, ctrl.skipEmailHistory);
+inboundOrderRouter.post('/email-inbox/stop', ownerOnly, ctrl.stopEmailInbox);
 inboundOrderRouter.get('/whatsapp', canManage, ctrl.waStatus);
 inboundOrderRouter.post('/whatsapp/qr', ownerOnly, ctrl.waQr);
 inboundOrderRouter.post('/whatsapp/disconnect', ownerOnly, ctrl.waDisconnect);

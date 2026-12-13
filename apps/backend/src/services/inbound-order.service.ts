@@ -29,7 +29,10 @@ import {
   chooseExtractionRoute,
   collectVisionImages,
   extractionMethodFromRoute,
+  filterPoInboundAttachments,
   isImageAttachment,
+  poAttachmentFingerprint,
+  poFingerprintExternalId,
   SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
@@ -451,12 +454,38 @@ async function discardInboundForReingest(
 }
 
 export async function ingestInboundMessage(input: IngestInboundInput) {
+  const attachments = filterPoInboundAttachments(input.attachments ?? []);
+  if (attachments.length === 0) {
+    if (input.channel === 'UPLOAD') {
+      throw ApiError.badRequest('Upload a PO PDF, image, or Excel file');
+    }
+    return null;
+  }
+
+  const fp = poAttachmentFingerprint(attachments);
+  let externalId = input.externalId;
+  if (fp) {
+    externalId = poFingerprintExternalId(fp);
+    const crossChannelDup = await prisma.inboundOrderMessage.findFirst({
+      where: { companyId: input.companyId, externalId },
+    });
+    if (crossChannelDup) {
+      logger.info('Skipping duplicate PO attachment already ingested', {
+        companyId: input.companyId,
+        channel: input.channel,
+        existingChannel: crossChannelDup.channel,
+        externalId,
+      });
+      return crossChannelDup;
+    }
+  }
+
   const existing = await prisma.inboundOrderMessage.findUnique({
     where: {
       companyId_channel_externalId: {
         companyId: input.companyId,
         channel: input.channel,
-        externalId: input.externalId,
+        externalId,
       },
     },
   });
@@ -470,13 +499,12 @@ export async function ingestInboundMessage(input: IngestInboundInput) {
     }
   }
 
-  const attachments = input.attachments ?? [];
   const row = await prisma.inboundOrderMessage.create({
     data: {
       id: randomUUID(),
       companyId: input.companyId,
       channel: input.channel,
-      externalId: input.externalId,
+      externalId,
       fromAddress: input.fromAddress ?? null,
       fromPhone: input.fromPhone ?? null,
       subject: input.subject ?? null,
@@ -705,7 +733,7 @@ export async function uploadInboundOrder(
     .update(input.filename)
     .digest('hex')
     .slice(0, 40);
-  return ingestInboundMessage({
+  const row = await ingestInboundMessage({
     companyId,
     channel: 'UPLOAD',
     externalId: `upload-${hash}`,
@@ -723,6 +751,10 @@ export async function uploadInboundOrder(
     actorUserId: userId,
     actorRole: role,
   });
+  if (!row) {
+    throw ApiError.badRequest('Upload a PO PDF, image, or Excel file');
+  }
+  return row;
 }
 
 export async function listInboundOrders(
@@ -999,15 +1031,34 @@ export async function saveEmailInboxSettings(
     update: { settings: settingsJson, configuredBy: userId },
   });
 
-  if (input.ingestFromNow) {
+  const wasDisabled = prev.enabled === false;
+  const enabling = input.enabled !== false;
+  if (enabling && (wasDisabled || input.ingestFromNow)) {
     const { markEmailInboxCaughtUp } = await import('./email-inbox.worker');
     try {
       await markEmailInboxCaughtUp(companyId);
     } catch (err) {
-      throw ApiError.badRequest(`Could not skip existing mail: ${String(err)}`);
+      throw ApiError.badRequest(`Could not start from new mail only: ${String(err)}`);
     }
   }
 
+  return getEmailInboxSettings(companyId, userId, role);
+}
+
+export async function disableEmailInbox(companyId: string, userId: string, role: string) {
+  await resolveProject(companyId, userId, role);
+  if (role !== 'OWNER') throw ApiError.forbidden('Only the owner can manage the order inbox');
+  const row = await prisma.companyIntegration.findUnique({
+    where: { companyId_provider: { companyId, provider: 'EMAIL_INBOX' } },
+  });
+  if (!row) return getEmailInboxSettings(companyId, userId, role);
+  const prev = (row.settings ?? {}) as Record<string, unknown>;
+  await prisma.companyIntegration.update({
+    where: { id: row.id },
+    data: {
+      settings: { ...prev, enabled: false, lastError: null } as Prisma.InputJsonValue,
+    },
+  });
   return getEmailInboxSettings(companyId, userId, role);
 }
 

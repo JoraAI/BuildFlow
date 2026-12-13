@@ -89,7 +89,8 @@ Sign in as **OWNER** → Inventory → **Settings** → **Customer PO channels**
 1. Click **Save inbox** (also marks existing Gmail as already seen — **only new mail** is ingested).
 2. Click **Test connection** — expect a success message.
 3. Optional: **Skip old mail** if you connected IMAP before and still see backlog risk — advances the IMAP cursor to now.
-4. Ask customers to email POs as **PDF / image / Excel attachments** to that address.
+4. **Stop Gmail ingest** pauses polling (credentials stay saved); use **Save inbox** when you reconnect.
+5. Ask customers to email POs as **PDF / image / Excel attachments** to that address.
 
 The backend worker polls configured inboxes about every **60 seconds**. Only messages with **ingestible attachments** are pulled in (PDF, spreadsheet, image, or explicit file attachments)—not plain-text mail that merely mentions “order” in the subject or body.
 
@@ -118,7 +119,7 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 4. Wait until status is **CONNECTED** (phone number may appear). If the QR expires, tap **Connect / show QR** again.
 5. Customers send PO text, photos, or PDF documents in a direct chat to that WhatsApp number.
 
-Messages that look like orders (keywords / media) are downloaded, OCR’d if needed, extracted, and appear in **PO inbox**.
+Only **PO file attachments** (PDF, Excel, or photo/scan of a PO) are downloaded and extracted; plain chat text without a file is ignored. The same file sent on both WhatsApp and Gmail creates **one** PO inbox row (duplicate file bytes are skipped).
 
 To unlink: **Disconnect** in Settings (clears the linked session).
 
@@ -160,7 +161,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Status `FAILED`, no extractable text | Blurry photo / scanned PDF; retake or send clearer file |
 | Gmail Test connection fails | Wrong app password, 2FA off, or “less secure” blocked — use App password + IMAP enabled |
 | Gmail never ingests | Worker not running; no PO file attached — send **PDF / image / Excel**; text-only mail is skipped |
-| WhatsApp message received but no PO inbox row | Often fixed by using Baileys `downloadMediaMessage` from the package (v7+); redeploy backend. Send **PO** in text and/or image/PDF as **document**; text-only without order keywords is ignored |
+| WhatsApp message received but no PO inbox row | Send the PO as **PDF / Excel / image** (document or clear photo); stickers, voice notes, and text-only chats are ignored. Same bytes already ingested from email are skipped. |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
 | Lines unmatched | Map in the split mapper, or confirm to **add to stock master** for that line |

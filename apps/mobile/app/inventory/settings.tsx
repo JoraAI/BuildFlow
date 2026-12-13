@@ -69,6 +69,7 @@ import {
   useSaveEmailInboxSettings,
   useTestEmailInbox,
   useSkipEmailInboxHistory,
+  useStopEmailInbox,
 } from '@/services/inbound-orders.queries';
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
@@ -1333,6 +1334,8 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
   const saveEmail = useSaveEmailInboxSettings();
   const testEmail = useTestEmailInbox();
   const skipEmailHistory = useSkipEmailInboxHistory();
+  const stopEmailInbox = useStopEmailInbox();
+  const emailIngestActive = emailQ.data?.configured && emailQ.data.enabled !== false;
 
   const [host, setHost] = useState('');
   const [port, setPort] = useState('993');
@@ -1477,6 +1480,11 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
 
       <View className="h-4" />
       <Text className="text-sm font-semibold text-text mb-1">Order email (IMAP)</Text>
+      {emailQ.data?.configured ? (
+        <Text className={`text-xs mb-2 ${emailIngestActive ? 'text-success' : 'text-muted'}`}>
+          {emailIngestActive ? 'Gmail ingest is on (polls about every minute).' : 'Gmail ingest is stopped.'}
+        </Text>
+      ) : null}
       {!isOwner ? (
         <Text className="text-xs text-muted">Only the owner can configure the inbox.</Text>
       ) : (
@@ -1541,6 +1549,19 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
                 });
               }}
             />
+            {emailIngestActive ? (
+              <Button
+                label="Stop Gmail ingest"
+                variant="secondary"
+                size="sm"
+                onPress={() => {
+                  void run(async () => {
+                    await stopEmailInbox.mutateAsync();
+                    toast.success('Gmail ingest stopped — use Save inbox when you reconnect');
+                  });
+                }}
+              />
+            ) : null}
           </View>
         </>
       )}

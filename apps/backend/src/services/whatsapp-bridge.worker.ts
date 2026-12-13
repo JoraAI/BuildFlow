@@ -133,11 +133,6 @@ function disconnectStatusCode(err: unknown): number | undefined {
   return e.output?.statusCode ?? e.data?.statusCode ?? e.statusCode;
 }
 
-function looksLikeOrder(text: string): boolean {
-  return /(purchase\s*order|\bpo\b|\border\b|qty|quantity|please\s+supply|pcs|kg|nos|supply|cement)/i.test(
-    text,
-  );
-}
 
 type WaMediaSock = {
   updateMediaMessage: (message: unknown) => Promise<unknown>;
@@ -169,9 +164,16 @@ async function extractInboundMedia(
     );
     const doc = content.documentMessage as { fileName?: string; mimetype?: string } | undefined;
     const img = content.imageMessage as { mimetype?: string } | undefined;
+    const { isPoInboundAttachment } = await import('./inbound-po-routing');
+    const filename = doc?.fileName || (contentType === 'documentMessage' ? 'whatsapp-document' : 'whatsapp-image');
+    const contentTypeHeader = doc?.mimetype || img?.mimetype || 'application/octet-stream';
+    const size = buf.length;
+    if (!isPoInboundAttachment({ filename, contentType: contentTypeHeader, size })) {
+      return null;
+    }
     return {
-      filename: doc?.fileName || (contentType === 'documentMessage' ? 'whatsapp-document' : 'whatsapp-image'),
-      contentType: doc?.mimetype || img?.mimetype || 'application/octet-stream',
+      filename,
+      contentType: contentTypeHeader,
       base64: Buffer.from(buf).toString('base64'),
     };
   } catch (err) {
@@ -196,16 +198,6 @@ function conversationFromContent(
   );
 }
 
-function hasInboundMediaContent(
-  baileys: typeof import('@whiskeysockets/baileys'),
-  rawMessage: Record<string, unknown> | null | undefined,
-): boolean {
-  const content = baileys.extractMessageContent(rawMessage as never);
-  if (!content) return false;
-  const contentType = baileys.getContentType(content);
-  return Boolean(contentType && ['imageMessage', 'documentMessage'].includes(contentType));
-}
-
 async function handleIncomingMessage(
   companyId: string,
   msg: {
@@ -228,23 +220,26 @@ async function handleIncomingMessage(
     | undefined;
   if (media?.base64) attachments.push(media);
 
-  const isMedia = hasInboundMediaContent(baileys, message);
-  if (!conversation.trim() && attachments.length === 0 && !isMedia) return;
-  if (!looksLikeOrder(conversation) && attachments.length === 0 && !isMedia) return;
+  if (attachments.length === 0) return;
 
   const phone = remoteJid.replace(/@.*/, '');
   const externalId = msg.key?.id || `wa-${Date.now()}`;
 
-  await ingestInboundMessage({
+  const ingested = await ingestInboundMessage({
     companyId,
     channel: 'WHATSAPP',
     externalId: String(externalId),
     fromPhone: phone.startsWith('+') ? phone : `+${phone}`,
     subject: msg.pushName ? `WhatsApp from ${msg.pushName}` : `WhatsApp ${phone}`,
-    rawText: conversation.trim() || (isMedia ? 'WhatsApp attachment' : null),
+    rawText: conversation.trim() || 'WhatsApp PO attachment',
     attachments,
   });
-  logger.info('WhatsApp PO ingested', { companyId, externalId, attachmentCount: attachments.length });
+  if (!ingested) return;
+  logger.info('WhatsApp PO ingested', {
+    companyId,
+    externalId: ingested.externalId,
+    attachmentCount: attachments.length,
+  });
 }
 
 async function endSocket(companyId: string, sock: BridgeSock | undefined, logout = false) {

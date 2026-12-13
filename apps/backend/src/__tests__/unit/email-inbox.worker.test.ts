@@ -1,47 +1,7 @@
-import {
-  isIngestibleEmailAttachment,
-  pickIngestibleEmailAttachments,
-} from '../../services/email-inbox.worker';
+import { pickIngestibleEmailAttachments } from '../../services/email-inbox.worker';
 
 describe('email inbox attachment filter', () => {
-  it('accepts PDF and excel attachments', () => {
-    expect(
-      isIngestibleEmailAttachment({
-        filename: 'po.pdf',
-        contentType: 'application/pdf',
-        content: Buffer.from('x'),
-        contentDisposition: 'attachment',
-      }),
-    ).toBe(true);
-    expect(
-      isIngestibleEmailAttachment({
-        filename: 'lines.xlsx',
-        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        content: Buffer.from('x'),
-      }),
-    ).toBe(true);
-  });
-
-  it('skips tiny inline signature images but keeps larger images', () => {
-    expect(
-      isIngestibleEmailAttachment({
-        filename: 'logo.png',
-        contentType: 'image/png',
-        content: Buffer.alloc(500),
-        contentDisposition: 'inline',
-      }),
-    ).toBe(false);
-    expect(
-      isIngestibleEmailAttachment({
-        filename: 'po-scan.jpg',
-        contentType: 'image/jpeg',
-        content: Buffer.alloc(20_000),
-        contentDisposition: 'attachment',
-      }),
-    ).toBe(true);
-  });
-
-  it('pickIngestibleEmailAttachments drops non-ingestible parts', () => {
+  it('keeps PDF and drops signature images', () => {
     const picked = pickIngestibleEmailAttachments([
       {
         filename: 'sig.png',
@@ -58,5 +18,17 @@ describe('email inbox attachment filter', () => {
     ]);
     expect(picked).toHaveLength(1);
     expect(picked[0]?.filename).toBe('order.pdf');
+  });
+
+  it('skips non-PO file attachments', () => {
+    const picked = pickIngestibleEmailAttachments([
+      {
+        filename: 'promo.zip',
+        contentType: 'application/zip',
+        content: Buffer.alloc(5000),
+        contentDisposition: 'attachment',
+      },
+    ]);
+    expect(picked).toHaveLength(0);
   });
 });
