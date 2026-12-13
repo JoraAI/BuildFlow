@@ -42,6 +42,11 @@ export async function loadInboundCatalogAliasMaps(companyId: string): Promise<In
   }
 }
 
+function isAliasUniqueConflict(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+}
+
+/** One learned row per line: description key when possible, otherwise SKU key (avoids duplicate normalized_key rows). */
 export async function upsertInboundCatalogAliasesFromLines(
   companyId: string,
   lines: InboundOrderLine[],
@@ -50,6 +55,9 @@ export async function upsertInboundCatalogAliasesFromLines(
   for (const line of lines) {
     if (line.keep === false || !line.resourceId) continue;
     const descKey = normalizeKey(line.description);
+    const skuRaw = line.sku?.trim();
+    const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
+
     if (descKey.length >= 2) {
       ops.push(
         prisma.inboundCatalogAlias.upsert({
@@ -59,6 +67,30 @@ export async function upsertInboundCatalogAliasesFromLines(
           create: {
             companyId,
             normalizedKey: descKey,
+            skuKey: skuKey.length >= 1 ? skuKey : null,
+            resourceId: line.resourceId,
+            source: 'INBOUND_PO_ACCEPT',
+          },
+          update: {
+            resourceId: line.resourceId,
+            ...(skuKey.length >= 1 ? { skuKey } : {}),
+            source: 'INBOUND_PO_ACCEPT',
+          },
+        }),
+      );
+      continue;
+    }
+
+    if (skuKey.length >= 1) {
+      ops.push(
+        prisma.inboundCatalogAlias.upsert({
+          where: {
+            companyId_skuKey: { companyId, skuKey },
+          },
+          create: {
+            companyId,
+            normalizedKey: skuKey,
+            skuKey,
             resourceId: line.resourceId,
             source: 'INBOUND_PO_ACCEPT',
           },
@@ -69,31 +101,6 @@ export async function upsertInboundCatalogAliasesFromLines(
         }),
       );
     }
-    const skuRaw = line.sku?.trim();
-    if (skuRaw) {
-      const skuKey = normalizeKey(skuRaw);
-      if (skuKey.length >= 1) {
-        ops.push(
-          prisma.inboundCatalogAlias.upsert({
-            where: {
-              companyId_skuKey: { companyId, skuKey },
-            },
-            create: {
-              companyId,
-              normalizedKey: descKey || skuKey,
-              skuKey,
-              resourceId: line.resourceId,
-              source: 'INBOUND_PO_ACCEPT',
-            },
-            update: {
-              resourceId: line.resourceId,
-              normalizedKey: descKey || skuKey,
-              source: 'INBOUND_PO_ACCEPT',
-            },
-          }),
-        );
-      }
-    }
   }
   if (ops.length === 0) return;
   try {
@@ -101,6 +108,13 @@ export async function upsertInboundCatalogAliasesFromLines(
   } catch (err) {
     if (isInboundAliasTableMissing(err)) {
       logger.warn('inbound_catalog_aliases table missing; could not save learned mappings.');
+      return;
+    }
+    if (isAliasUniqueConflict(err)) {
+      logger.warn('inbound catalog alias upsert conflict; skipping learned mappings for this accept', {
+        companyId,
+        error: String(err),
+      });
       return;
     }
     throw err;

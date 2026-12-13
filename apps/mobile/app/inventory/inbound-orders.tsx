@@ -40,6 +40,7 @@ import {
 } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
 import { inventorySalesHref } from '@/utils/navigation-paths';
+import { ApiError } from '@/lib/api-client';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -125,7 +126,18 @@ export default function InboundOrdersScreen() {
             <View key={item.id} className="px-4 mb-2">
               <Card className="p-4">
                 <View className="flex-row items-start justify-between gap-2">
-                  <Pressable className="flex-1 min-w-0" onPress={() => setReview(item)}>
+                  <Pressable
+                    className="flex-1 min-w-0"
+                    onPress={() => {
+                      if (item.status === 'ACCEPTED' && item.salesOrderId) {
+                        router.push(
+                          inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never,
+                        );
+                        return;
+                      }
+                      openReviewIfNeeded(item);
+                    }}
+                  >
                     <View className="flex-row flex-wrap items-center gap-1 mb-0.5">
                       <Badge label={inboundChannelLabel(item.channel)} color="neutral" />
                       {(item.status === 'NEEDS_REVIEW' || item.status === 'FAILED') && (
@@ -231,7 +243,9 @@ function ReviewModal({
   const wideModal = isTablet || isDesktop;
   const { busy, run } = useBusy();
   const patch = usePatchInboundOrder(message.id);
-  const extract = (message.extractJson ?? { lines: [] }) as InboundOrderExtract;
+  const live = useInboundOrder(message.id);
+  const displayMessage = live.data ?? message;
+  const extract = (displayMessage.extractJson ?? { lines: [] }) as InboundOrderExtract;
   const [customerName, setCustomerName] = useState(extract.customerName ?? '');
   const [lines, setLines] = useState<InboundOrderLine[]>(extract.lines ?? []);
   const [createQueue, setCreateQueue] = useState<number[] | null>(null);
@@ -243,9 +257,13 @@ function ReviewModal({
     setLines(e.lines ?? []);
     setCreateQueue(null);
     setPendingConfirm(false);
-  }, [message.id, message.extractJson]);
+  }, [displayMessage.id, displayMessage.extractJson]);
 
-  const editable = message.status === 'NEEDS_REVIEW' || message.status === 'FAILED';
+  useEffect(() => {
+    if (displayMessage.status === 'ACCEPTED') onClose();
+  }, [displayMessage.status, displayMessage.id, onClose]);
+
+  const editable = displayMessage.status === 'NEEDS_REVIEW' || displayMessage.status === 'FAILED';
 
   const extractionLabel = (() => {
     const m = extract.extractionMeta?.method;
@@ -285,8 +303,18 @@ function ReviewModal({
           lines: lineSnapshot,
         });
       }
-      const accepted = await accept.mutateAsync(message.id);
-      onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
+      try {
+        const accepted = await accept.mutateAsync(displayMessage.id);
+        onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
+      } catch (e) {
+        const msg =
+          e instanceof ApiError
+            ? e.message
+            : e instanceof Error
+              ? e.message
+              : 'Could not confirm sales order';
+        toast.error(msg);
+      }
     });
   };
 
@@ -324,7 +352,10 @@ function ReviewModal({
           <BusyOverlay visible={busy} />
           <View className="px-4 pt-4 pb-2 flex-row items-center justify-between shrink-0">
             <Text className="text-lg font-bold text-text">Check customer PO</Text>
-            <Badge label={inboundStatusLabel(message.status)} color={statusColor(message.status)} />
+            <Badge
+              label={inboundStatusLabel(displayMessage.status)}
+              color={statusColor(displayMessage.status)}
+            />
           </View>
           <ScrollView
             className="px-4 flex-1"
@@ -381,7 +412,7 @@ function ReviewModal({
                     variant="secondary"
                     onPress={() => {
                       void run(async () => {
-                        await reject.mutateAsync(message.id);
+                        await reject.mutateAsync(displayMessage.id);
                         onRejected();
                       });
                     }}
@@ -390,7 +421,7 @@ function ReviewModal({
               ) : (
                 <Button label="Close" variant="secondary" onPress={onClose} />
               )}
-              {message.status !== 'ACCEPTED' ? (
+              {displayMessage.status !== 'ACCEPTED' ? (
                 <Button label="Delete from inbox" variant="secondary" onPress={onDelete} />
               ) : null}
             </View>

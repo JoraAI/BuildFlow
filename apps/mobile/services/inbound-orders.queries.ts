@@ -169,12 +169,27 @@ export function usePatchInboundOrder(id: string) {
   });
 }
 
+function mergeAcceptedInboundRow(
+  qc: ReturnType<typeof useQueryClient>,
+  accepted: InboundOrderMessage,
+) {
+  qc.setQueriesData<InboundOrderMessage[]>(
+    { queryKey: KEY },
+    (data: InboundOrderMessage[] | undefined) =>
+      data?.map((row: InboundOrderMessage) =>
+        row.id === accepted.id ? { ...row, ...accepted } : row,
+      ),
+  );
+  qc.setQueryData([...KEY, accepted.id], accepted);
+}
+
 export function useAcceptInboundOrder() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
       apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/accept`, { method: 'POST' }),
-    onSuccess: () => {
+    onSuccess: (accepted) => {
+      mergeAcceptedInboundRow(qc, accepted);
       invalidateInboundAndSalesOrders(qc);
     },
   });

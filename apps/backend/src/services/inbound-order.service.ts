@@ -844,20 +844,35 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   if (!salesOrderId) {
     salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, null);
   } else {
-    const linkedDraft = await prisma.salesOrder.findFirst({
-      where: { id: salesOrderId, companyId, status: 'DRAFT' },
-      select: { id: true },
+    const linkedSo = await prisma.salesOrder.findFirst({
+      where: { id: salesOrderId, companyId },
+      select: { id: true, status: true },
     });
-    // Patch before accept already rebuilds the linked draft; avoid a second rebuild that leaves extra cancelled SOs.
-    if (!linkedDraft) {
+    if (linkedSo?.status === 'CONFIRMED') {
+      await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+        logger.warn('inbound catalog alias upsert failed on accept (linked SO already confirmed)', {
+          error: String(e),
+          companyId,
+        });
+      });
+      return prisma.inboundOrderMessage.update({
+        where: { id },
+        data: { status: 'ACCEPTED', salesOrderId, extractJson: extract as unknown as Prisma.InputJsonValue },
+        include: { salesOrder: { include: { lines: true } } },
+      });
+    }
+    if (linkedSo?.status !== 'DRAFT') {
       salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, salesOrderId);
     }
+    // Patch before accept already rebuilds the linked draft; avoid a second rebuild that leaves extra cancelled SOs.
   }
   if (!salesOrderId) throw ApiError.badRequest('Could not build draft sales order');
 
-  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines);
-
   await updateSalesOrderStatus(companyId, userId, role, salesOrderId, 'confirm');
+
+  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+    logger.warn('inbound catalog alias upsert failed on accept', { error: String(e), companyId });
+  });
 
   return prisma.inboundOrderMessage.update({
     where: { id },
