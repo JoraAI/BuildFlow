@@ -204,10 +204,26 @@ async function purgeAllOrders(prisma: PrismaClient, companyId: string, companyNa
 
   stats.salesOrdersRemoved = (await prisma.salesOrder.deleteMany({ where: { companyId } })).count;
 
-  await prisma.bill.updateMany({
-    where: { companyId },
-    data: { purchaseOrderId: null, goodsReceiptId: null },
-  });
+  logStep('Purging vendor bills…');
+  const billIds = (await prisma.bill.findMany({ where: { companyId }, select: { id: true } })).map(
+    (b) => b.id,
+  );
+  if (billIds.length > 0) {
+    await prisma.inventoryCashBookEntry.deleteMany({
+      where: { companyId, billId: { in: billIds } },
+    });
+  }
+  const debitNoteIds = (
+    await prisma.debitNote.findMany({ where: { companyId }, select: { id: true } })
+  ).map((d) => d.id);
+  if (debitNoteIds.length > 0) {
+    await prisma.debitNoteLine.deleteMany({
+      where: { debitNoteId: { in: debitNoteIds } },
+    });
+    await prisma.debitNote.deleteMany({ where: { companyId } });
+  }
+  stats.debitNotesRemoved = debitNoteIds.length;
+  stats.billsRemoved = (await prisma.bill.deleteMany({ where: { companyId } })).count;
 
   stats.grnsRemoved = (await prisma.goodsReceiptNote.deleteMany({ where: { companyId } })).count;
   stats.posRemoved = (await prisma.purchaseOrder.deleteMany({ where: { companyId } })).count;

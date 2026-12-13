@@ -145,7 +145,7 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - Migrations on enterprise Neon must include `20261213130000_invoice_shipment_link` and `20261213140000_fleet_dispatch_timing` after deploy (`pnpm db:migrate:deploy`).
 - Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
 
-Wipe **all** sales orders (any status), invoices, inbound customer POs, vendor POs, GRNs, runs, and challans. Runs in short steps (not one long transaction); rebuilds on-hand from remaining stock movements:
+Wipe **all** sales orders (any status), **invoices**, **vendor bills**, inbound customer POs, vendor POs, GRNs, rides (delivery runs), and challans. Runs in short steps (not one long transaction); rebuilds on-hand from remaining stock movements:
 
 ```bash
 cd apps/backend && pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales" --yes
