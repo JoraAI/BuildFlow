@@ -69,6 +69,7 @@ export const INVENTORY_SECONDARY_NAV: readonly InventoryNavItem[] = [
   { key: 'quotes', label: 'Quotes', icon: 'create-outline', href: '/inventory/quotes' },
   INVENTORY_PO_INBOX_NAV,
   { key: 'warehouse', label: 'Warehouse', icon: 'business-outline', href: '/inventory/warehouse' },
+  { key: 'fleet', label: 'Fleet', icon: 'car-outline', href: '/inventory/fleet' },
   { key: 'reports', label: 'Reports', icon: 'bar-chart-outline', href: '/inventory/reports' },
   { key: 'activity', label: 'Activity', icon: 'time-outline', href: '/inventory/activity' },
   { key: 'backup', label: 'Backup', icon: 'cloud-upload-outline', href: '/inventory/backup' },
@@ -269,7 +270,7 @@ export function InventorySidebar() {
   const primary = visiblePrimaryTabs(vertical, { includeMore: false, enterpriseIm });
   const { needsCheck } = useInboundPoInboxCounts();
   const operationsKeys = enterpriseIm
-    ? ['parties', 'cash', 'onhand', 'procurement', 'invoices', 'bills', 'quotes', 'warehouse']
+    ? ['parties', 'cash', 'onhand', 'procurement', 'invoices', 'bills', 'quotes', 'warehouse', 'fleet']
     : ['parties', 'cash', 'onhand', 'procurement', 'invoices', 'bills', 'quotes', 'inbound', 'warehouse'];
 
   return (

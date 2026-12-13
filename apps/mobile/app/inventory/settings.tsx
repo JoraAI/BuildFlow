@@ -69,6 +69,7 @@ import {
   useSaveEmailInboxSettings,
   useTestEmailInbox,
 } from '@/services/inbound-orders.queries';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 export default function InventorySettingsScreen() {
   const { busy, run, clearBusy } = useBusy();
@@ -120,6 +121,7 @@ export default function InventorySettingsScreen() {
   const uploadLogo = useCompanyLogoUpload();
   const updateReportSettings = useUpdateReportSettings();
   const canEditLogo = user?.role === 'OWNER' || user?.role === 'INVENTORY_MANAGER';
+  const enterpriseIm = isEnterpriseImSurface();
   /** INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.1): vertical starter catalog. */
   const kiranaEnabled = hasInventoryFeature(
     (user?.subscriptionPlan ?? 'INVENTORY') as SubscriptionPlanKey,
@@ -1134,6 +1136,22 @@ export default function InventorySettingsScreen() {
         </Card>
 
         {/* Enterprise IM: Dist/Cust trade-discount section removed for super-distributor. */}
+
+        {enterpriseIm ? (
+          <Card className="p-5 mb-4">
+            <Text className="text-base font-bold text-text mb-1">Fleet & lorries</Text>
+            <Text className="text-xs text-muted mb-3">
+              Register own vehicles and standing-hire lorries. Dispatch picks from this list and warns when the
+              same lorry is double-booked.
+            </Text>
+            <Button
+              label="Manage fleet"
+              variant="secondary"
+              size="sm"
+              onPress={() => router.push('/inventory/fleet' as never)}
+            />
+          </Card>
+        ) : null}
 
         <InboundChannelsCard isOwner={user?.role === 'OWNER'} />
 

@@ -28,6 +28,7 @@ const SUBTITLES: Record<string, string> = {
   quotes: 'Quotations & estimates',
   inbound: 'WhatsApp, email, uploads → confirm to Sales',
   warehouse: 'Locations, transfers, counts',
+  fleet: 'Own lorries & standing hire for dispatch',
   reports: 'Sales, stock, production, P&L, export',
   activity: 'Audit trail for this company',
   backup: 'Cloud snapshot & data recovery',

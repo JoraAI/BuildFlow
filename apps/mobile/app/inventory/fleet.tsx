@@ -9,9 +9,11 @@ import {
   type FleetVehicle,
 } from '@/services/fleet.queries';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
+import { useViewport } from '@/hooks/useViewport';
 
 export default function FleetScreen() {
   const router = useRouter();
+  const { isPhone } = useViewport();
   const { busy, run } = useBusy();
   const fleet = useFleetVehicles(false);
   const createFleet = useCreateFleetVehicle();
@@ -49,12 +51,16 @@ export default function FleetScreen() {
       contentContainerStyle={{ paddingBottom: inventoryPageListPadding() }}
     >
       <BusyOverlay visible={busy} />
-      <View className="px-4 pt-4 pb-2 flex-row items-center justify-between">
-        <View>
-          <Text className="text-xl font-bold text-text">Fleet</Text>
-          <Text className="text-sm text-muted mt-0.5">Own lorries and standing hired vehicles for dispatch.</Text>
+      <View className="px-4 pt-4 pb-3 flex-row items-start justify-between gap-2">
+        <View className="flex-1 min-w-0">
+          <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>Fleet</Text>
+          <Text className="text-sm text-muted mt-0.5">
+            Own lorries and standing hired vehicles for dispatch.
+          </Text>
         </View>
-        <Button label="Back" variant="ghost" size="sm" onPress={() => router.back()} />
+        {isPhone ? (
+          <Button label="Back" variant="ghost" size="sm" onPress={() => router.back()} />
+        ) : null}
       </View>
       <Card className="mx-4 p-4 mb-3">
         <Text className="text-sm font-semibold text-text mb-2">Add vehicle</Text>

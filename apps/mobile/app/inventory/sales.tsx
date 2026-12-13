@@ -32,7 +32,8 @@ import { formatDateTimeLabel } from '@/utils/datetime-field';
 import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
 import { useCompany } from '@/services/settings.queries';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
-import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import { SegmentedTrack, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import { SalesSectionNav } from '@/components/inventory/SalesSectionNav';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
@@ -1036,11 +1037,42 @@ export default function InventorySalesScreen() {
     return renderNote({ item });
   };
 
-  const deliveriesSubTabs: readonly SegmentedTab<DeliveriesView>[] = [
-    { value: 'ready', label: 'Ready to ship' },
-    { value: 'trips', label: 'Trips' },
-    { value: 'challans', label: 'Challan history' },
-  ];
+  const deliveriesSubTabs: readonly SegmentedTab<DeliveriesView>[] = isPhone
+    ? [
+        { value: 'ready', label: 'Ready' },
+        { value: 'trips', label: 'Trips' },
+        { value: 'challans', label: 'Challans' },
+      ]
+    : [
+        { value: 'ready', label: 'Ready to ship' },
+        { value: 'trips', label: 'Trip board' },
+        { value: 'challans', label: 'Challan history' },
+      ];
+
+  const salesTitleBlock = (
+    <View className="px-4 pt-4 pb-2 flex-row flex-wrap items-center justify-between gap-2">
+      <View className="flex-1 min-w-[180px] mr-2">
+        <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>
+          {translate('inventory.page.sales', 'Sales')}
+        </Text>
+        <Text className="text-sm text-muted mt-0.5">
+          Orders, dispatch, challans, and invoices — partial ship and bill per shipment.
+        </Text>
+      </View>
+      {headerLabel ? (
+        <Button label={headerLabel} variant="accent" size="sm" disabled={busy} onPress={headerAction} />
+      ) : null}
+    </View>
+  );
+
+  const salesSideNav = tableMode ? (
+    <View className="w-52 shrink-0 border-r border-border bg-card min-h-0">
+      <View className="px-3 pt-4 pb-2 border-b border-border">
+        <Text className="text-xs font-bold text-muted uppercase">Sales</Text>
+      </View>
+      <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} vertical />
+    </View>
+  ) : null;
 
   const openChallanInvoice = (
     challanId: string,
@@ -1062,26 +1094,41 @@ export default function InventorySalesScreen() {
     });
   };
 
+  const salesNavBlock =
+    !tableMode ? (
+      <View
+        className={
+          tab === 'deliveries'
+            ? 'mx-4 mb-2 rounded-xl border border-border bg-card overflow-hidden'
+            : ''
+        }
+      >
+        <SalesSectionNav
+          tabs={[...TABS]}
+          value={tab}
+          onChange={setTab}
+          className={tab === 'deliveries' ? 'pb-0' : undefined}
+        />
+        {tab === 'deliveries' ? (
+          <View className="px-3 pb-3 pt-2 border-t border-border/80">
+            <SegmentedTrack
+              tabs={[...deliveriesSubTabs]}
+              value={deliveriesView}
+              onChange={setDeliveriesView}
+            />
+          </View>
+        ) : null}
+      </View>
+    ) : tableMode && tab === 'deliveries' ? (
+      <View className="px-4 pb-3">
+        <SegmentedTrack tabs={[...deliveriesSubTabs]} value={deliveriesView} onChange={setDeliveriesView} />
+      </View>
+    ) : null;
+
   const pageChrome = (
     <>
-      <View className="px-4 pt-4 pb-2 flex-row flex-wrap items-center justify-between gap-2">
-        <View className="flex-1 min-w-[180px] mr-2">
-          <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>
-            {translate('inventory.page.sales', 'Sales')}
-          </Text>
-          <Text className="text-sm text-muted mt-0.5">
-            Sales order → delivery challan → invoice. Stock issues also appear here as invoiced counter sales.
-          </Text>
-        </View>
-        {headerLabel ? <Button label={headerLabel} variant="accent" size="sm" disabled={busy} onPress={headerAction} /> : null}
-      </View>
-
-      <SegmentedTabsInline
-        tabs={[...TABS]}
-        value={tab}
-        onChange={setTab}
-        className="px-4 pb-2 gap-2"
-      />
+      {salesTitleBlock}
+      {salesNavBlock}
     </>
   );
 
@@ -1090,43 +1137,51 @@ export default function InventorySalesScreen() {
       <BusyOverlay visible={busy} title={translate('inventory.page.sales', 'Sales')} />
 
       {tab === 'schedule' ? (
-        <View className="flex-1 min-h-0">
-          <InventoryScrollChrome slot="sticky">
-            {pageChrome}
-          </InventoryScrollChrome>
-          <DeliveryScheduleView
-            focusDate={filters.focusId}
-            leadingChrome={<InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>}
-          />
+        <View className="flex-1 min-h-0 flex-row">
+          {salesSideNav}
+          <View className="flex-1 min-h-0">
+            <InventoryScrollChrome slot="sticky">
+              {pageChrome}
+            </InventoryScrollChrome>
+            <DeliveryScheduleView
+              focusDate={filters.focusId}
+              leadingChrome={<InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>}
+            />
+          </View>
         </View>
       ) : tab === 'cash' ? (
-        <View className="flex-1 min-h-0">
-          <InventoryScrollChrome slot="sticky">
-            {pageChrome}
-            <View className="px-4 pb-2">
-              <Text className="text-xs text-muted">
-                Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
-              </Text>
-            </View>
-          </InventoryScrollChrome>
-          <CashBookPanel
-            leadingChrome={
-              <InventoryScrollChrome slot="scroll">
-                {pageChrome}
-                <View className="px-4 pb-2">
-                  <Text className="text-xs text-muted">
-                    Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
-                  </Text>
-                </View>
-              </InventoryScrollChrome>
-            }
-          />
+        <View className="flex-1 min-h-0 flex-row">
+          {salesSideNav}
+          <View className="flex-1 min-h-0">
+            <InventoryScrollChrome slot="sticky">
+              {pageChrome}
+              <View className="px-4 pb-2">
+                <Text className="text-xs text-muted">
+                  Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
+                </Text>
+              </View>
+            </InventoryScrollChrome>
+            <CashBookPanel
+              leadingChrome={
+                <InventoryScrollChrome slot="scroll">
+                  {pageChrome}
+                  <View className="px-4 pb-2">
+                    <Text className="text-xs text-muted">
+                      Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
+                    </Text>
+                  </View>
+                </InventoryScrollChrome>
+              }
+            />
+          </View>
         </View>
       ) : (
-        <InventoryScreenList
-          listRef={listRef}
-          className="flex-1"
-          chrome={
+        <View className="flex-1 min-h-0 flex-row">
+          {salesSideNav}
+          <InventoryScreenList
+            className="flex-1 min-w-0"
+            listRef={listRef}
+            chrome={
             <>
               {pageChrome}
               {tab === 'orders' ? (
@@ -1143,24 +1198,14 @@ export default function InventorySalesScreen() {
                   ) : null}
                 </View>
               ) : null}
-              {tab === 'deliveries' ? (
+              {tab === 'deliveries' && deliveriesView === 'ready' ? (
                 <View className="px-4 pb-2">
-                  <SegmentedTabsInline
-                    tabs={[...deliveriesSubTabs]}
-                    value={deliveriesView}
-                    onChange={setDeliveriesView}
-                    className="gap-2"
+                  <Button
+                    label="Draft challan only"
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => setChallanOpen(true)}
                   />
-                  {deliveriesView === 'ready' ? (
-                    <View className="flex-row flex-wrap gap-2 mt-2">
-                      <Button
-                        label="Draft challan only"
-                        size="sm"
-                        variant="ghost"
-                        onPress={() => setChallanOpen(true)}
-                      />
-                    </View>
-                  ) : null}
                 </View>
               ) : null}
               {tab === 'deliveries' && deliveriesView === 'ready' ? (
@@ -1275,7 +1320,8 @@ export default function InventorySalesScreen() {
               />
             )
           }
-        />
+          />
+        </View>
       )}
 
       {soOpen ? (
