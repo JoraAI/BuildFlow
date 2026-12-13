@@ -344,6 +344,7 @@ export type DeliveryRunVehicleRow = {
 export type DeliveryRun = {
   id: string;
   runNumber: string;
+  rideName: string;
   status: 'DRAFT' | 'DISPATCHED' | 'DELIVERED' | 'CANCELLED';
   runDate: string;
   dispatchedAt?: string | null;
@@ -374,6 +375,8 @@ export type DeliveryRun = {
 };
 
 export type CreateDeliveryRunPayload = {
+  /** Required on POST only; ignored on PATCH (immutable after create). */
+  rideName?: string;
   runDate?: string;
   notes?: string;
   vehicles: Array<{

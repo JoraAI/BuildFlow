@@ -262,6 +262,7 @@ export async function attachDispatchedChallanToTrip(
       companyId,
       projectId,
       runNumber,
+      rideName: runNumber,
       status: 'DISPATCHED',
       runDate: now,
       notes: `Draft challan ${dc.dcNumber}`,
@@ -309,7 +310,7 @@ export async function attachDispatchedChallanToTrip(
 
 async function buildValidatedLines(
   companyId: string,
-  input: CreateDeliveryRunInput,
+  input: CreateDeliveryRunInput | UpdateDeliveryRunInput,
   excludeRunId?: string,
 ) {
   const vehicleCodes = new Set(input.vehicles.map((v) => v.code));
@@ -369,6 +370,7 @@ export async function createDeliveryRun(
         companyId,
         projectId,
         runNumber,
+        rideName: input.rideName.trim(),
         status: 'DRAFT',
         runDate: input.runDate ?? new Date(),
         notes: input.notes?.trim() || null,

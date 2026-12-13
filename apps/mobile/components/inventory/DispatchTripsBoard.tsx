@@ -17,6 +17,7 @@ import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
 import { todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
 import { inventorySalesHref } from '@/utils/navigation-paths';
+import { rideDisplayName } from '@/utils/ride-display';
 
 type LorryDraft = {
   label: string;
@@ -186,7 +187,7 @@ export function DispatchTripsBoard({
     void run(async () => {
       await saveTransport(ride.id);
       await dispatchRun.mutateAsync({ id: ride.id, locationId: locationId ?? defaultWh });
-      toast.success(`Ride ${ride.runNumber} started`);
+      toast.success(`${rideDisplayName(ride)} started`);
       setConfirmStart(null);
     });
   };
@@ -238,7 +239,7 @@ export function DispatchTripsBoard({
       }`}
     >
       <View className="flex-row items-center justify-between gap-2">
-        <Text className="text-sm font-semibold text-text">{trip.runNumber}</Text>
+        <Text className="text-sm font-semibold text-text">{rideDisplayName(trip)}</Text>
         <Badge
           color={trip.status === 'DRAFT' ? 'warning' : trip.status === 'DISPATCHED' ? 'primary' : 'neutral'}
           label={trip.status}
@@ -342,7 +343,8 @@ export function DispatchTripsBoard({
 
   const detail = focusRun ? (
     <View className="p-3 rounded-xl border border-border bg-card">
-      <Text className="text-sm font-bold text-text">{focusRun.runNumber}</Text>
+      <Text className="text-sm font-bold text-text">{rideDisplayName(focusRun)}</Text>
+      <Text className="text-[11px] text-muted">{focusRun.runNumber}</Text>
       <Text className="text-xs text-muted mt-1">{tripRowSubtitle(focusRun)}</Text>
       <Text className="text-[11px] font-semibold text-muted uppercase mt-3 mb-1">On this ride</Text>
       {groupRideLines(focusRun.lines).map((customer) => (
@@ -499,7 +501,7 @@ export function DispatchTripsBoard({
             <Text className="text-lg font-bold text-text">Start this ride?</Text>
             {confirmStart ? (
               <Text className="text-sm text-muted mt-2">
-                {confirmStart.runNumber} · {confirmStart.lines.length} line(s) ·{' '}
+                {rideDisplayName(confirmStart)} ({confirmStart.runNumber}) · {confirmStart.lines.length} line(s) ·{' '}
                 {new Set(confirmStart.lines.map((l) => l.customerName)).size} customer(s)
                 {'\n'}
                 Lorry: {lorry.label || '—'}

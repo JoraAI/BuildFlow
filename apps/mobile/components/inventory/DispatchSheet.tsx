@@ -26,6 +26,7 @@ import {
 } from '@/services/sales.queries';
 import { dateOnlyFromDate, todayDateOnly, parseDateOnlyToDate } from '@/utils/date-field';
 import { formatDateTimeLabel, parseDateTimeLocalValue, toDateTimeLocalValue } from '@/utils/datetime-field';
+import { rideDisplayName } from '@/utils/ride-display';
 
 export const RIDE_PLACEHOLDER_VEHICLE_CODE = 'RIDE';
 
@@ -264,6 +265,7 @@ export function DispatchSheet({
   const [notes, setNotes] = useState('');
   const [runDate, setRunDate] = useState(() => dateOnlyFromDate(new Date()));
   const [plannedDepartLocal, setPlannedDepartLocal] = useState(() => toDateTimeLocalValue(new Date()));
+  const [rideName, setRideName] = useState('');
 
   const [sessionId, setSessionId] = useState(0);
   const lastInitSession = useRef(-1);
@@ -292,6 +294,7 @@ export function DispatchSheet({
     setRunDate(sched.runDate);
     setPlannedDepartLocal(sched.plannedDepartLocal);
     setNotes(existing?.notes?.trim() ?? '');
+    setRideName(existing ? rideDisplayName(existing) : '');
   }, [
     open,
     sessionId,
@@ -305,6 +308,7 @@ export function DispatchSheet({
   const pickDraft = (id: 'new' | string) => {
     lastInitSession.current = -1;
     setDraftTarget(id);
+    if (id === 'new') setRideName('');
     setSessionId((s) => s + 1);
   };
 
@@ -321,12 +325,16 @@ export function DispatchSheet({
       plannedDepartLocal,
     );
     const lineInputs = mergeRideLines(existing?.lines, selected, vehicle.code);
-    return {
+    const base = {
       runDate,
       notes: notes.trim() || undefined,
       vehicles: [vehicle],
       lines: lineInputs,
     };
+    if (draftTarget === 'new') {
+      return { ...base, rideName: rideName.trim() };
+    }
+    return base;
   };
 
   const toggleLine = useCallback((lineId: string) => {
@@ -382,6 +390,10 @@ export function DispatchSheet({
       toast.error('Set a valid planned departure');
       return false;
     }
+    if (draftTarget === 'new' && !rideName.trim()) {
+      toast.error('Enter a ride name (e.g. Morning Vijayawada)');
+      return false;
+    }
     return true;
   };
 
@@ -393,7 +405,7 @@ export function DispatchSheet({
         draftTarget !== 'new'
           ? await updateRun.mutateAsync({ id: draftTarget, ...payload })
           : await createRun.mutateAsync(payload);
-      toast.success(`Added to ride ${saved.runNumber}. Start it from the ride board.`);
+      toast.success(`Added to ${rideDisplayName(saved)}. Start it from the ride board.`);
       onClose();
     });
   };
@@ -462,7 +474,7 @@ export function DispatchSheet({
                 }`}
               >
                 <Text className="text-sm font-semibold text-text">New ride</Text>
-                <Text className="text-[11px] text-muted mt-0.5">Set date and departure below</Text>
+                <Text className="text-[11px] text-muted mt-0.5">Name the ride once, then set date below</Text>
               </Pressable>
               {draftRides.map((d: DeliveryRun) => {
                 const depart = d.vehicles[0]?.plannedDepartAt;
@@ -474,14 +486,33 @@ export function DispatchSheet({
                       draftTarget === d.id ? 'border-primary bg-primary/5' : 'border-border'
                     }`}
                   >
-                    <Text className="text-sm font-semibold text-text">{d.runNumber}</Text>
+                    <Text className="text-sm font-semibold text-text">{rideDisplayName(d)}</Text>
                     <Text className="text-[11px] text-muted mt-0.5">
-                      {d.lines.length} line(s) · {d.runDate?.slice(0, 10)}
+                      {d.runNumber} · {d.lines.length} line(s) · {d.runDate?.slice(0, 10)}
                       {depart ? ` · depart ${formatDateTimeLabel(depart)}` : ''}
                     </Text>
                   </Pressable>
                 );
               })}
+
+              {draftTarget === 'new' ? (
+                <>
+                  <Text className="text-[11px] text-muted mb-1 mt-2">Ride name</Text>
+                  <TextInput
+                    className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-2"
+                    value={rideName}
+                    onChangeText={setRideName}
+                    placeholder="e.g. Morning Vijayawada · Godown 1"
+                    maxLength={80}
+                  />
+                </>
+              ) : (
+                <View className="mt-2 mb-2 p-3 rounded-lg border border-border/60 bg-surface">
+                  <Text className="text-[11px] text-muted">Ride name</Text>
+                  <Text className="text-sm font-semibold text-text mt-0.5">{rideName}</Text>
+                  <Text className="text-[10px] text-muted mt-1">Set when the ride was created — cannot be changed.</Text>
+                </View>
+              )}
 
               <Text className="text-[11px] text-muted mb-1 mt-2">Ride date</Text>
               <TextInput

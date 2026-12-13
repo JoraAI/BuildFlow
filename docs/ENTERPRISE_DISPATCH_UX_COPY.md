@@ -4,7 +4,7 @@ Clerk-facing labels in Sales → Dispatch & challans. Two-phase ride dispatch (p
 
 ## Add to ride sheet
 
-1. **Select ride** — **New ride** or an existing **draft** (vertical list with line count and planned departure).
+1. **Select ride** — **New ride** (enter a **ride name** once) or pick an existing **draft** by name across sales orders (name cannot be changed later).
 2. **Ride date** and **planned departure** — Prefilled when picking an existing draft; saving from a later sales order updates the draft schedule.
 3. **Lines** — Open order lines (partial qty); tentative reach per line optional.
 4. **Add to ride** — Saves the draft only. No lorry assignment and no stock move here.

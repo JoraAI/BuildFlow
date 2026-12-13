@@ -1406,6 +1406,8 @@ model DeliveryRun {
   companyId    String            @map("company_id") @db.Uuid
   projectId    String            @map("project_id") @db.Uuid
   runNumber    String            @map("run_number")
+  /// Clerk label for picking this ride across sales orders; set at create only.
+  rideName     String            @map("ride_name")
   status       DeliveryRunStatus @default(DRAFT)
   runDate      DateTime          @map("run_date") @db.Date
   notes        String?

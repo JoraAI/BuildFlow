@@ -14,6 +14,7 @@ describe('delivery run single lorry per ride', () => {
 
   it('accepts exactly one vehicle and matching line codes', () => {
     const parsed = createDeliveryRunSchema.safeParse({
+      rideName: 'Morning Vijayawada',
       vehicles: [baseVehicle],
       lines: [baseLine],
     });
@@ -22,6 +23,7 @@ describe('delivery run single lorry per ride', () => {
 
   it('rejects multiple vehicles', () => {
     const parsed = createDeliveryRunSchema.safeParse({
+      rideName: 'Ride A',
       vehicles: [baseVehicle, { code: 'V2', label: 'Truck 2' }],
       lines: [baseLine],
     });
@@ -30,6 +32,7 @@ describe('delivery run single lorry per ride', () => {
 
   it('rejects line vehicle codes that do not match the ride lorry', () => {
     const parsed = createDeliveryRunSchema.safeParse({
+      rideName: 'Ride B',
       vehicles: [baseVehicle],
       lines: [{ ...baseLine, vehicleCode: 'V2' }],
     });

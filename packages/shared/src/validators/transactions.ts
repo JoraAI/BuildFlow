@@ -157,15 +157,23 @@ function refineSingleVehicleRide(
   });
 }
 
-export const createDeliveryRunSchema = z
-  .object({
-    runDate: z.coerce.date().optional(),
-    notes: z.string().max(2000).optional(),
-    vehicles: z.array(deliveryRunVehicleInputSchema).length(1),
-    lines: z.array(deliveryRunLineInputSchema).min(1),
+const deliveryRunBodySchema = z.object({
+  runDate: z.coerce.date().optional(),
+  notes: z.string().max(2000).optional(),
+  vehicles: z.array(deliveryRunVehicleInputSchema).length(1),
+  lines: z.array(deliveryRunLineInputSchema).min(1),
+});
+
+export const createDeliveryRunSchema = deliveryRunBodySchema
+  .extend({
+    rideName: z.string().trim().min(1, 'Ride name is required').max(80),
   })
   .superRefine(refineSingleVehicleRide);
 export type CreateDeliveryRunInput = z.infer<typeof createDeliveryRunSchema>;
+
+/** Draft line edits — ride name is immutable after create. */
+export const updateDeliveryRunSchema = deliveryRunBodySchema.superRefine(refineSingleVehicleRide);
+export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
 
 export const dispatchDeliveryRunSchema = z.object({
   locationId: z.string().uuid().optional(),
@@ -179,9 +187,6 @@ export const listDeliveryRunsQuerySchema = z.object({
   status: deliveryRunStatusSchema.optional(),
 });
 export type ListDeliveryRunsQuery = z.infer<typeof listDeliveryRunsQuerySchema>;
-
-export const updateDeliveryRunSchema = createDeliveryRunSchema;
-export type UpdateDeliveryRunInput = z.infer<typeof updateDeliveryRunSchema>;
 
 export const patchDeliveryRunTransportSchema = z.object({
   driverName: z.string().max(100).nullable().optional(),
