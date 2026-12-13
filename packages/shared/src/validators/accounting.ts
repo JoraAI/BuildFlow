@@ -12,6 +12,7 @@ export const invoiceLineItemSchema = z.object({
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.4): optional link to the item catalog
   // so margin reports can use billed amounts instead of the catalog rate.
   resourceId: z.string().uuid().optional(),
+  salesOrderLineId: z.string().uuid().optional(),
   description: z.string().min(1).max(500),
   quantity: z.coerce.number().nonnegative(),
   unit: z.string().min(1).max(20),
@@ -35,6 +36,8 @@ export const createInvoiceSchema = z.object({
   customerId: z.string().uuid().optional(),
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.1): invoice created from a sales order.
   salesOrderId: z.string().uuid().optional(),
+  deliveryChallanId: z.string().uuid().optional(),
+  deliveryRunId: z.string().uuid().optional(),
   clientGstin: z.string().max(15).optional(),
   clientState: z.string().max(40).optional(),
   // INVENTORY_UX_POLISH (D6): optional buyer contact details.

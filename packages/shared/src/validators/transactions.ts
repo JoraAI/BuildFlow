@@ -153,9 +153,21 @@ export const recordChallanReturnSchema = z.object({
 });
 export type RecordChallanReturnInput = z.infer<typeof recordChallanReturnSchema>;
 
+export const createInvoiceFromChallanSchema = z.object({
+  invoiceNumber: z.string().max(50).optional(),
+  dueDate: z.coerce.date().optional(),
+  gstRate: z.coerce.number().min(0).max(100).optional(),
+  taxMode: z.enum(['GST', 'NON_GST']).optional(),
+  cgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+  sgstRate: z.coerce.number().min(0).max(28).optional().nullable(),
+  notes: z.string().max(2000).optional(),
+});
+export type CreateInvoiceFromChallanInput = z.infer<typeof createInvoiceFromChallanSchema>;
+
 export const createInvoiceFromSalesOrderSchema = z.object({
   // Route also accepts /sales-orders/:id/invoice with the id in the URL params.
   salesOrderId: z.string().uuid().optional(),
+  deliveryChallanId: z.string().uuid().optional(),
   invoiceNumber: z.string().max(50).optional(),
   dueDate: z.coerce.date().optional(),
   gstRate: z.coerce.number().min(0).max(100).optional(),

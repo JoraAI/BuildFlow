@@ -34,7 +34,9 @@ export interface SalesOrder {
   total: string;
   createdAt: string;
   lines: SalesOrderLine[];
-  deliveryChallans: DeliveryChallan[];
+  deliveryChallans: Array<
+    DeliveryChallan & { invoice?: { id: string; invoiceNumber: string; status: string } | null }
+  >;
 }
 
 export interface DeliveryChallan {
@@ -58,6 +60,7 @@ export interface DeliveryChallan {
   salesOrder?: { id: string; soNumber: string } | null;
   deliveryRun?: { id: string; runNumber: string; runDate: string } | null;
   deliveryRunVehicle?: { id: string; code: string; label: string; driverName?: string | null } | null;
+  invoice?: { id: string; invoiceNumber: string; status: string } | null;
 }
 
 export interface SalesReturn {
@@ -205,7 +208,7 @@ export function useSalesOrderAction() {
   });
 }
 
-export function useInvoiceFromSalesOrder() {
+export function useInvoiceFromDeliveryChallan() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({
@@ -214,20 +217,21 @@ export function useInvoiceFromSalesOrder() {
     }: {
       id: string;
       input?: {
-        invoiceNumber?: string;
-        dueDate?: string;
-        gstRate?: number;
         taxMode?: 'GST' | 'NON_GST';
+        gstRate?: number;
         cgstRate?: number | null;
         sgstRate?: number | null;
         notes?: string;
       };
     }) =>
       apiFetch<{ id: string; invoiceNumber: string; salesOrderId?: string | null; creditLimitWarning?: string }>(
-        `/inventory/transactions/sales-orders/${id}/invoice`,
+        `/inventory/transactions/delivery-challans/${id}/invoice`,
         { method: 'POST', body: JSON.stringify(input ?? {}) },
       ),
-    onSuccess: () => invalidateTransactions(qc),
+    onSuccess: () => {
+      invalidateTransactions(qc);
+      void qc.invalidateQueries({ queryKey: ['invoices'] });
+    },
   });
 }
 

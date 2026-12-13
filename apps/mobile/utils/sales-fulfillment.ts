@@ -15,10 +15,33 @@ export function orderHasRemainingShipment(order: SalesOrder): boolean {
 
 /** Any line partially or fully shipped but order not necessarily complete. */
 export function orderIsPartiallyShipped(order: SalesOrder): boolean {
-  if (order.status !== 'CONFIRMED') return false;
+  if (order.status !== 'CONFIRMED' && order.status !== 'DELIVERED') return false;
   const anyShipped = order.lines.some((l) => Number(l.deliveredQty) > 0.0001);
   const anyOpen = order.lines.some((l) => lineRemainingQty(l) > 0);
   return anyShipped && anyOpen;
+}
+
+export function challanHasInvoice(challan: Pick<DeliveryChallan, 'invoice'>): boolean {
+  return Boolean(challan.invoice?.id);
+}
+
+export function orderHasUninvoicedShipments(order: SalesOrder): boolean {
+  return order.deliveryChallans.some(
+    (d) =>
+      (d.status === 'DISPATCHED' || d.status === 'DELIVERED') &&
+      !challanHasInvoice(d),
+  );
+}
+
+export function orderIsPartiallyInvoiced(order: SalesOrder): boolean {
+  if (order.status === 'INVOICED') return false;
+  const invoiced = order.deliveryChallans.filter((d) => challanHasInvoice(d));
+  const uninvoicedShipped = order.deliveryChallans.filter(
+    (d) =>
+      (d.status === 'DISPATCHED' || d.status === 'DELIVERED') &&
+      !challanHasInvoice(d),
+  );
+  return invoiced.length > 0 && (uninvoicedShipped.length > 0 || orderHasRemainingShipment(order));
 }
 
 export function openLineCount(order: SalesOrder): number {

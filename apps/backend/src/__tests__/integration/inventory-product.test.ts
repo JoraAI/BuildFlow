@@ -715,7 +715,7 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     const dispatch = await authPost(invToken, `/api/inventory/transactions/delivery-challans/${dcId}/dispatch`);
     expect(dispatch.status).toBe(200);
     expect(dispatch.body.data.status).toBe('DISPATCHED');
-    expect(dispatch.body.data.draftInvoiceId).toBeTruthy();
+    expect(dispatch.body.data.draftInvoiceId).toBeFalsy();
 
     const deliver = await authPost(invToken, `/api/inventory/transactions/delivery-challans/${dcId}/deliver`);
     expect(deliver.status).toBe(200);
@@ -728,16 +728,14 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     );
     expect(Number(row!.balance)).toBeCloseTo(40, 3);
 
-    const invoicesAfterDispatch = await authGet(invToken, `/api/projects/${defaultProjectId}/invoices`);
-    expect(invoicesAfterDispatch.status).toBe(200);
-    const draftFromDispatch = (invoicesAfterDispatch.body.data as Array<{
-      id: string;
-      status: string;
-      salesOrderId?: string | null;
-    }>).find((i) => i.id === dispatch.body.data.draftInvoiceId);
-    expect(draftFromDispatch).toBeTruthy();
-    expect(draftFromDispatch!.status).toBe('DRAFT');
-    expect(draftFromDispatch!.salesOrderId).toBe(soId);
+    const invoiceRes = await authPost(
+      invToken,
+      `/api/inventory/transactions/delivery-challans/${dcId}/invoice`,
+      { taxMode: 'GST' },
+    );
+    expect(invoiceRes.status).toBe(200);
+    expect(invoiceRes.body.data.status).toBe('DRAFT');
+    expect(invoiceRes.body.data.salesOrderId).toBe(soId);
 
     const soAfter = await authGet(invToken, `/api/inventory/transactions/sales-orders/${soId}`);
     expect(soAfter.status).toBe(200);

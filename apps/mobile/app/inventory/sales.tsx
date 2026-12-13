@@ -5,7 +5,7 @@ import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, u
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import {
-  useSalesOrders, useCreateSalesOrder, useSalesOrderAction, useInvoiceFromSalesOrder,
+  useSalesOrders, useCreateSalesOrder, useSalesOrderAction, useInvoiceFromDeliveryChallan,
   useDeliveryChallans, useCreateDeliveryChallan, useChallanTransition, useChallanReturn,
   useSalesReturns, useCreateSalesReturn, useApproveSalesReturn,
   usePurchaseReturns, useCreatePurchaseReturn,
@@ -21,6 +21,9 @@ import {
   challanTripLabel,
   orderHasRemainingShipment,
   orderIsPartiallyShipped,
+  orderHasUninvoicedShipments,
+  orderIsPartiallyInvoiced,
+  challanHasInvoice,
   shipmentBatchesForOrder,
 } from '@/utils/sales-fulfillment';
 import { GstTaxModeToggle, type InvoiceTaxModeValue } from '@/components/inventory/GstTaxModeToggle';
@@ -50,13 +53,11 @@ import { useInboundOrders } from '@/services/inbound-orders.queries';
 import { isCustomerPoSalesSource, salesOrderSourceLabel } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
 
-type SoInvoiceConfirm = {
-  salesOrderId: string;
+type ChallanInvoiceConfirm = {
+  challanId: string;
   customerName: string;
   label: string;
-  /** When set, deliver this challan before creating the invoice. */
-  deliverChallanId?: string;
-  /** Delivery focus id for post-nav (challan id). */
+  deliverFirst?: boolean;
   focusDeliveryId?: string;
 };
 
@@ -184,7 +185,7 @@ export default function InventorySalesScreen() {
   const [salesReturnOpen, setSalesReturnOpen] = useState(false);
   const [purchaseReturnOpen, setPurchaseReturnOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [soInvoiceConfirm, setSoInvoiceConfirm] = useState<SoInvoiceConfirm | null>(null);
+  const [challanInvoiceConfirm, setChallanInvoiceConfirm] = useState<ChallanInvoiceConfirm | null>(null);
   const [soInvoiceTaxMode, setSoInvoiceTaxMode] = useState<InvoiceTaxModeValue>('GST');
   const toggleExpanded = (id: string) => setExpandedId((cur) => (cur === id ? null : id));
   const approveSalesReturn = useApproveSalesReturn();
@@ -210,7 +211,7 @@ export default function InventorySalesScreen() {
 
   const createSO = useCreateSalesOrder();
   const soAction = useSalesOrderAction();
-  const invoiceFromSO = useInvoiceFromSalesOrder();
+  const invoiceFromChallan = useInvoiceFromDeliveryChallan();
   const createChallan = useCreateDeliveryChallan();
   const challanTransition = useChallanTransition();
   const challanReturn = useChallanReturn();
@@ -218,48 +219,37 @@ export default function InventorySalesScreen() {
   const createPurchaseReturn = useCreatePurchaseReturn();
 
   useEffect(() => {
-    if (soInvoiceConfirm) {
+    if (challanInvoiceConfirm) {
       setSoInvoiceTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
     }
-  }, [soInvoiceConfirm, hasCompanyGstin]);
+  }, [challanInvoiceConfirm, hasCompanyGstin]);
 
-  const confirmSoInvoice = () => {
-    if (!soInvoiceConfirm) return;
-    const pending = soInvoiceConfirm;
+  const confirmChallanInvoice = () => {
+    if (!challanInvoiceConfirm) return;
+    const pending = challanInvoiceConfirm;
     const taxMode: InvoiceTaxModeValue = hasCompanyGstin ? soInvoiceTaxMode : 'NON_GST';
     void run(async () => {
-      if (pending.deliverChallanId) {
-        await challanTransition.mutateAsync({ id: pending.deliverChallanId, action: 'deliver' });
+      if (pending.deliverFirst) {
+        await challanTransition.mutateAsync({ id: pending.challanId, action: 'deliver' });
       }
-      const r = await invoiceFromSO.mutateAsync({
-        id: pending.salesOrderId,
+      const r = await invoiceFromChallan.mutateAsync({
+        id: pending.challanId,
         input: { taxMode },
       });
-      toast.success(
-        pending.deliverChallanId
-          ? `Delivered · Invoice ${r.invoiceNumber} created`
-          : `Invoice ${r.invoiceNumber} created`,
-      );
+      toast.success(`Invoice ${r.invoiceNumber} created for ${pending.label}`);
       if (r.creditLimitWarning) toast.warning(r.creditLimitWarning);
-      setSoInvoiceConfirm(null);
-      if (pending.focusDeliveryId) {
-        router.push(
-          (r.id
-            ? inventoryInvoiceDetailHref(
-                r.id,
-                inventorySalesHref({ tab: 'deliveries', focus: pending.focusDeliveryId }),
-              )
-            : inventoryInvoicesHref({ q: pending.customerName })) as never,
-        );
-      } else {
-        const orderList = (orders.data ?? []) as SalesOrder[];
-        const order = orderList.find((o) => o.id === pending.salesOrderId);
-        router.push(
-          (order
-            ? invoiceHrefFromSalesOrder(r.id, order)
-            : inventoryInvoicesHref({ q: pending.customerName })) as never,
-        );
-      }
+      setChallanInvoiceConfirm(null);
+      router.push(
+        (r.id
+          ? inventoryInvoiceDetailHref(
+              r.id,
+              inventorySalesHref({
+                tab: 'deliveries',
+                focus: pending.focusDeliveryId ?? pending.challanId,
+              }),
+            )
+          : inventoryInvoicesHref({ q: pending.customerName })) as never,
+      );
     });
   };
 
@@ -333,8 +323,11 @@ export default function InventorySalesScreen() {
     const { poLabel, needsInbox, inboxId } = customerPoUi(item);
     const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
     const partialShipped = orderIsPartiallyShipped(item);
-    const canShip = item.status === 'CONFIRMED' && orderHasRemainingShipment(item) && !hasDraftChallan;
-    const delivered = item.deliveryChallans.some((d) => d.status === 'DISPATCHED' || d.status === 'DELIVERED');
+    const partialInvoiced = orderIsPartiallyInvoiced(item);
+    const canShip =
+      (item.status === 'CONFIRMED' || item.status === 'DELIVERED') &&
+      orderHasRemainingShipment(item) &&
+      !hasDraftChallan;
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
@@ -356,7 +349,8 @@ export default function InventorySalesScreen() {
           <Text className="flex-[1.4] text-sm text-text pr-2" numberOfLines={1}>{item.customerName}</Text>
           <View className="flex-1 flex-row flex-wrap gap-1">
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
-            {partialShipped ? <Badge color="warning" label="Partial" /> : null}
+            {partialShipped ? <Badge color="warning" label="Partial ship" /> : null}
+            {partialInvoiced ? <Badge color="primary" label="Partial bill" /> : null}
             {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
           </View>
           <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
@@ -404,22 +398,18 @@ export default function InventorySalesScreen() {
                 onPress={() => openDispatch({ salesOrderId: item.id })}
               />
             ) : null}
-            {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
+            {orderHasUninvoicedShipments(item) ? (
               <Button
-                label="Invoice"
+                label="Shipments"
                 size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() =>
-                  setSoInvoiceConfirm({
-                    salesOrderId: item.id,
-                    customerName: item.customerName,
-                    label: item.soNumber,
-                  })
-                }
+                variant="secondary"
+                onPress={() => {
+                  setTab('deliveries');
+                  setDeliveriesView('challans');
+                }}
               />
             ) : null}
-            {item.status === 'INVOICED' ? (
+            {item.status === 'INVOICED' || partialInvoiced ? (
               <Button
                 label="Invoices"
                 size="sm"
@@ -448,7 +438,8 @@ export default function InventorySalesScreen() {
             <PartyLabel kind="customer" name={item.customerName} />
             <View className="flex-row flex-wrap gap-1 mt-1">
               <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
-              {partialShipped ? <Badge color="warning" label="Partial" /> : null}
+              {partialShipped ? <Badge color="warning" label="Partial ship" /> : null}
+              {partialInvoiced ? <Badge color="primary" label="Partial bill" /> : null}
               {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
             </View>
             <Text className="text-[11px] text-muted mt-0.5">Total ₹{Number(item.total).toFixed(2)}</Text>
@@ -505,22 +496,19 @@ export default function InventorySalesScreen() {
               onPress={() => openDispatch({ salesOrderId: item.id })}
             />
           ) : null}
-          {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
+          {orderHasUninvoicedShipments(item) ? (
             <Button
-              label="Invoice delivered qty"
+              label="Invoice shipments"
               size="sm"
-              variant="accent"
+              variant="secondary"
               disabled={busy}
-              onPress={() =>
-                setSoInvoiceConfirm({
-                  salesOrderId: item.id,
-                  customerName: item.customerName,
-                  label: item.soNumber,
-                })
-              }
+              onPress={() => {
+                setTab('deliveries');
+                setDeliveriesView('challans');
+              }}
             />
           ) : null}
-          {item.status === 'INVOICED' ? (
+          {item.status === 'INVOICED' || partialInvoiced ? (
             <Button
               label="Go to invoices"
               size="sm"
@@ -586,27 +574,41 @@ export default function InventorySalesScreen() {
             {item.status === 'DRAFT' ? (
               <Button label="Dispatch (stock OUT)" size="sm" variant="accent" onPress={() => setDispatchChallan(item)} />
             ) : null}
-            {item.status === 'DISPATCHED' ? (
+            {item.status === 'DISPATCHED' || item.status === 'DELIVERED' ? (
               <>
-                <Button label="Return on-site" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
-                <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                  await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                  toast.success('Delivered');
-                })} />
-                {item.salesOrder ? (
+                {item.status === 'DISPATCHED' ? (
+                  <Button label="Return on-site" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
+                ) : null}
+                {item.status === 'DISPATCHED' ? (
+                  <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
+                    await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
+                    toast.success('Delivered');
+                  })} />
+                ) : null}
+                {item.salesOrder && !challanHasInvoice(item) ? (
                   <Button
-                    label="Deliver & Invoice"
+                    label="Invoice shipment"
                     size="sm"
                     variant="accent"
                     disabled={busy}
                     onPress={() =>
-                      setSoInvoiceConfirm({
-                        salesOrderId: item.salesOrder!.id,
+                      setChallanInvoiceConfirm({
+                        challanId: item.id,
                         customerName: item.customerName,
                         label: item.dcNumber,
-                        deliverChallanId: item.id,
+                        deliverFirst: item.status === 'DISPATCHED',
                         focusDeliveryId: item.id,
                       })
+                    }
+                  />
+                ) : null}
+                {challanHasInvoice(item) && item.invoice ? (
+                  <Button
+                    label="View invoice"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() =>
+                      router.push(inventoryInvoicesHref({ focus: item.invoice!.id }) as never)
                     }
                   />
                 ) : null}
@@ -638,27 +640,41 @@ export default function InventorySalesScreen() {
           {item.status === 'DRAFT' ? (
             <Button label="Dispatch (stock OUT)" size="sm" variant="accent" onPress={() => setDispatchChallan(item)} />
           ) : null}
-          {item.status === 'DISPATCHED' ? (
+          {item.status === 'DISPATCHED' || item.status === 'DELIVERED' ? (
             <>
-              <Button label="Return on-site / Unsold" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
-              <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
-                toast.success('Delivered');
-              })} />
-              {item.salesOrder ? (
+              {item.status === 'DISPATCHED' ? (
+                <Button label="Return on-site / Unsold" size="sm" variant="secondary" onPress={() => setReturnChallan(item)} />
+              ) : null}
+              {item.status === 'DISPATCHED' ? (
+                <Button label="Deliver" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
+                  await challanTransition.mutateAsync({ id: item.id, action: 'deliver' });
+                  toast.success('Delivered');
+                })} />
+              ) : null}
+              {item.salesOrder && !challanHasInvoice(item) ? (
                 <Button
-                  label="Deliver & Invoice"
+                  label="Invoice shipment"
                   size="sm"
                   variant="accent"
                   disabled={busy}
                   onPress={() =>
-                    setSoInvoiceConfirm({
-                      salesOrderId: item.salesOrder!.id,
+                    setChallanInvoiceConfirm({
+                      challanId: item.id,
                       customerName: item.customerName,
                       label: item.dcNumber,
-                      deliverChallanId: item.id,
+                      deliverFirst: item.status === 'DISPATCHED',
                       focusDeliveryId: item.id,
                     })
+                  }
+                />
+              ) : null}
+              {challanHasInvoice(item) && item.invoice ? (
+                <Button
+                  label="View invoice"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() =>
+                    router.push(inventoryInvoicesHref({ focus: item.invoice!.id }) as never)
                   }
                 />
               ) : null}
@@ -1211,15 +1227,8 @@ export default function InventorySalesScreen() {
                 action: 'dispatch',
                 locationId,
               });
-              toast.success(
-                r.draftInvoiceId
-                  ? 'Dispatched - stock moved OUT · draft invoice created'
-                  : 'Dispatched - stock moved OUT',
-              );
+              toast.success('Dispatched — stock moved OUT');
               setDispatchChallan(null);
-              if (r.draftInvoiceId) {
-                router.push(inventoryInvoicesHref({ focus: r.draftInvoiceId }) as never);
-              }
             });
           }}
         />
@@ -1274,14 +1283,14 @@ export default function InventorySalesScreen() {
       ) : null}
 
       <Modal
-        visible={!!soInvoiceConfirm}
+        visible={!!challanInvoiceConfirm}
         transparent
         animationType={isPhone ? 'slide' : 'fade'}
-        onRequestClose={() => (busy ? undefined : setSoInvoiceConfirm(null))}
+        onRequestClose={() => (busy ? undefined : setChallanInvoiceConfirm(null))}
       >
         <Pressable
           className={`flex-1 bg-black/40 ${isPhone ? 'justify-end' : 'items-center justify-center p-4'}`}
-          onPress={() => (busy ? undefined : setSoInvoiceConfirm(null))}
+          onPress={() => (busy ? undefined : setChallanInvoiceConfirm(null))}
         >
           <Pressable
             onPress={(e) => e.stopPropagation()}
@@ -1290,19 +1299,20 @@ export default function InventorySalesScreen() {
             }`}
           >
             <View className="px-5 pt-4 pb-3 border-b border-border flex-row items-center justify-between">
-              <Text className="text-base font-bold text-text">
-                {soInvoiceConfirm?.deliverChallanId ? 'Deliver & create invoice' : 'Create invoice'}
-              </Text>
-              <Pressable onPress={() => (busy ? undefined : setSoInvoiceConfirm(null))} className="p-1">
+              <Text className="text-base font-bold text-text">Invoice this shipment</Text>
+              <Pressable onPress={() => (busy ? undefined : setChallanInvoiceConfirm(null))} className="p-1">
                 <Text className="text-muted text-xl">×</Text>
               </Pressable>
             </View>
             <ScrollView className="px-5 py-4" keyboardShouldPersistTaps="handled">
               <Text className="text-sm text-muted mb-3">
-                {soInvoiceConfirm
-                  ? `${soInvoiceConfirm.label} · ${soInvoiceConfirm.customerName}`
+                {challanInvoiceConfirm
+                  ? `${challanInvoiceConfirm.label} · ${challanInvoiceConfirm.customerName}`
                   : ''}
               </Text>
+              {challanInvoiceConfirm?.deliverFirst ? (
+                <Text className="text-xs text-muted mb-2">Marks challan delivered, then creates draft invoice.</Text>
+              ) : null}
               <Text className="text-xs font-semibold text-muted mb-1.5">Tax type</Text>
               <GstTaxModeToggle
                 value={soInvoiceTaxMode}
@@ -1316,18 +1326,16 @@ export default function InventorySalesScreen() {
                     label="Cancel"
                     variant="ghost"
                     disabled={busy}
-                    onPress={() => setSoInvoiceConfirm(null)}
+                    onPress={() => setChallanInvoiceConfirm(null)}
                   />
                 </View>
                 <View className="flex-1">
                   <Button
-                    label={
-                      soInvoiceConfirm?.deliverChallanId ? 'Deliver & invoice' : 'Create invoice'
-                    }
+                    label={challanInvoiceConfirm?.deliverFirst ? 'Deliver & invoice' : 'Create invoice'}
                     variant="accent"
                     loading={busy}
                     disabled={busy}
-                    onPress={confirmSoInvoice}
+                    onPress={confirmChallanInvoice}
                   />
                 </View>
               </View>

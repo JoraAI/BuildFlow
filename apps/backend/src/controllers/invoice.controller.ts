@@ -21,7 +21,12 @@ export async function list(req: Request, res: Response) {
   const companyId = req.user!.companyId;
   const projectId = resolveProjectId(req);
   const status = req.query.status as string | undefined;
-  const data = await invoiceService.listInvoices(companyId, accessOf(req), projectId, status);
+  const salesOrderId = req.query.salesOrderId as string | undefined;
+  const deliveryChallanId = req.query.deliveryChallanId as string | undefined;
+  const data = await invoiceService.listInvoices(companyId, accessOf(req), projectId, status, {
+    salesOrderId,
+    deliveryChallanId,
+  });
   return ok(res, data);
 }
 

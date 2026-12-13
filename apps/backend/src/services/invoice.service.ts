@@ -514,12 +514,15 @@ export async function listInvoices(
   access: ProjectAccessCtx,
   projectId?: string,
   status?: string,
+  filters?: { salesOrderId?: string; deliveryChallanId?: string },
 ): Promise<InvoiceListItem[]> {
   const where: Record<string, unknown> = { companyId };
   if ((await applyProjectListScope(companyId, access, where, projectId)) === 'empty') {
     return [];
   }
   if (status) where.status = status;
+  if (filters?.salesOrderId) where.salesOrderId = filters.salesOrderId;
+  if (filters?.deliveryChallanId) where.deliveryChallanId = filters.deliveryChallanId;
 
   const invoices = await prisma.invoice.findMany({
     where,
@@ -772,6 +775,8 @@ export async function createInvoice(
         ...(input.customerId ? { customerId: input.customerId } : {}),
         // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.1): optional sales-order link.
         ...(input.salesOrderId ? { salesOrderId: input.salesOrderId } : {}),
+        ...(input.deliveryChallanId ? { deliveryChallanId: input.deliveryChallanId } : {}),
+        ...(input.deliveryRunId ? { deliveryRunId: input.deliveryRunId } : {}),
         clientGstin: input.clientGstin,
         // FIX (FIN-H3): Persist clientState at create time so edits keep it.
         clientState: input.clientState ?? null,
@@ -810,6 +815,7 @@ export async function createInvoice(
             boqItemId: li.boqItemId,
             // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.4): optional catalog link.
             resourceId: li.resourceId,
+            ...(li.salesOrderLineId ? { salesOrderLineId: li.salesOrderLineId } : {}),
             description: li.description,
             quantity: li.quantity,
             unit: li.unit,

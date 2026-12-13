@@ -108,7 +108,7 @@ Statuses do **not** differ by inventory type. Forward-only unless noted.
 `DRAFT → CONFIRMED → DELIVERED → INVOICED`
 
 - DRAFT → **Confirm**
-- CONFIRMED → **Create challan**. After full dispatch the order becomes DELIVERED, then auto-invoiced → INVOICED
+- CONFIRMED → **Create challan** / dispatch trip. Invoice each shipment manually (`POST /delivery-challans/:id/invoice`). Order becomes INVOICED when every line is fully billed.
 - INVOICED → **Go to invoices** (no second stock OUT)
 - **Cancel** from CONFIRMED or DELIVERED (not after INVOICED)
 - Counter sales from Issue are created already INVOICED

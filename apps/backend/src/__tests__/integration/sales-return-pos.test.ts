@@ -127,12 +127,11 @@ describe('POS Barcode Scan-and-Return & Approval Workflow', () => {
     });
     expect(dispatchRes.status).toBe(200);
 
-    // Challan dispatch automatically creates draft invoice
-    invoiceId = dispatchRes.body.data.draftInvoiceId;
-    if (!invoiceId) {
-      const invRes = await authPost(token, `/api/inventory/transactions/sales-orders/${soId}/invoice`, {});
-      invoiceId = invRes.body.data.id;
-    }
+    const invRes = await authPost(token, `/api/inventory/transactions/delivery-challans/${dcId}/invoice`, {
+      taxMode: 'GST',
+    });
+    expect(invRes.status).toBe(200);
+    invoiceId = invRes.body.data.id;
 
     // Mark invoice SENT / PAID
     await prisma.invoice.update({
@@ -354,12 +353,11 @@ describe('POS Barcode Scan-and-Return & Approval Workflow', () => {
       locationId: defaultLocationId,
     });
     expect(dispatchRes.status).toBe(200);
-    let draftInvoiceId = dispatchRes.body.data.draftInvoiceId as string | null;
-    if (!draftInvoiceId) {
-      const invRes = await authPost(token, `/api/inventory/transactions/sales-orders/${soId}/invoice`, {});
-      draftInvoiceId = invRes.body.data.id;
-    }
-    expect(draftInvoiceId).toBeTruthy();
+    const invRes = await authPost(token, `/api/inventory/transactions/delivery-challans/${dcId}/invoice`, {
+      taxMode: 'GST',
+    });
+    expect(invRes.status).toBe(200);
+    const draftInvoiceId = invRes.body.data.id as string;
 
     const before = await prisma.invoice.findUniqueOrThrow({
       where: { id: draftInvoiceId! },

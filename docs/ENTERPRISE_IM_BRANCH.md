@@ -131,6 +131,7 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - **Vehicles** are always shown in the dispatch sheet (add trucks/drivers); no separate “runs” tab.
 - In-app notifications: `SALES_ORDER_PARTIAL_DISPATCH` / `SALES_ORDER_FULLY_DELIVERED` for owners and inventory managers.
 - **Draft challan only** remains available for paperwork before stock move; dispatching that challan still records an auto **delivery run** for trip labels in history.
+- **Invoicing** is manual per shipment: `POST /delivery-challans/:id/invoice` (one invoice per challan). Sales order becomes `INVOICED` only when every line is fully billed; partial ship stays `CONFIRMED` with **Ship** still available.
 
 ### Removed (legacy shipping)
 
@@ -138,10 +139,10 @@ Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatc
 - Delivery-run **list / get / update / cancel / deliver** HTTP APIs — mobile uses **create + dispatch** only (`open-shipments`, `POST delivery-runs`, `POST …/dispatch`).
 - Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
 
-Demo reset (PO inbox, draft SOs, draft runs/challans, no stock reversal on dispatched history):
+Wipe **all** sales orders, inbound customer POs, vendor POs, GRNs, runs, and challans (rebuilds on-hand from remaining stock movements such as opening stock):
 
 ```bash
-cd apps/backend && pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales"
+cd apps/backend && pnpm db:clean-enterprise-fulfillment --name "Sree Vijaya Sales" --yes
 ```
 
-PO inbox only: `pnpm db:clean-po-inbox --name "Sree Vijaya Sales"`.
+Draft-only reset: add `--draft-only` (no `--yes`). PO inbox only: `pnpm db:clean-po-inbox --name "Sree Vijaya Sales"`.

@@ -134,6 +134,22 @@ export async function dispatchDeliveryChallan(req: Request, res: Response, next:
     next(err);
   }
 }
+export async function createInvoiceFromDeliveryChallan(req: Request, res: Response, next: NextFunction) {
+  try {
+    ok(
+      res,
+      await salesOrderService.createInvoiceFromDeliveryChallan(
+        req.user!.companyId,
+        req.user!.id,
+        req.user!.role,
+        req.params.id,
+        req.body,
+      ),
+    );
+  } catch (err) {
+    next(err);
+  }
+}
 export async function deliverDeliveryChallan(req: Request, res: Response, next: NextFunction) {
   try {
     ok(res, await salesOrderService.deliverDeliveryChallan(req.user!.companyId, req.user!.id, req.user!.role, req.params.id));

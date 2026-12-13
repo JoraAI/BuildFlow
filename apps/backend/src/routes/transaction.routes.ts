@@ -20,6 +20,7 @@ import {
   createDeliveryRunSchema,
   dispatchDeliveryRunSchema,
   createInvoiceFromSalesOrderSchema,
+  createInvoiceFromChallanSchema,
   createSalesReturnSchema,
   createPurchaseReturnSchema,
   validateReturnScanSchema,
@@ -91,6 +92,12 @@ transactionRouter.post(
   canManage,
   validate({ params: idParams, body: recordChallanReturnSchema }),
   transactionController.recordChallanReturn,
+);
+transactionRouter.post(
+  '/delivery-challans/:id/invoice',
+  canManage,
+  validate({ params: idParams, body: createInvoiceFromChallanSchema }),
+  transactionController.createInvoiceFromDeliveryChallan,
 );
 
 // Returns

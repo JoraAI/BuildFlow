@@ -27,11 +27,13 @@ import { resolveEffectiveRates } from './price-list.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
 import { attachDispatchedChallanToTrip } from './delivery-run.service';
+import { syncSalesOrderStatusAfterInvoicing } from './sales-order-invoice.sync';
 import type {
   CreateSalesOrderInput,
   CreateScheduledSaleInput,
   CreateDeliveryChallanInput,
   CreateInvoiceFromSalesOrderInput,
+  CreateInvoiceFromChallanInput,
   RecordChallanReturnInput,
   Role,
 } from '@buildflow/shared';
@@ -55,7 +57,10 @@ function withLinesInclude() {
   return {
     lines: true,
     deliveryChallans: {
-      include: { lines: true },
+      include: {
+        lines: true,
+        invoice: { select: { id: true, invoiceNumber: true, status: true } },
+      },
     },
   };
 }
@@ -250,6 +255,7 @@ export async function listDeliveryChallans(companyId: string, userId: string, ro
       salesOrder: { select: { id: true, soNumber: true } },
       deliveryRun: { select: { id: true, runNumber: true, runDate: true } },
       deliveryRunVehicle: { select: { id: true, code: true, label: true, driverName: true } },
+      invoice: { select: { id: true, invoiceNumber: true, status: true } },
     },
   });
 }
@@ -409,47 +415,7 @@ export async function dispatchDeliveryChallan(
     );
   }
 
-  // Same as stock issue: goods left the warehouse, so create a draft invoice.
-  let draftInvoiceId: string | null = null;
-  if (updated.salesOrderId) {
-    try {
-      // Scheduled sales (checkout "delivery later") already have an invoice created
-      // at order time: link it instead of creating a duplicate.
-      const soForInvoice = await prisma.salesOrder.findFirst({
-        where: { id: updated.salesOrderId, companyId },
-        select: { id: true, status: true, notes: true },
-      });
-      const preInvoice = soForInvoice?.notes?.includes(SCHEDULED_SALE_MARKER)
-        ? await prisma.invoice.findFirst({
-            where: { companyId, salesOrderId: updated.salesOrderId },
-            select: { id: true },
-            orderBy: { invoiceDate: 'asc' },
-          })
-        : null;
-      if (preInvoice) {
-        draftInvoiceId = preInvoice.id;
-        if (soForInvoice?.status === 'DELIVERED') {
-          await prisma.salesOrder.update({
-            where: { id: updated.salesOrderId },
-            data: { status: 'INVOICED' },
-          });
-        }
-      } else {
-        const invoice = await createInvoiceFromSalesOrder(companyId, userId, role, {
-          salesOrderId: updated.salesOrderId,
-        });
-        draftInvoiceId = invoice.id;
-      }
-    } catch (err) {
-      logger.warn('Auto draft invoice from challan dispatch failed (non-fatal)', {
-        error: String(err),
-        dcId,
-        salesOrderId: updated.salesOrderId,
-      });
-    }
-  }
-
-  return { ...updated, draftInvoiceId };
+  return { ...updated, draftInvoiceId: null as string | null };
 }
 
 export async function deliverDeliveryChallan(companyId: string, userId: string, role: string, dcId: string) {
@@ -546,37 +512,36 @@ export async function recordChallanReturn(
       }
     }
 
-    // Sync any DRAFT invoice linked to this Sales Order so it reflects the net delivered items
-    if (dc.salesOrderId) {
-      const draftInvoices = await tx.invoice.findMany({
-        where: { companyId, salesOrderId: dc.salesOrderId, status: 'DRAFT' },
-        include: { lineItems: true },
-      });
+    const draftInv = await tx.invoice.findFirst({
+      where: { companyId, deliveryChallanId: dc.id, status: 'DRAFT' },
+      include: { lineItems: true },
+    });
+    if (draftInv) {
       const updatedDcLines = await tx.deliveryChallanLine.findMany({
         where: { deliveryChallanId: dc.id },
       });
-
-      for (const draftInv of draftInvoices) {
-        for (const dcL of updatedDcLines) {
-          const invLine = draftInv.lineItems.find((il) => il.resourceId === dcL.resourceId);
-          if (invLine) {
-            const netQty = Number(dcL.quantity);
-            if (netQty > 0) {
-              await tx.invoiceLineItem.update({
-                where: { id: invLine.id },
-                data: {
-                  quantity: netQty,
-                  amount: Math.round(netQty * Number(invLine.rate) * 100) / 100,
-                },
-              });
-            } else {
-              await tx.invoiceLineItem.delete({ where: { id: invLine.id } });
-            }
+      for (const dcL of updatedDcLines) {
+        const invLine = draftInv.lineItems.find(
+          (il) =>
+            (dcL.salesOrderLineId && il.salesOrderLineId === dcL.salesOrderLineId) ||
+            il.resourceId === dcL.resourceId,
+        );
+        if (invLine) {
+          const netQty = Number(dcL.quantity);
+          if (netQty > 0) {
+            await tx.invoiceLineItem.update({
+              where: { id: invLine.id },
+              data: {
+                quantity: netQty,
+                amount: Math.round(netQty * Number(invLine.rate) * 100) / 100,
+              },
+            });
+          } else {
+            await tx.invoiceLineItem.delete({ where: { id: invLine.id } });
           }
         }
-        // GOOD and DAMAGED both reduce billed qty above; recompute GST from remaining lines.
-        await recalculateDraftInvoiceTotals(tx, companyId, draftInv.id);
       }
+      await recalculateDraftInvoiceTotals(tx, companyId, draftInv.id);
     }
 
     return tx.deliveryChallan.findUnique({
@@ -586,46 +551,82 @@ export async function recordChallanReturn(
   });
 }
 
-export async function createInvoiceFromSalesOrder(
+type ChallanInvoiceTaxInput = CreateInvoiceFromChallanInput &
+  Partial<CreateInvoiceFromSalesOrderInput>;
+
+async function buildChallanInvoiceLineItems(
+  dc: {
+    lines: Array<{
+      salesOrderLineId: string | null;
+      resourceId: string;
+      itemName: string;
+      unit: string;
+      quantity: { toString(): string } | number;
+      rate: { toString(): string } | number;
+    }>;
+  },
+  soLines: Array<{ id: string; resourceId: string; gstRate: { toString(): string } | number }>,
+) {
+  const soLineById = new Map(soLines.map((l) => [l.id, l]));
+  return dc.lines
+    .map((dcL) => {
+      const sol = dcL.salesOrderLineId
+        ? soLineById.get(dcL.salesOrderLineId)
+        : soLines.find((l) => l.resourceId === dcL.resourceId);
+      const qty = Number(dcL.quantity);
+      if (qty <= 0) return null;
+      return {
+        description: dcL.itemName,
+        quantity: qty,
+        unit: dcL.unit,
+        rate: Number(dcL.rate),
+        gstRate: Number(sol?.gstRate ?? 0),
+        resourceId: dcL.resourceId,
+        salesOrderLineId: dcL.salesOrderLineId ?? sol?.id,
+      };
+    })
+    .filter((l): l is NonNullable<typeof l> => Boolean(l));
+}
+
+export async function createInvoiceFromDeliveryChallan(
   companyId: string,
   userId: string,
   role: string,
-  input: CreateInvoiceFromSalesOrderInput,
+  deliveryChallanId: string,
+  input: ChallanInvoiceTaxInput = {},
 ) {
   const projectId = await resolveDefaultProject(companyId, userId, role);
-  const so = await prisma.salesOrder.findFirst({
-    where: { id: input.salesOrderId, companyId, projectId },
-    include: { lines: true, deliveryChallans: { include: { lines: true } } },
+  const dc = await prisma.deliveryChallan.findFirst({
+    where: { id: deliveryChallanId, companyId, projectId },
+    include: {
+      lines: true,
+      salesOrder: { include: { lines: true } },
+    },
   });
-  if (!so) throw ApiError.notFound('Sales order not found');
-  if (so.status === 'INVOICED') throw ApiError.badRequest('This sales order is already invoiced');
+  if (!dc) throw ApiError.notFound('Delivery challan not found');
+  if (dc.status !== 'DISPATCHED' && dc.status !== 'DELIVERED') {
+    throw ApiError.badRequest('Only dispatched or delivered challans can be invoiced');
+  }
+  if (!dc.salesOrderId || !dc.salesOrder) {
+    throw ApiError.badRequest('Challan must be linked to a sales order');
+  }
+  const so = dc.salesOrder;
   if (so.status === 'CANCELLED' || so.status === 'DRAFT') {
-    throw ApiError.badRequest('Sales order must be confirmed and delivered before invoicing');
+    throw ApiError.badRequest('Sales order must be confirmed before invoicing');
   }
 
-  // Invoice the quantities that were DISPATCHED/DELIVERED via challans.
-  const deliveredByResource = new Map<string, number>();
-  for (const dc of so.deliveryChallans) {
-    if (dc.status === 'DISPATCHED' || dc.status === 'DELIVERED') {
-      for (const l of dc.lines) {
-        deliveredByResource.set(l.resourceId, (deliveredByResource.get(l.resourceId) ?? 0) + Number(l.quantity));
-      }
-    }
-  }
-  if (deliveredByResource.size === 0) {
-    throw ApiError.badRequest('No delivered quantities to invoice - dispatch a delivery challan first.');
+  const existing = await prisma.invoice.findFirst({
+    where: { deliveryChallanId: dc.id },
+    select: { id: true, invoiceNumber: true },
+  });
+  if (existing) {
+    throw ApiError.badRequest(`Challan ${dc.dcNumber} already has invoice ${existing.invoiceNumber}`);
   }
 
-  const lineItems = so.lines
-    .filter((l) => (deliveredByResource.get(l.resourceId) ?? 0) > 0)
-    .map((l) => ({
-      description: l.itemName,
-      quantity: deliveredByResource.get(l.resourceId)!,
-      unit: l.unit,
-      rate: Number(l.rate),
-      gstRate: Number(l.gstRate),
-      resourceId: l.resourceId,
-    }));
+  const lineItems = await buildChallanInvoiceLineItems(dc, so.lines);
+  if (lineItems.length === 0) {
+    throw ApiError.badRequest('No quantities left on this challan to invoice');
+  }
 
   const customer = so.customerId
     ? await prisma.customer.findUnique({
@@ -637,9 +638,11 @@ export async function createInvoiceFromSalesOrder(
   const today = new Date();
   const invoice = await createInvoice(companyId, userId, role, {
     projectId,
-    invoiceNumber: input.invoiceNumber ?? '', // '' → service auto-assigns
+    invoiceNumber: input.invoiceNumber ?? '',
     customerId: so.customerId ?? undefined,
     salesOrderId: so.id,
+    deliveryChallanId: dc.id,
+    deliveryRunId: dc.deliveryRunId ?? undefined,
     clientName: so.customerName,
     clientGstin: customer?.gstin ?? undefined,
     clientPhone: customer?.phone ?? undefined,
@@ -654,12 +657,30 @@ export async function createInvoiceFromSalesOrder(
     tdsRate: 0,
     invoiceType: 'STANDARD',
     retentionPct: 0,
-    notes: input.notes,
+    notes: input.notes ?? `Shipment ${dc.dcNumber}`,
     lineItems,
   });
 
-  await prisma.salesOrder.update({ where: { id: so.id }, data: { status: 'INVOICED' } });
+  await prisma.$transaction(async (tx) => {
+    await syncSalesOrderStatusAfterInvoicing(tx, so.id);
+  });
+
   return invoice;
+}
+
+export async function createInvoiceFromSalesOrder(
+  companyId: string,
+  userId: string,
+  role: string,
+  input: CreateInvoiceFromSalesOrderInput,
+) {
+  if (!input.salesOrderId) throw ApiError.badRequest('salesOrderId is required');
+  if (input.deliveryChallanId) {
+    return createInvoiceFromDeliveryChallan(companyId, userId, role, input.deliveryChallanId, input);
+  }
+  throw ApiError.badRequest(
+    'Invoice one shipment at a time: use POST /delivery-challans/:id/invoice or pass deliveryChallanId',
+  );
 }
 
 
@@ -1039,9 +1060,8 @@ export async function fulfillScheduledOrder(
     createdHere = true;
   }
 
-  let dispatched;
   try {
-    dispatched = await dispatchDeliveryChallan(companyId, userId, role, challanId, {
+    await dispatchDeliveryChallan(companyId, userId, role, challanId, {
       locationId: opts?.locationId,
     });
   } catch (err) {
@@ -1052,10 +1072,24 @@ export async function fulfillScheduledOrder(
     throw err;
   }
   await deliverDeliveryChallan(companyId, userId, role, challanId);
+
+  const preInvoice = so.notes?.includes(SCHEDULED_SALE_MARKER)
+    ? await prisma.invoice.findFirst({
+        where: { companyId, salesOrderId: id },
+        select: { id: true },
+        orderBy: { invoiceDate: 'asc' },
+      })
+    : null;
+  if (preInvoice) {
+    await prisma.$transaction(async (tx) => {
+      await syncSalesOrderStatusAfterInvoicing(tx, id);
+    });
+  }
+
   return {
     salesOrderId: id,
     challanId,
-    invoiceId: dispatched.draftInvoiceId ?? null,
+    invoiceId: preInvoice?.id ?? null,
   };
 }
 
