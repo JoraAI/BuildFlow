@@ -53,14 +53,18 @@ async function resolveDefaultProject(companyId: string, userId: string, role: st
   return projectId;
 }
 
-function withLinesInclude() {
+function withLinesInclude(opts?: { includeChallanInvoice?: boolean }) {
+  const challanLines =
+    opts?.includeChallanInvoice === false
+      ? { lines: true as const }
+      : {
+          lines: true as const,
+          invoice: { select: { id: true, invoiceNumber: true, status: true } },
+        };
   return {
     lines: true,
     deliveryChallans: {
-      include: {
-        lines: true,
-        invoice: { select: { id: true, invoiceNumber: true, status: true } },
-      },
+      include: challanLines,
     },
   };
 }
@@ -71,7 +75,14 @@ export async function listSalesOrders(companyId: string, userId: string, role: s
     select: { subscriptionPlan: true },
   });
   const projectId = await resolveDefaultProject(companyId, userId, role);
-  await backfillStockIssueSalesOrders(companyId, projectId);
+  try {
+    await backfillStockIssueSalesOrders(companyId, projectId);
+  } catch (err) {
+    logger.warn('backfillStockIssueSalesOrders failed; listing sales orders anyway', {
+      companyId,
+      error: String(err),
+    });
+  }
   const where =
     company.subscriptionPlan === 'INVENTORY'
       ? { companyId }
@@ -79,7 +90,8 @@ export async function listSalesOrders(companyId: string, userId: string, role: s
   return prisma.salesOrder.findMany({
     where,
     orderBy: { createdAt: 'desc' },
-    include: withLinesInclude(),
+    // Omit nested challan→invoice on list: works before invoice_shipment_link migrate deploy.
+    include: withLinesInclude({ includeChallanInvoice: false }),
   });
 }
 
