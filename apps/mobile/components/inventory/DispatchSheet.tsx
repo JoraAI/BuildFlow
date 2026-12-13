@@ -9,7 +9,6 @@ import {
   Pressable,
   ScrollView,
   TextInput,
-  FlatList,
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
@@ -258,8 +257,7 @@ export function DispatchSheet({
   onViewChallans?: () => void;
 }) {
   const router = useRouter();
-  const { isPhone, isTablet, isDesktop } = useViewport();
-  const tableMode = isTablet || isDesktop;
+  const { isPhone } = useViewport();
   const { busy, run } = useBusy();
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
@@ -449,55 +447,22 @@ export function DispatchSheet({
     });
   };
 
-  const renderLine = useCallback(
-    ({ item }: { item: PickRow }) => (
-      <DispatchLineRow
-        row={item}
-        tableMode={tableMode}
-        vehicles={vehicles}
-        onToggle={toggleLine}
-        onQty={setLineQty}
-        onVehicle={setLineVehicle}
-        onFillMax={fillMax}
-        onTentativeReach={setLineTentativeReach}
-      />
-    ),
-    [tableMode, vehicles, toggleLine, setLineQty, setLineVehicle, fillMax, setLineTentativeReach],
-  );
-
-  const listHeader = tableMode ? (
-    <View className="flex-row items-center gap-2 pb-1 border-b border-border">
-      <View className="w-8" />
-      <Text className="flex-[1.4] text-[10px] font-bold text-muted uppercase">Order / item</Text>
-      <Text className="w-14 text-[10px] font-bold text-muted uppercase text-right">Rem</Text>
-      <Text className="w-28 text-[10px] font-bold text-muted uppercase">Qty</Text>
-      <Text className="flex-1 text-[10px] font-bold text-muted uppercase">Vehicle</Text>
-    </View>
-  ) : null;
+  // Card rows inside the modal scroll region — table rows use flex widths that often collapse to
+  // zero height on react-native-web, and nested FlatList + ScrollView does not paint list items on web.
+  const linesInTableLayout = false;
 
   const linesBlock =
-    openShipments.isLoading ? (
+    openShipments.isLoading && !openShipments.data ? (
       <Text className="text-xs text-muted py-4">Loading open lines…</Text>
     ) : rows.length === 0 ? (
       <Text className="text-xs text-muted py-4">No confirmed order lines with remaining quantity.</Text>
-    ) : rows.length > 20 ? (
-      <FlatList
-        data={rows}
-        keyExtractor={(item) => item.salesOrderLineId}
-        renderItem={renderLine}
-        ListHeaderComponent={listHeader}
-        keyboardShouldPersistTaps="handled"
-        nestedScrollEnabled
-        style={{ maxHeight: tableMode ? 360 : 320 }}
-      />
     ) : (
-      <View>
-        {listHeader}
+      <View className="gap-1 pb-2">
         {rows.map((r) => (
           <DispatchLineRow
             key={r.salesOrderLineId}
             row={r}
-            tableMode={tableMode}
+            tableMode={linesInTableLayout}
             vehicles={vehicles}
             onToggle={toggleLine}
             onQty={setLineQty}
@@ -601,7 +566,7 @@ export function DispatchSheet({
           onPress={busy ? undefined : onClose}
         >
           <Pressable
-            className={`bg-card flex-col ${
+            className={`bg-card flex-col overflow-hidden min-h-0 ${
               isPhone ? 'rounded-t-2xl max-h-[94%] w-full' : 'rounded-2xl w-full max-w-5xl max-h-[92vh]'
             }`}
             onPress={(e) => e.stopPropagation()}
@@ -616,10 +581,10 @@ export function DispatchSheet({
             </View>
 
             <ScrollView
-              className="px-4 flex-shrink"
+              className="px-4 flex-1 min-h-0"
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
-              contentContainerStyle={{ paddingBottom: 8 }}
+              contentContainerStyle={{ paddingBottom: 8, flexGrow: 1 }}
             >
               <View className="flex-row items-center justify-between mb-2">
                 <View className="flex-1 mr-2">
