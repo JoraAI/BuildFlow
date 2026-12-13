@@ -223,7 +223,9 @@ export function DispatchSheet({
   onViewChallans?: () => void;
 }) {
   const router = useRouter();
-  const { isPhone } = useViewport();
+  const { isPhone, height: viewportHeight } = useViewport();
+  const sheetMaxHeight = isPhone ? viewportHeight * 0.94 : viewportHeight * 0.92;
+  const sheetMinHeight = isPhone ? undefined : Math.min(viewportHeight * 0.72, 640);
   const { busy, run } = useBusy();
   const openShipments = useOpenShipments(open, { refetchOnWindowFocus: false });
   const createRun = useCreateDeliveryRun();
@@ -456,14 +458,8 @@ export function DispatchSheet({
       </View>
     );
 
-  const footer = (
-    <View className="shrink-0 pt-3 mt-2 border-t border-border gap-2">
-      {rideSummary.lineCount > 0 ? (
-        <Text className="text-[11px] text-muted text-center">
-          {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} · ~
-          {rideSummary.challanCount} challan{rideSummary.challanCount === 1 ? '' : 's'}
-        </Text>
-      ) : null}
+  const dispatchFields = (
+    <View className="mt-4 pt-3 border-t border-border gap-2">
       <View className="mb-1">
         <Text className="text-xs font-semibold text-muted mb-1">Dispatch from warehouse</Text>
         {(warehouses?.length ?? 0) === 0 ? (
@@ -505,6 +501,7 @@ export function DispatchSheet({
             padding: 8,
             marginBottom: 8,
             width: '100%',
+            boxSizing: 'border-box',
           }}
         />
       ) : (
@@ -521,6 +518,17 @@ export function DispatchSheet({
         value={notes}
         onChangeText={setNotes}
       />
+    </View>
+  );
+
+  const footer = (
+    <View className="shrink-0 pt-3 border-t border-border gap-2 bg-card">
+      {rideSummary.lineCount > 0 ? (
+        <Text className="text-[11px] text-muted text-center">
+          {rideSummary.customerCount} customer{rideSummary.customerCount === 1 ? '' : 's'} ·{' '}
+          {rideSummary.challanCount} challan{rideSummary.challanCount === 1 ? '' : 's'}
+        </Text>
+      ) : null}
       <Button
         label={`Start ride (${selected.length} line${selected.length === 1 ? '' : 's'})`}
         variant="accent"
@@ -549,8 +557,12 @@ export function DispatchSheet({
         >
           <Pressable
             className={`bg-card flex-col overflow-hidden min-h-0 ${
-              isPhone ? 'rounded-t-2xl max-h-[94%] w-full' : 'rounded-2xl w-full max-w-5xl max-h-[92vh]'
+              isPhone ? 'rounded-t-2xl max-h-[94%] w-full flex-1' : 'rounded-2xl w-full max-w-5xl max-h-[92vh]'
             }`}
+            style={{
+              maxHeight: sheetMaxHeight,
+              ...(sheetMinHeight != null ? { minHeight: sheetMinHeight } : {}),
+            }}
             onPress={(e) => e.stopPropagation()}
           >
             <BusyOverlay visible={busy} />
@@ -564,9 +576,10 @@ export function DispatchSheet({
 
             <ScrollView
               className="px-4 flex-1 min-h-0"
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="always"
               nestedScrollEnabled
-              contentContainerStyle={{ paddingBottom: 8, flexGrow: 1 }}
+              contentContainerStyle={{ paddingBottom: 16 }}
+              style={{ flex: 1, minHeight: 0 }}
             >
               <Text className="text-sm font-semibold text-text mb-1">Add to ride</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
@@ -601,6 +614,14 @@ export function DispatchSheet({
               </ScrollView>
 
               <View className="flex-row items-center justify-between mb-2">
+                <Text className="text-sm font-semibold text-text">Lines to ship</Text>
+                {preset?.salesOrderId ? (
+                  <Button label="Select all on order" variant="ghost" size="sm" onPress={selectAllOnOrder} />
+                ) : null}
+              </View>
+              {linesBlock}
+
+              <View className="flex-row items-center justify-between mb-2 mt-4">
                 <View className="flex-1 mr-2">
                   <Text className="text-sm font-semibold text-text">Lorry for this ride</Text>
                   <Text className="text-[11px] text-muted">
@@ -684,16 +705,9 @@ export function DispatchSheet({
                   />
                 )}
               </View>
-
-              <View className="flex-row items-center justify-between mt-2 mb-2">
-                <Text className="text-sm font-semibold text-text">Lines to ship</Text>
-                {preset?.salesOrderId ? (
-                  <Button label="Select all on order" variant="ghost" size="sm" onPress={selectAllOnOrder} />
-                ) : null}
-              </View>
-              {linesBlock}
+              {dispatchFields}
             </ScrollView>
-            <View className="px-4 pb-4">{footer}</View>
+            <View className="px-4 pb-4 shrink-0">{footer}</View>
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
