@@ -81,14 +81,21 @@ export function OverflowMenu({
   };
 
   const popoverStyle = (() => {
-    const fallback = { top: 24, left: Math.max(12, winW - MENU_WIDTH - 12) };
-    if (!anchor) return fallback;
+    if (!anchor) return null;
+    const margin = 8;
     const menuH = Math.min(rows.length * 48 + 56, Math.max(180, winH * 0.55));
     let left = align === 'right' ? anchor.x + anchor.w - MENU_WIDTH : anchor.x;
-    left = Math.min(Math.max(12, left), Math.max(12, winW - MENU_WIDTH - 12));
-    const below = anchor.y + anchor.h + 8;
-    const above = anchor.y - menuH - 8;
-    const top = below + menuH <= winH - 12 ? below : Math.max(12, above);
+    if (left + MENU_WIDTH > winW - margin) {
+      left = anchor.x + anchor.w - MENU_WIDTH;
+    }
+    if (left < margin) {
+      left = align === 'left' ? anchor.x : Math.max(margin, anchor.x + anchor.w - MENU_WIDTH);
+    }
+    left = Math.min(Math.max(margin, left), Math.max(margin, winW - MENU_WIDTH - margin));
+    const below = anchor.y + anchor.h + margin;
+    const above = anchor.y - menuH - margin;
+    const top =
+      below + menuH <= winH - margin ? below : Math.max(margin, Math.min(above, winH - menuH - margin));
     return { top, left };
   })();
 
@@ -158,7 +165,7 @@ export function OverflowMenu({
                 </Pressable>
               </ScrollView>
             </Pressable>
-          ) : (
+          ) : popoverStyle ? (
             <Pressable
               onPress={(e) => e.stopPropagation()}
               className="absolute bg-card rounded-2xl border border-border shadow-lg overflow-hidden"
@@ -177,7 +184,7 @@ export function OverflowMenu({
                 ))}
               </ScrollView>
             </Pressable>
-          )}
+          ) : null}
         </Pressable>
       </Modal>
     </View>

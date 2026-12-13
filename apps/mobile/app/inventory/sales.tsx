@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, Pressable, ScrollView } from 'react-native';
+import { View, Text, Modal, Pressable, ScrollView, useWindowDimensions, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
   Card,
@@ -68,6 +69,8 @@ import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCar
 import { useInboundOrders } from '@/services/inbound-orders.queries';
 import { isCustomerPoSalesSource, salesOrderSourceLabel } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
+import { useInventoryShellNav } from '@/contexts/InventoryShellNavContext';
+import { useSalesWorkspaceRail } from '@/hooks/useSalesWorkspaceRail';
 
 type ChallanInvoiceConfirm = {
   challanId: string;
@@ -175,6 +178,17 @@ export default function InventorySalesScreen() {
   // Desktop/tablet get multi-line tables; phones keep the card list.
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
+  const { width: windowWidth } = useWindowDimensions();
+  const shellNav = useInventoryShellNav();
+  const { salesRailCollapsed, toggleSalesRail, salesRailWidth } = useSalesWorkspaceRail(tableMode);
+
+  useEffect(() => {
+    if (!tableMode || windowWidth >= 1440) return;
+    const previousCollapsed = shellNav.sidebarCollapsed;
+    shellNav.setSidebarCollapsed(true);
+    return () => shellNav.setSidebarCollapsed(previousCollapsed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore only on leave Sales
+  }, [tableMode]);
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
   const TABS = useMemo(() => {
     const cash = { value: 'cash' as const, label: isPhone ? 'Cash' : 'Cash book' };
@@ -1019,27 +1033,69 @@ export default function InventorySalesScreen() {
           Orders, dispatch, challans, and invoices — partial ship and bill per shipment.
         </Text>
       </View>
-      {salesPageActionItems.length > 0 ? (
-        <RowActionsMenu items={salesPageActionItems} title="Sales actions" accessibilityLabel="Sales actions" />
-      ) : null}
+      <View className="flex-row flex-wrap items-center gap-2">
+        {tab === 'orders' ? (
+          <Button label="New order" size="sm" variant="accent" disabled={busy} onPress={() => setSoOpen(true)} />
+        ) : null}
+        {tab === 'deliveries' ? (
+          <Button label="Dispatch" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
+        ) : null}
+        {salesPageActionItems.filter((i) => i.key !== 'new-order' && i.key !== 'dispatch').length > 0 ? (
+          <RowActionsMenu
+            items={salesPageActionItems.filter((i) => i.key !== 'new-order' && i.key !== 'dispatch')}
+            title="More actions"
+            accessibilityLabel="More actions"
+          />
+        ) : null}
+      </View>
     </View>
   );
 
   const salesSideNav = tableMode ? (
-    <View className="w-52 shrink-0 border-r border-border bg-card min-h-0 py-2">
-      <CollapsibleNavSection title="Sections" keepExpandedWhen>
-        <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} vertical />
-      </CollapsibleNavSection>
-      {tab === 'deliveries' ? (
-        <CollapsibleNavSection title="Dispatch views" keepExpandedWhen>
-          <SalesSectionNav
-            tabs={[...deliveriesSubTabs]}
-            value={deliveriesView}
-            onChange={setDeliveriesView}
-            vertical
-          />
-        </CollapsibleNavSection>
-      ) : null}
+    <View
+      className="relative shrink-0 border-r border-border bg-card min-h-0 self-stretch"
+      style={{ width: salesRailWidth }}
+      accessibilityLabel="Sales sections"
+    >
+      <Pressable
+        onPress={toggleSalesRail}
+        accessibilityRole="button"
+        accessibilityLabel={salesRailCollapsed ? 'Expand Sales panel' : 'Collapse Sales panel'}
+        className="absolute z-10 -right-3 top-16 w-7 h-7 rounded-full bg-card border border-border items-center justify-center shadow-sm active:opacity-80"
+        style={Platform.OS === 'web' ? ({ boxShadow: '0 1px 4px rgba(0,0,0,0.12)' } as object) : undefined}
+      >
+        <Ionicons
+          name={salesRailCollapsed ? 'chevron-forward' : 'chevron-back'}
+          size={16}
+          color="#1E3A5F"
+        />
+      </Pressable>
+      {salesRailCollapsed ? (
+        <Pressable
+          onPress={toggleSalesRail}
+          className="flex-1 items-center justify-center py-4 active:bg-surface"
+          accessibilityRole="button"
+          accessibilityLabel="Expand Sales sections"
+        >
+          <Ionicons name="menu-outline" size={22} color="#64748B" />
+        </Pressable>
+      ) : (
+        <View className="flex-1 py-2 px-1 min-h-0">
+          <CollapsibleNavSection title="Sections" keepExpandedWhen>
+            <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} vertical />
+          </CollapsibleNavSection>
+          {tab === 'deliveries' ? (
+            <CollapsibleNavSection title="Dispatch views" keepExpandedWhen>
+              <SalesSectionNav
+                tabs={[...deliveriesSubTabs]}
+                value={deliveriesView}
+                onChange={setDeliveriesView}
+                vertical
+              />
+            </CollapsibleNavSection>
+          ) : null}
+        </View>
+      )}
     </View>
   ) : null;
 
@@ -1078,6 +1134,25 @@ export default function InventorySalesScreen() {
           onChange={setTab}
           className={tab === 'deliveries' ? 'pb-0' : undefined}
         />
+        {tab === 'deliveries' ? (
+          <View className="px-3 pb-3 pt-2 border-t border-border/80">
+            <SegmentedTrack
+              tabs={[...deliveriesSubTabs]}
+              value={deliveriesView}
+              onChange={setDeliveriesView}
+            />
+          </View>
+        ) : null}
+      </View>
+    ) : tableMode && salesRailCollapsed ? (
+      <View
+        className={
+          tab === 'deliveries'
+            ? 'mx-4 mb-2 rounded-xl border border-border bg-card overflow-hidden'
+            : 'pb-2'
+        }
+      >
+        <SalesSectionNav tabs={[...TABS]} value={tab} onChange={setTab} className={tab === 'deliveries' ? 'pb-0' : undefined} />
         {tab === 'deliveries' ? (
           <View className="px-3 pb-3 pt-2 border-t border-border/80">
             <SegmentedTrack

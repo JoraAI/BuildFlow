@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { InventorySidebar, InventoryMobileTabBar } from '@/components/navigation/InventoryTabBar';
+import { InventoryShellNavProvider } from '@/contexts/InventoryShellNavContext';
 import { CompanyLogo } from '@/components/ui/Avatar';
 import { BuildFlowMark } from '@/components/brand/BuildFlowMark';
 import { AssistantFab } from '@/components/navigation/AssistantFab';
@@ -67,6 +68,7 @@ function InventoryLayoutBody() {
     pathname === '/inventory/reports';
 
   return (
+    <InventoryShellNavProvider>
     <View className="flex-1 bg-surface min-h-0">
       <OfflineBanner />
       <SubscriptionGateBanner />
@@ -161,5 +163,6 @@ function InventoryLayoutBody() {
         </View>
       </View>
     </View>
+    </InventoryShellNavProvider>
   );
 }

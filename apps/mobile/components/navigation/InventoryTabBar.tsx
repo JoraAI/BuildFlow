@@ -8,7 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, usePathname } from 'expo-router';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable, ScrollView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { tabBarPaddingBottom } from '@/components/layout/fab-layout';
 import { useViewport } from '@/hooks/useViewport';
@@ -18,6 +18,11 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { useInboundPoInboxCounts } from '@/hooks/useInboundPoInboxCounts';
 import { CollapsibleNavSection } from '@/components/inventory/CollapsibleNavSection';
+import {
+  SIDEBAR_WIDTH_COLLAPSED,
+  SIDEBAR_WIDTH_EXPANDED,
+  useInventoryShellNav,
+} from '@/contexts/InventoryShellNavContext';
 
 /** Brand navy — matches theme `primary` (#1E3A5F). */
 export const INVENTORY_ACCENT = '#1E3A5F';
@@ -226,39 +231,56 @@ function SidebarLink({
   onPress,
   badgeCount = 0,
   enterpriseIm,
+  compact = false,
 }: {
   item: InventoryNavItem;
   pathname: string;
   onPress: () => void;
   badgeCount?: number;
   enterpriseIm?: boolean;
+  compact?: boolean;
 }) {
   const isActive = isPathActive(item.href, pathname, item.key, { enterpriseIm });
   const color = isActive ? INVENTORY_ACCENT : '#64748B';
+  const webTitle = Platform.OS === 'web' ? ({ title: item.label } as Record<string, string>) : {};
   return (
     <Pressable
       onPress={onPress}
-      className={`flex-row items-center px-3 py-2.5 rounded-xl ${isActive ? '' : 'active:bg-surface'}`}
+      {...webTitle}
+      className={`flex-row items-center rounded-xl ${compact ? 'justify-center px-2 py-2.5' : 'px-3 py-2.5'} ${
+        isActive ? 'border-l-[3px] border-primary' : 'border-l-[3px] border-transparent'
+      } ${isActive ? '' : 'active:bg-surface'}`}
       style={isActive ? { backgroundColor: INVENTORY_ACCENT_SOFT } : undefined}
       accessibilityRole="button"
+      accessibilityLabel={
+        badgeCount > 0 ? `${item.label}, ${badgeCount} notifications` : item.label
+      }
       accessibilityState={{ selected: isActive }}
     >
       <View className="relative">
-        <Ionicons name={item.icon} size={18} color={color} />
+        <Ionicons name={item.icon} size={compact ? 20 : 18} color={color} />
         <NavBadge count={badgeCount} />
       </View>
-      <Text
-        className={`ml-3 text-sm font-semibold flex-1 ${isActive ? '' : 'text-muted'}`}
-        style={isActive ? { color: INVENTORY_ACCENT } : undefined}
-        numberOfLines={1}
-      >
-        {item.label}
-      </Text>
-      {badgeCount > 0 ? (
-        <Text className="text-xs font-semibold text-amber-600 ml-1">{badgeCount}</Text>
-      ) : null}
+      {compact ? null : (
+        <>
+          <Text
+            className={`ml-3 text-sm font-semibold flex-1 ${isActive ? '' : 'text-muted'}`}
+            style={isActive ? { color: INVENTORY_ACCENT } : undefined}
+            numberOfLines={1}
+          >
+            {item.label}
+          </Text>
+          {badgeCount > 0 ? (
+            <Text className="text-xs font-semibold text-amber-600 ml-1">{badgeCount}</Text>
+          ) : null}
+        </>
+      )}
     </Pressable>
   );
+}
+
+function SidebarGroupDivider() {
+  return <View className="h-px bg-border my-2 mx-2" />;
 }
 
 /** Vertical nav rail for inventory shell (desktop). Lists sections — no More hub. */
@@ -266,6 +288,7 @@ export function InventorySidebar() {
   const router = useRouter();
   const pathname = usePathname();
   const { translate } = useInventoryLanguage();
+  const { sidebarCollapsed, toggleSidebar } = useInventoryShellNav();
   const vertical = useAuthStore((s) => s.user?.inventoryVertical);
   const enterpriseIm = isEnterpriseImSurface();
   const primary = visiblePrimaryTabs(vertical, { includeMore: false, enterpriseIm });
@@ -289,61 +312,127 @@ export function InventorySidebar() {
     isPathActive(item.href, pathname, item.key, { enterpriseIm }),
   );
 
+  const sidebarWidth = sidebarCollapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED;
+  const compact = sidebarCollapsed;
+
+  const renderPrimary = () =>
+    primary.map((tab) => (
+      <SidebarLink
+        key={tab.key}
+        compact={compact}
+        item={{
+          key: tab.key,
+          label: translatedTabLabel(tab, translate),
+          icon: tab.icon,
+          href: tab.href,
+        }}
+        pathname={pathname}
+        enterpriseIm={enterpriseIm}
+        badgeCount={tab.key === 'inbound' ? needsCheck : 0}
+        onPress={() => router.push(tab.href as never)}
+      />
+    ));
+
+  const renderOperations = () =>
+    operationsNav.map((item) => (
+      <SidebarLink
+        key={item.key}
+        compact={compact}
+        item={item}
+        pathname={pathname}
+        enterpriseIm={enterpriseIm}
+        badgeCount={item.key === 'inbound' ? needsCheck : 0}
+        onPress={() => router.push(item.href as never)}
+      />
+    ));
+
+  const renderAdmin = () =>
+    adminNav.map((item) => (
+      <SidebarLink
+        key={item.key}
+        compact={compact}
+        item={item}
+        pathname={pathname}
+        enterpriseIm={enterpriseIm}
+        onPress={() => router.push(item.href as never)}
+      />
+    ));
+
   return (
-    <View className="w-60 bg-card border-r border-border py-4 px-3">
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-        <CollapsibleNavSection
-          title={translate('inventory.shell.store', 'Store')}
-          keepExpandedWhen={storeActive}
-        >
-          {primary.map((tab) => (
-            <SidebarLink
-              key={tab.key}
-              item={{
-                key: tab.key,
-                label: translatedTabLabel(tab, translate),
-                icon: tab.icon,
-                href: tab.href,
-              }}
-              pathname={pathname}
-              enterpriseIm={enterpriseIm}
-              badgeCount={tab.key === 'inbound' ? needsCheck : 0}
-              onPress={() => router.push(tab.href as never)}
-            />
-          ))}
-        </CollapsibleNavSection>
+    <View
+      className="relative bg-card border-r border-border shrink-0 min-h-0 self-stretch"
+      style={{ width: sidebarWidth }}
+      accessibilityLabel={translate('inventory.shell.nav', 'Inventory navigation')}
+    >
+      <Pressable
+        onPress={toggleSidebar}
+        accessibilityRole="button"
+        accessibilityLabel={sidebarCollapsed ? 'Expand navigation panel' : 'Collapse navigation panel'}
+        accessibilityState={{ expanded: !sidebarCollapsed }}
+        className="absolute z-20 -right-3 top-[72px] w-7 h-7 rounded-full bg-card border border-border items-center justify-center shadow-sm active:opacity-80"
+        style={Platform.OS === 'web' ? ({ boxShadow: '0 1px 4px rgba(0,0,0,0.12)' } as object) : undefined}
+      >
+        <Ionicons
+          name={sidebarCollapsed ? 'chevron-forward' : 'chevron-back'}
+          size={16}
+          color={INVENTORY_ACCENT}
+        />
+      </Pressable>
 
-        <CollapsibleNavSection
-          title={translate('inventory.shell.operations', 'Operations')}
-          keepExpandedWhen={operationsActive}
-        >
-          {operationsNav.map((item) => (
-            <SidebarLink
-              key={item.key}
-              item={item}
-              pathname={pathname}
-              enterpriseIm={enterpriseIm}
-              badgeCount={item.key === 'inbound' ? needsCheck : 0}
-              onPress={() => router.push(item.href as never)}
-            />
-          ))}
-        </CollapsibleNavSection>
+      <View className="flex-1 min-h-0 py-4 px-2">
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 16 }}>
+          {compact ? (
+            <>
+              {renderPrimary()}
+              <SidebarGroupDivider />
+              {renderOperations()}
+              <SidebarGroupDivider />
+              {renderAdmin()}
+            </>
+          ) : (
+            <>
+              <CollapsibleNavSection
+                title={translate('inventory.shell.store', 'Store')}
+                keepExpandedWhen={storeActive}
+              >
+                {renderPrimary()}
+              </CollapsibleNavSection>
+              <CollapsibleNavSection
+                title={translate('inventory.shell.operations', 'Operations')}
+                keepExpandedWhen={operationsActive}
+              >
+                {renderOperations()}
+              </CollapsibleNavSection>
+              <CollapsibleNavSection
+                title={translate('inventory.shell.admin', 'Admin')}
+                keepExpandedWhen={adminActive}
+              >
+                {renderAdmin()}
+              </CollapsibleNavSection>
+            </>
+          )}
+        </ScrollView>
 
-        <CollapsibleNavSection
-          title={translate('inventory.shell.admin', 'Admin')}
-          keepExpandedWhen={adminActive}
+        <Pressable
+          onPress={toggleSidebar}
+          className={`flex-row items-center rounded-lg py-2.5 mt-1 active:bg-surface ${
+            compact ? 'justify-center px-2' : 'px-3'
+          }`}
+          accessibilityRole="button"
+          accessibilityLabel={sidebarCollapsed ? 'Expand navigation panel' : 'Collapse navigation panel'}
         >
-          {adminNav.map((item) => (
-            <SidebarLink
-              key={item.key}
-              item={item}
-              pathname={pathname}
-              enterpriseIm={enterpriseIm}
-              onPress={() => router.push(item.href as never)}
-            />
-          ))}
-        </CollapsibleNavSection>
-      </ScrollView>
+          <Ionicons
+            name={sidebarCollapsed ? 'chevron-forward' : 'chevron-back'}
+            size={18}
+            color="#64748B"
+          />
+          {compact ? null : (
+            <Text className="ml-2 text-xs font-semibold text-muted">
+              {translate('inventory.shell.collapseNav', 'Collapse menu')}
+            </Text>
+          )}
+        </Pressable>
+      </View>
     </View>
   );
 }
