@@ -51,10 +51,91 @@ export function isPoInboundAttachment(candidate: {
     const disp = (candidate.contentDisposition || '').toLowerCase();
     if (disp === 'inline' && size < MIN_PO_INLINE_IMAGE_BYTES) return false;
     if (size < MIN_PO_IMAGE_BYTES) return false;
+    const fn = meta.filename.toLowerCase();
+    if (/(logo|signature|banner|icon|emoji|sticker|whatsapp)/i.test(fn)) return false;
     return true;
   }
 
   return false;
+}
+
+export function textHintsPurchaseOrder(text: string): boolean {
+  const hay = text.toLowerCase();
+  return /(purchase\s*order|\bpo\b|\bpo\.|indent|\border\s*no|order\s*#|qty|quantity|amount|subtotal|grand\s*total|rs\.|₹|supply|bill\s*to|ship\s*to|gstin|hsn)/i.test(
+    hay,
+  );
+}
+
+export function attachmentSetHasPoDocument(attachments: AttachmentMeta[]): boolean {
+  return attachments.some((a) => isPdfAttachment(a) || looksLikeExcel(a));
+}
+
+type PoExtractShape = {
+  isPurchaseOrder?: boolean | null;
+  externalPoNumber?: string | null;
+  notes?: string | null;
+  confidence?: number | null;
+  lines: Array<{ description?: string | null; quantity?: number | null; keep?: boolean | null }>;
+};
+
+/** AI explicitly declined — final reject in hybrid pipeline. */
+export function aiExtractDeclaresNotPo(extract: PoExtractShape): boolean {
+  if (extract.isPurchaseOrder === false) return true;
+  const notes = (extract.notes ?? '').toLowerCase();
+  return notes.includes('not_a_purchase_order') || notes.includes('not a purchase order');
+}
+
+/** AI explicitly accepted — still needs minimal line content to build a draft. */
+export function aiExtractDeclaresPo(extract: PoExtractShape): boolean {
+  return extract.isPurchaseOrder === true;
+}
+
+export function meaningfulPoLines(
+  extract: PoExtractShape,
+): Array<{ description: string; quantity: number }> {
+  return extract.lines
+    .filter((l) => l.keep !== false && (l.quantity ?? 0) > 0)
+    .map((l) => ({ description: (l.description ?? '').trim(), quantity: l.quantity ?? 0 }))
+    .filter((l) => {
+      if (l.description.length < 3) return false;
+      if (/^(hi|hello|hey|ok|okay|thanks|thank\s*you|good\s*morning|namaste|yes|no)$/i.test(l.description))
+        return false;
+      if (/^https?:\/\//i.test(l.description)) return false;
+      return true;
+    });
+}
+
+/** Backup heuristic when the model omits isPurchaseOrder (legacy / partial JSON). */
+export function extractQualifiesAsPurchaseOrder(extract: PoExtractShape): boolean {
+  if (aiExtractDeclaresNotPo(extract)) return false;
+
+  const productLines = meaningfulPoLines(extract);
+  if (productLines.length === 0) return false;
+
+  if (extract.externalPoNumber?.trim()) return true;
+
+  if (productLines.length >= 2) return true;
+
+  const only = productLines[0]!;
+  const hay = `${only.description}\n${extract.notes ?? ''}`;
+  if (textHintsPurchaseOrder(hay)) return true;
+  if (only.quantity > 1 && only.description.length >= 4) return true;
+
+  const conf = extract.confidence;
+  if (conf != null && conf < 0.4) return false;
+
+  return false;
+}
+
+/**
+ * Hybrid gate after LLM: AI flag wins; heuristics only when isPurchaseOrder is absent.
+ */
+export function purchaseOrderAcceptedAfterAi(extract: PoExtractShape): boolean {
+  if (aiExtractDeclaresNotPo(extract)) return false;
+  const productLines = meaningfulPoLines(extract);
+  if (productLines.length === 0) return false;
+  if (aiExtractDeclaresPo(extract)) return true;
+  return extractQualifiesAsPurchaseOrder(extract);
 }
 
 export function filterPoInboundAttachments<T extends AttachmentMeta>(

@@ -60,6 +60,8 @@ export const inboundOrderExtractSchema = z.object({
   orderDate: z.string().nullable().optional(),
   expectedDelivery: z.string().nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  /** When set by AI extract, this is authoritative for accept/reject (hybrid pipeline). */
+  isPurchaseOrder: z.boolean().optional(),
   confidence: z.coerce.number().min(0).max(1).optional().default(0),
   lines: z.array(inboundOrderLineSchema).default([]),
   extractionMeta: inboundExtractionMetaSchema.optional(),

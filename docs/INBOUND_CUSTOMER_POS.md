@@ -117,9 +117,9 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 2. Click **Connect / show QR**.
 3. On the phone: WhatsApp → **Linked devices** → **Link a device** → scan the **QR image** shown in BuildFlow Settings.
 4. Wait until status is **CONNECTED** (phone number may appear). If the QR expires, tap **Connect / show QR** again.
-5. Customers send PO text, photos, or PDF documents in a direct chat to that WhatsApp number.
+5. Customers send **PO attachments** (PDF, Excel, or a photo/scan) in a direct chat to that WhatsApp number.
 
-Only **PO file attachments** (PDF, Excel, or photo/scan of a PO) are downloaded and extracted; plain chat text without a file is ignored. The same file may be sent again on WhatsApp, Gmail, or both — each delivery can create its own PO inbox row for you to review.
+**Hybrid pipeline:** WhatsApp, Gmail, and upload only accept **PDF / Excel / document-sized images** (no text-only chats or tiny stickers). Each file is sent to the LLM, which sets **`isPurchaseOrder`** and is the **final judge** — non-POs are discarded (email/WhatsApp) or marked **FAILED** (manual upload). Code heuristics apply only when the model omits `isPurchaseOrder` (legacy JSON).
 
 To unlink: **Disconnect** in Settings (clears the linked session).
 

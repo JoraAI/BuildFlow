@@ -31,6 +31,7 @@ import {
   extractionMethodFromRoute,
   filterPoInboundAttachments,
   isImageAttachment,
+  purchaseOrderAcceptedAfterAi,
   SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
@@ -76,6 +77,7 @@ async function resolveProject(companyId: string, userId: string, role: string) {
 
 const PO_JSON_SHAPE =
   '{\n' +
+  '  "isPurchaseOrder": boolean,\n' +
   '  "customerName": string|null, "customerPhone": string|null, "customerEmail": string|null,\n' +
   '  "customerGstin": string|null, "externalPoNumber": string|null,\n' +
   '  "orderDate": "YYYY-MM-DD"|null, "expectedDelivery": "YYYY-MM-DD"|null,\n' +
@@ -87,8 +89,10 @@ const PO_JSON_SHAPE =
 function buildPoExtractPrompt(text: string): string {
   const truncated = text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS)}\n…[truncated]` : text;
   return (
-    'Extract a customer purchase order (buyer ordering from a distributor) from the text below. ' +
-    'Return STRICT JSON with this shape (null when absent):\n' +
+    'You are the final judge: decide if this is a customer purchase order (buyer ordering goods from a distributor). ' +
+    'Set isPurchaseOrder true only for real POs/indents with order lines; false for chat, receipts, supplier invoices, ads, memes, or unrelated images. ' +
+    'When isPurchaseOrder is false, return {"isPurchaseOrder":false,"lines":[],"confidence":0,"notes":"NOT_A_PURCHASE_ORDER"}. ' +
+    'When true, extract all lines with quantities > 0. Return STRICT JSON with this shape (null when absent):\n' +
     PO_JSON_SHAPE +
     'List every ordered item line; do not invent SKUs. Quantities must be > 0. ' +
     'Set docQuantity to the quantity printed on the document when visible.\n\n' +
@@ -98,8 +102,10 @@ function buildPoExtractPrompt(text: string): string {
 
 function buildPoVisionExtractPrompt(): string {
   return (
-    'Extract a customer purchase order (buyer ordering from a distributor) from the attached image(s). ' +
-    'Return STRICT JSON with this shape (null when absent):\n' +
+    'You are the final judge: decide if the attached image(s) show a customer purchase order (buyer ordering from a distributor). ' +
+    'Set isPurchaseOrder false for selfies, chat screenshots, product ads, random photos, or non-order documents. ' +
+    'When false, return {"isPurchaseOrder":false,"lines":[],"confidence":0,"notes":"NOT_A_PURCHASE_ORDER"}. ' +
+    'When true, extract every ordered line. Return STRICT JSON with this shape (null when absent):\n' +
     PO_JSON_SHAPE +
     'List every ordered item line from the document; do not invent SKUs. Quantities must be > 0. ' +
     'Set docQuantity to the quantity shown on the document for each line when readable.'
@@ -331,6 +337,13 @@ function asExtract(raw: unknown): InboundOrderExtract {
       ? (metaRaw as InboundOrderExtract['extractionMeta'])
       : undefined;
 
+  const isPurchaseOrder =
+    parsed.isPurchaseOrder === true
+      ? true
+      : parsed.isPurchaseOrder === false
+        ? false
+        : undefined;
+
   return {
     customerName: str(parsed.customerName),
     customerPhone: str(parsed.customerPhone),
@@ -341,6 +354,7 @@ function asExtract(raw: unknown): InboundOrderExtract {
     orderDate: str(parsed.orderDate),
     expectedDelivery: str(parsed.expectedDelivery),
     notes: str(parsed.notes),
+    isPurchaseOrder,
     confidence: num(parsed.confidence),
     lines,
     extractionMeta,
@@ -648,6 +662,27 @@ export async function processInboundMessage(
     if (customer) {
       extract.customerId = customer.id;
       extract.customerName = extract.customerName || customer.name;
+    }
+
+    if (!purchaseOrderAcceptedAfterAi(extract)) {
+      if (msg.channel === 'UPLOAD') {
+        return prisma.inboundOrderMessage.update({
+          where: { id },
+          data: {
+            status: 'FAILED',
+            errorNotes: 'This file does not look like a customer purchase order.',
+            extractJson: extract as unknown as Prisma.InputJsonValue,
+            rawText: msg.rawText ?? text.slice(0, 20_000),
+          },
+        });
+      }
+      await prisma.inboundOrderMessage.delete({ where: { id } });
+      logger.info('Inbound discarded — extraction is not a purchase order', {
+        companyId: msg.companyId,
+        channel: msg.channel,
+        id,
+      });
+      return null;
     }
 
     let actorUserId = opts?.actorUserId;

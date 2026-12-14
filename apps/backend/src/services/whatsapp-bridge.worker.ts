@@ -222,6 +222,12 @@ async function handleIncomingMessage(
 
   if (attachments.length === 0) return;
 
+  const { filterPoInboundAttachments } = await import('./inbound-po-routing');
+  const poAttachments = filterPoInboundAttachments(attachments);
+  if (poAttachments.length === 0) return;
+  attachments.length = 0;
+  attachments.push(...poAttachments);
+
   const phone = remoteJid.replace(/@.*/, '');
   const externalId = msg.key?.id || `wa-${Date.now()}`;
 
@@ -430,10 +436,9 @@ export async function ensureWhatsAppBridgeForCompany(
         try {
           const message = (m.message || {}) as Record<string, unknown>;
           const downloaded = await extractInboundMedia(baileys, sock, m);
-          if (downloaded) {
-            message.__bfMedia = downloaded;
-            m.message = message;
-          }
+          if (!downloaded) return;
+          message.__bfMedia = downloaded;
+          m.message = message;
           await handleIncomingMessage(companyId, m as never, baileys);
         } catch (err) {
           logger.warn('WhatsApp inbound handle failed', { companyId, error: String(err) });
