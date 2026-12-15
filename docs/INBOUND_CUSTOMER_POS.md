@@ -121,6 +121,8 @@ This links the owner’s everyday WhatsApp as a **companion device** (same idea 
 
 **Hybrid pipeline:** WhatsApp, Gmail, and upload only accept **PDF / Excel / document-sized images** (no text-only chats or tiny stickers). Each file is sent to the LLM, which sets **`isPurchaseOrder`** and is the **final judge** — non-POs are discarded (email/WhatsApp) or marked **FAILED** (manual upload). Code heuristics apply only when the model omits `isPurchaseOrder` (legacy JSON).
 
+**Session lifetime:** The bridge stays linked until you tap **Disconnect** in BuildFlow (logout from the server) or remove the device under the phone’s **Linked devices**. Temporary drops (including code **515** right after QR) auto-reconnect without clearing the session. Only a WhatsApp **401 logged out** (phone removed the device) clears creds and asks for QR again.
+
 To unlink: **Disconnect** in Settings (clears the linked session).
 
 ---

@@ -12,7 +12,10 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { ingestInboundMessage } from './inbound-order.service';
-import { shouldForceWhatsAppBridgeReconnect } from './whatsapp-bridge-state';
+import {
+  isWhatsAppManualLogoutDisconnect,
+  shouldForceWhatsAppBridgeReconnect,
+} from './whatsapp-bridge-state';
 
 type BridgeSock = {
   end: (err?: Error) => void;
@@ -29,7 +32,8 @@ const authDirs = new Map<string, string>();
 const intentionalClose = new Set<string>();
 const reconnectTimer = new Map<string, ReturnType<typeof setTimeout>>();
 const bridgeStartInFlight = new Set<string>();
-const MAX_RECONNECT_ATTEMPTS = 10;
+const MAX_RECONNECT_ATTEMPTS = 25;
+const INTENTIONAL_CLOSE_GRACE_MS = 15_000;
 
 function hasPersistedAuth(companyId: string, authState: unknown): boolean {
   if (authState && typeof authState === 'object' && Object.keys(authState as object).length > 0) {
@@ -110,14 +114,12 @@ function scheduleReconnect(companyId: string, delayMs: number) {
         const attempts = Number(s.reconnectAttempts ?? 0) + 1;
         if (attempts > MAX_RECONNECT_ATTEMPTS) {
           await writeSettings(companyId, {
-            status: 'DISCONNECTED',
-            enabled: false,
-            qr: null,
-            phone: null,
-            authState: null,
+            status: 'RECONNECTING',
             reconnectAttempts: 0,
-            lastError: 'Could not restore WhatsApp session — connect again with QR',
+            lastError:
+              'WhatsApp link is taking longer than usual — use Retry connect or wait; your session is still saved.',
           });
+          scheduleReconnect(companyId, 60_000);
           return;
         }
         await writeSettings(companyId, { reconnectAttempts: attempts });
@@ -252,9 +254,15 @@ async function handleIncomingMessage(
   });
 }
 
+function markIntentionalClose(companyId: string) {
+  intentionalClose.add(companyId);
+  setTimeout(() => intentionalClose.delete(companyId), INTENTIONAL_CLOSE_GRACE_MS);
+}
+
 async function endSocket(companyId: string, sock: BridgeSock | undefined, logout = false) {
   if (!sock) return;
-  intentionalClose.add(companyId);
+  markIntentionalClose(companyId);
+  clearReconnectTimer(companyId);
   try {
     if (logout && typeof sock.logout === 'function') {
       await sock.logout().catch(() => undefined);
@@ -267,7 +275,10 @@ async function endSocket(companyId: string, sock: BridgeSock | undefined, logout
   sockets.delete(companyId);
   socketOpen.delete(companyId);
   bridgeStartedAt.delete(companyId);
-  intentionalClose.delete(companyId);
+}
+
+export function hasWhatsAppReconnectScheduled(companyId: string): boolean {
+  return reconnectTimer.has(companyId);
 }
 
 export function whatsAppBridgeSocketOpen(companyId: string): boolean {
@@ -293,6 +304,7 @@ export async function nudgeWhatsAppBridgeIfStale(companyId: string): Promise<voi
     bridgeStartedAtMs: bridgeStartedAt.get(companyId) ?? null,
     connectingSinceMs: Number.isFinite(connectingSinceMs) ? connectingSinceMs! : null,
     nowMs: Date.now(),
+    reconnectPending: hasWhatsAppReconnectScheduled(companyId) || bridgeStartInFlight.has(companyId),
   });
   if (!force) return;
   logger.info('WhatsApp bridge stale — reopening socket', {
@@ -330,13 +342,16 @@ export async function ensureWhatsAppBridgeForCompany(
         bridgeStartedAtMs: started,
         connectingSinceMs: Number.isFinite(connectingSince) ? connectingSince! : null,
         nowMs: Date.now(),
+        reconnectPending:
+          hasWhatsAppReconnectScheduled(companyId) || bridgeStartInFlight.has(companyId),
       });
       if (!stale) return;
     }
+    clearReconnectTimer(companyId);
     await endSocket(companyId, sockets.get(companyId));
   }
 
-  if (bridgeStartInFlight.has(companyId)) return;
+  if (bridgeStartInFlight.has(companyId) && !opts?.force) return;
   bridgeStartInFlight.add(companyId);
 
   try {
@@ -434,7 +449,10 @@ export async function ensureWhatsAppBridgeForCompany(
       if (update.connection === 'close') {
         sockets.delete(companyId);
         socketOpen.set(companyId, false);
-        if (intentionalClose.has(companyId)) return;
+        if (intentionalClose.has(companyId)) {
+          intentionalClose.delete(companyId);
+          return;
+        }
 
         try {
           await saveCreds();
@@ -444,40 +462,27 @@ export async function ensureWhatsAppBridgeForCompany(
         const authState = snapshotAuthFiles(companyId);
         const code = disconnectStatusCode(update.lastDisconnect?.error);
         const Dr = baileys.DisconnectReason;
-        const loggedOut = code === Dr?.loggedOut;
         const restartRequired = code === Dr?.restartRequired; // 515
         const replaced = code === Dr?.connectionReplaced;
-        const forbidden = code === Dr?.forbidden || code === 403;
-        const badSession = code === Dr?.badSession || code === 500;
 
-        if (loggedOut || forbidden || badSession) {
+        if (isWhatsAppManualLogoutDisconnect(code)) {
           clearReconnectTimer(companyId);
           await writeSettings(companyId, {
             status: 'DISCONNECTED',
             qr: null,
             phone: null,
-            lastError: loggedOut
-              ? 'Logged out from WhatsApp — scan QR again'
-              : 'WhatsApp session ended — link again from Settings',
+            lastError: 'Logged out from WhatsApp — scan QR again',
             authState: null,
             enabled: false,
             reconnectAttempts: 0,
+            connectingSince: null,
           });
           return;
         }
 
+        const delayMs = restartRequired ? 750 : replaced ? 4_000 : 3_000;
         if (replaced) {
-          clearReconnectTimer(companyId);
-          await writeSettings(companyId, {
-            status: 'DISCONNECTED',
-            qr: null,
-            phone: null,
-            lastError: 'Linked device removed or session replaced — connect again',
-            authState: null,
-            enabled: false,
-            reconnectAttempts: 0,
-          });
-          return;
+          logger.warn('WhatsApp connection replaced — single reconnect', { companyId, code });
         }
 
         // 515 after QR pair is normal — phone already shows the device as linked.
@@ -487,10 +492,12 @@ export async function ensureWhatsAppBridgeForCompany(
           connectingSince: new Date().toISOString(),
           lastError: restartRequired
             ? null
-            : `Temporary disconnect (${code ?? 'unknown'}) — reconnecting…`,
+            : replaced
+              ? null
+              : `Temporary disconnect (${code ?? 'unknown'}) — reconnecting…`,
           authState,
         });
-        scheduleReconnect(companyId, restartRequired ? 250 : 3_000);
+        scheduleReconnect(companyId, delayMs);
       }
     })();
   });
@@ -527,9 +534,8 @@ export async function ensureWhatsAppBridgeForCompany(
 
 export async function disconnectWhatsAppBridgeForCompany(companyId: string): Promise<void> {
   clearReconnectTimer(companyId);
-  intentionalClose.add(companyId);
+  markIntentionalClose(companyId);
   await endSocket(companyId, sockets.get(companyId), true);
-  intentionalClose.delete(companyId);
   sockets.delete(companyId);
   socketOpen.delete(companyId);
   bridgeStartedAt.delete(companyId);

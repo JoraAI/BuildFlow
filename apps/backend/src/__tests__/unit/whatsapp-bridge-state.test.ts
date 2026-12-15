@@ -1,4 +1,5 @@
 import {
+  isWhatsAppManualLogoutDisconnect,
   normalizeWhatsAppBridgeStatus,
   shouldForceWhatsAppBridgeReconnect,
 } from '../../services/whatsapp-bridge-state';
@@ -6,10 +7,22 @@ import {
 describe('whatsapp-bridge-state', () => {
   const now = Date.parse('2026-01-01T12:00:00.000Z');
 
-  it('forces reconnect when paired creds exist but server has no socket', () => {
+  it('forces reconnect only after stale window when pairing creds exist mid-reconnect', () => {
     expect(
       shouldForceWhatsAppBridgeReconnect({
-        status: 'CONNECTING',
+        status: 'RECONNECTING',
+        enabled: true,
+        hasAuth: true,
+        hasSocket: false,
+        socketOpen: false,
+        bridgeStartedAtMs: null,
+        connectingSinceMs: now - 5_000,
+        nowMs: now,
+      }),
+    ).toBe(false);
+    expect(
+      shouldForceWhatsAppBridgeReconnect({
+        status: 'RECONNECTING',
         enabled: true,
         hasAuth: true,
         hasSocket: false,
@@ -19,6 +32,22 @@ describe('whatsapp-bridge-state', () => {
         nowMs: now,
       }),
     ).toBe(true);
+  });
+
+  it('does not force while a scheduled reconnect is pending', () => {
+    expect(
+      shouldForceWhatsAppBridgeReconnect({
+        status: 'CONNECTED',
+        enabled: true,
+        hasAuth: true,
+        hasSocket: false,
+        socketOpen: false,
+        bridgeStartedAtMs: null,
+        connectingSinceMs: null,
+        nowMs: now,
+        reconnectPending: true,
+      }),
+    ).toBe(false);
   });
 
   it('does not force when socket is open', () => {
@@ -36,7 +65,7 @@ describe('whatsapp-bridge-state', () => {
     ).toBe(false);
   });
 
-  it('forces CONNECTED in DB without open socket (post-restart)', () => {
+  it('forces CONNECTED in DB without socket (post-restart)', () => {
     expect(
       shouldForceWhatsAppBridgeReconnect({
         status: 'CONNECTED',
@@ -55,5 +84,11 @@ describe('whatsapp-bridge-state', () => {
     expect(
       normalizeWhatsAppBridgeStatus({ status: 'CONNECTING', hasAuth: true }),
     ).toBe('RECONNECTING');
+  });
+
+  it('treats only 401 as manual logout', () => {
+    expect(isWhatsAppManualLogoutDisconnect(401)).toBe(true);
+    expect(isWhatsAppManualLogoutDisconnect(440)).toBe(false);
+    expect(isWhatsAppManualLogoutDisconnect(403)).toBe(false);
   });
 });

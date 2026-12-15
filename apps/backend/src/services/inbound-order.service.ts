@@ -1142,8 +1142,8 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     Object.keys(authState as object).length > 0;
   const { normalizeWhatsAppBridgeStatus } = await import('./whatsapp-bridge-state');
   status = normalizeWhatsAppBridgeStatus({ status, hasAuth: Boolean(hasAuth) });
-  // Re-open socket when DB says linked but this server has no live connection (common after Render restart).
-  if (sessionActive) {
+  // Re-open only when the socket is actually missing/stale — never compete with an in-flight 515 reconnect.
+  if (sessionActive && status !== 'QR') {
     const { nudgeWhatsAppBridgeIfStale } = await import('./whatsapp-bridge.worker');
     void nudgeWhatsAppBridgeIfStale(companyId).catch(() => undefined);
   }
