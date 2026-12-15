@@ -12,6 +12,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { ingestInboundMessage } from './inbound-order.service';
+import { shouldForceWhatsAppBridgeReconnect } from './whatsapp-bridge-state';
 
 type BridgeSock = {
   end: (err?: Error) => void;
@@ -21,10 +22,13 @@ type BridgeSock = {
 };
 
 const sockets = new Map<string, BridgeSock>();
+const socketOpen = new Map<string, boolean>();
+const bridgeStartedAt = new Map<string, number>();
 const authDirs = new Map<string, string>();
 /** Skip auto-reconnect when we intentionally tear down a socket. */
 const intentionalClose = new Set<string>();
 const reconnectTimer = new Map<string, ReturnType<typeof setTimeout>>();
+const bridgeStartInFlight = new Set<string>();
 const MAX_RECONNECT_ATTEMPTS = 10;
 
 function hasPersistedAuth(companyId: string, authState: unknown): boolean {
@@ -261,7 +265,43 @@ async function endSocket(companyId: string, sock: BridgeSock | undefined, logout
     /* ignore */
   }
   sockets.delete(companyId);
+  socketOpen.delete(companyId);
+  bridgeStartedAt.delete(companyId);
   intentionalClose.delete(companyId);
+}
+
+export function whatsAppBridgeSocketOpen(companyId: string): boolean {
+  return sockets.has(companyId) && socketOpen.get(companyId) === true;
+}
+
+export async function nudgeWhatsAppBridgeIfStale(companyId: string): Promise<void> {
+  const s = await readSettings(companyId);
+  const authState = s.authState;
+  const hasAuth =
+    Boolean(authState) &&
+    typeof authState === 'object' &&
+    Object.keys(authState as object).length > 0;
+  const status = (s.status as string) || 'DISCONNECTED';
+  const connectingSinceMs =
+    typeof s.connectingSince === 'string' ? Date.parse(s.connectingSince) : null;
+  const force = shouldForceWhatsAppBridgeReconnect({
+    status,
+    enabled: s.enabled as boolean | undefined,
+    hasAuth,
+    hasSocket: sockets.has(companyId),
+    socketOpen: whatsAppBridgeSocketOpen(companyId),
+    bridgeStartedAtMs: bridgeStartedAt.get(companyId) ?? null,
+    connectingSinceMs: Number.isFinite(connectingSinceMs) ? connectingSinceMs! : null,
+    nowMs: Date.now(),
+  });
+  if (!force) return;
+  logger.info('WhatsApp bridge stale — reopening socket', {
+    companyId,
+    status,
+    hasSocket: sockets.has(companyId),
+    socketOpen: whatsAppBridgeSocketOpen(companyId),
+  });
+  await ensureWhatsAppBridgeForCompany(companyId, { force: true });
 }
 
 export async function ensureWhatsAppBridgeForCompany(
@@ -271,11 +311,35 @@ export async function ensureWhatsAppBridgeForCompany(
   const settingsBefore = await readSettings(companyId);
   if (settingsBefore.enabled === false) return;
 
+  if (bridgeStartInFlight.has(companyId) && !opts?.force) return;
+
   if (sockets.has(companyId)) {
-    if (!opts?.force) return;
+    if (!opts?.force && whatsAppBridgeSocketOpen(companyId)) return;
+    if (!opts?.force) {
+      const started = bridgeStartedAt.get(companyId) ?? Date.now();
+      const connectingSince =
+        typeof settingsBefore.connectingSince === 'string'
+          ? Date.parse(settingsBefore.connectingSince)
+          : null;
+      const stale = shouldForceWhatsAppBridgeReconnect({
+        status: (settingsBefore.status as string) || 'DISCONNECTED',
+        enabled: settingsBefore.enabled as boolean | undefined,
+        hasAuth: hasPersistedAuth(companyId, settingsBefore.authState),
+        hasSocket: true,
+        socketOpen: false,
+        bridgeStartedAtMs: started,
+        connectingSinceMs: Number.isFinite(connectingSince) ? connectingSince! : null,
+        nowMs: Date.now(),
+      });
+      if (!stale) return;
+    }
     await endSocket(companyId, sockets.get(companyId));
   }
 
+  if (bridgeStartInFlight.has(companyId)) return;
+  bridgeStartInFlight.add(companyId);
+
+  try {
   let baileys: typeof import('@whiskeysockets/baileys');
   try {
     baileys = await import('@whiskeysockets/baileys');
@@ -293,6 +357,7 @@ export async function ensureWhatsAppBridgeForCompany(
 
   const { state, saveCreds } = await baileys.useMultiFileAuthState(authDirFor(companyId));
   const credsRegistered = Boolean(state.creds?.registered);
+  const paired = credsRegistered || hasPersistedAuth(companyId, settings.authState);
   const latest = await baileys.fetchLatestBaileysVersion().catch(() => null);
   const waVersion: [number, number, number] = latest?.version ?? [2, 3000, 1015901307];
 
@@ -306,9 +371,13 @@ export async function ensureWhatsAppBridgeForCompany(
   }) as unknown as BridgeSock & WaMediaSock;
 
   sockets.set(companyId, sock);
+  socketOpen.set(companyId, false);
+  bridgeStartedAt.set(companyId, Date.now());
+  const connectingSince = new Date().toISOString();
   await writeSettings(companyId, {
-    status: credsRegistered || hasPersistedAuth(companyId, settings.authState) ? 'CONNECTING' : 'QR',
-    ...(credsRegistered || hasPersistedAuth(companyId, settings.authState) ? { qr: null } : {}),
+    status: paired ? 'RECONNECTING' : 'QR',
+    ...(paired ? { qr: null } : {}),
+    connectingSince,
     lastError: null,
   });
 
@@ -340,12 +409,14 @@ export async function ensureWhatsAppBridgeForCompany(
         await writeSettings(companyId, {
           status: 'RECONNECTING',
           qr: null,
+          connectingSince: new Date().toISOString(),
           lastError: null,
           authState: snapshotAuthFiles(companyId),
         });
       }
       if (update.connection === 'open') {
         clearReconnectTimer(companyId);
+        socketOpen.set(companyId, true);
         const phone = sock.user?.id?.replace(/:.*/, '').replace(/@.*/, '') || null;
         await saveCreds();
         await writeSettings(companyId, {
@@ -355,12 +426,14 @@ export async function ensureWhatsAppBridgeForCompany(
           lastSyncAt: new Date().toISOString(),
           lastError: null,
           reconnectAttempts: 0,
+          connectingSince: null,
           authState: snapshotAuthFiles(companyId),
         });
         logger.info('WhatsApp bridge connected', { companyId, phone });
       }
       if (update.connection === 'close') {
         sockets.delete(companyId);
+        socketOpen.set(companyId, false);
         if (intentionalClose.has(companyId)) return;
 
         try {
@@ -411,6 +484,7 @@ export async function ensureWhatsAppBridgeForCompany(
         await writeSettings(companyId, {
           status: 'RECONNECTING',
           qr: null,
+          connectingSince: new Date().toISOString(),
           lastError: restartRequired
             ? null
             : `Temporary disconnect (${code ?? 'unknown'}) — reconnecting…`,
@@ -446,6 +520,9 @@ export async function ensureWhatsAppBridgeForCompany(
       })();
     }
   });
+  } finally {
+    bridgeStartInFlight.delete(companyId);
+  }
 }
 
 export async function disconnectWhatsAppBridgeForCompany(companyId: string): Promise<void> {
@@ -454,6 +531,8 @@ export async function disconnectWhatsAppBridgeForCompany(companyId: string): Pro
   await endSocket(companyId, sockets.get(companyId), true);
   intentionalClose.delete(companyId);
   sockets.delete(companyId);
+  socketOpen.delete(companyId);
+  bridgeStartedAt.delete(companyId);
   const dir = authDirs.get(companyId) ?? authDirFor(companyId);
   if (dir && fs.existsSync(dir)) {
     try {

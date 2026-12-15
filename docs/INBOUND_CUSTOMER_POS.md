@@ -163,6 +163,7 @@ On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; whi
 | Gmail never ingests | Worker not running; no PO file attached — send **PDF / image / Excel**; text-only mail is skipped |
 | WhatsApp message received but no PO inbox row | Send the PO as **PDF / Excel / image** (document or clear photo); stickers, voice notes, and text-only chats are ignored. |
 | WhatsApp stuck on QR / DISCONNECTED | Rescan; phone online; avoid linking too many devices; session cleared after Disconnect |
+| Phone shows linked device but Settings stays **CONNECTING** / **RECONNECTING** | Phone “Linked devices” only means creds exist — the **Render server** must hold an open socket (**CONNECTED**). After deploy/restart the API reopens automatically; wait ~30s or tap **Retry connect**. If it never reaches **CONNECTED**, Disconnect in Settings and on the phone, then scan QR again. |
 | Status RECONNECTING / old “Disconnected (515)” after scan | **Normal.** After QR pair WhatsApp forces a socket restart (code 515). Phone already shows the device as linked; BuildFlow must reopen the session — wait for **CONNECTED**. Use **Retry connect** if it stays stuck; if still failing, Disconnect on phone + in Settings and scan again |
 | Lines unmatched | Map in the split mapper, or confirm to **add to stock master** for that line |
 | Confirm blocked | Every kept line needs a catalog `resourceId` (map, create master, or drop the line) |

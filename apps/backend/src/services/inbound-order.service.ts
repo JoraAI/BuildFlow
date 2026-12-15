@@ -1140,13 +1140,12 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     authState &&
     typeof authState === 'object' &&
     Object.keys(authState as object).length > 0;
-  if (status === 'QR' && hasAuth) {
-    status = 'RECONNECTING';
-  }
-  // Resume post-scan reconnect only — do not respawn QR pairing on every status poll.
-  if (sessionActive && ['RECONNECTING', 'CONNECTING'].includes(status)) {
-    const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
-    void ensureWhatsAppBridgeForCompany(companyId).catch(() => undefined);
+  const { normalizeWhatsAppBridgeStatus } = await import('./whatsapp-bridge-state');
+  status = normalizeWhatsAppBridgeStatus({ status, hasAuth: Boolean(hasAuth) });
+  // Re-open socket when DB says linked but this server has no live connection (common after Render restart).
+  if (sessionActive) {
+    const { nudgeWhatsAppBridgeIfStale } = await import('./whatsapp-bridge.worker');
+    void nudgeWhatsAppBridgeIfStale(companyId).catch(() => undefined);
   }
   const storedQr = (s.qr as string) || null;
   const qr =
