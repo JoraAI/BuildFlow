@@ -5,23 +5,26 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import type { MailroomPoCard, MailroomStagingRide } from '@/services/inbound-orders.queries';
+import { Card } from '@/components/ui';
+import type { MailroomBoard, MailroomPoCard, MailroomStagingRide } from '@/services/inbound-orders.queries';
 import { rideDisplayName } from '@/utils/ride-display';
+import {
+  PO_QUEUE_LANES,
+  groupPoQueueByLane,
+  type PoQueueLaneId,
+} from '@/components/inventory/mailroom-queue-lanes';
 import {
   PoMailroomDragGrip,
   PoMailroomLineRow,
-  PoMailroomPoCardActions,
   PoMailroomPoCardHeader,
   mailroomCardShadowStyle,
   mailroomPoSlaBorder,
   poLabelFromCard,
 } from '@/components/inventory/PoMailroomPoCard';
 
-export const MAILROOM_PO_QUEUE_ID = 'po-queue';
+export const MAILROOM_PO_QUEUE_ID = 'po-queue-on-track';
 export const MAILROOM_DISPATCH_NEW_ID = 'dispatch-new';
 export const MAILROOM_RIDE_DROP_PREFIX = 'dispatch-ride-';
-
-/** @deprecated use MAILROOM_DISPATCH_NEW_ID or ride-specific ids */
 export const MAILROOM_DISPATCH_DROP_ID = 'dispatch-staging';
 
 export function poDraggableId(salesOrderId: string): string {
@@ -66,6 +69,22 @@ export function isMailroomDispatchDroppable(droppableId: string): boolean {
   );
 }
 
+type FlatDrag =
+  | { kind: 'po'; card: MailroomPoCard; id: string }
+  | { kind: 'line'; card: MailroomPoCard; line: MailroomPoCard['lines'][number]; id: string };
+
+function buildLaneDraggables(cards: MailroomPoCard[], expandedIds: Set<string>): FlatDrag[] {
+  const items: FlatDrag[] = [];
+  for (const card of cards) {
+    items.push({ kind: 'po', card, id: poDraggableId(card.salesOrderId) });
+    if (!expandedIds.has(card.salesOrderId)) continue;
+    for (const line of card.lines) {
+      items.push({ kind: 'line', card, line, id: lineDraggableId(line.salesOrderLineId) });
+    }
+  }
+  return items;
+}
+
 const dropCardBase = 'rounded-2xl border-2 p-4 mb-3 transition-colors';
 const dropCardIdle = 'border-border bg-card';
 const dropCardActive = 'border-primary bg-primary/5 shadow-md';
@@ -101,31 +120,160 @@ function StagingRideDropCard({
   );
 }
 
-type CardActions = {
-  onMoveDispatch: (card: MailroomPoCard) => void;
-  onEditShipBy: (card: MailroomPoCard) => void;
-  onUploadInvoice: (card: MailroomPoCard) => void;
-  onPlanLine: (card: MailroomPoCard, lineId: string) => void;
-};
+function PoLaneColumn({
+  laneId,
+  title,
+  subtitle,
+  borderClass,
+  headerClass,
+  droppableId,
+  cards,
+  flatDraggables,
+  expandedIds,
+  onToggleExpand,
+  row,
+}: {
+  laneId: PoQueueLaneId;
+  title: string;
+  subtitle: string;
+  borderClass: string;
+  headerClass: string;
+  droppableId: string;
+  cards: MailroomPoCard[];
+  flatDraggables: FlatDrag[];
+  expandedIds: Set<string>;
+  onToggleExpand: (salesOrderId: string) => void;
+  row: boolean;
+}) {
+  return (
+    <View
+      className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[200px] ${borderClass}`}
+      style={mailroomCardShadowStyle()}
+    >
+      <View className={`px-3 py-2 border-b border-border/60 ${headerClass}`}>
+        <Text className="text-xs font-bold text-text uppercase tracking-wide">{title}</Text>
+        <Text className="text-[10px] text-muted">{subtitle}</Text>
+        <Text className="text-[10px] font-semibold text-muted mt-0.5">{cards.length} PO(s)</Text>
+      </View>
+      <Droppable droppableId={droppableId}>
+        {(provided) => (
+          <div
+            ref={provided.innerRef}
+            {...provided.droppableProps}
+            className="p-2 min-h-[80px]"
+            style={{ maxHeight: row ? 'min(52vh, 480px)' : undefined, overflowY: 'auto' }}
+          >
+            {cards.length === 0 ? (
+              <Text className="text-[11px] text-muted text-center py-4 px-2">No POs in this lane</Text>
+            ) : null}
+            {cards.map((card) => {
+              const expanded = expandedIds.has(card.salesOrderId);
+              const sla = mailroomPoSlaBorder(card.sla);
+              const itemsForCard = flatDraggables.filter(
+                (x) =>
+                  x.card.salesOrderId === card.salesOrderId &&
+                  (x.kind === 'po' || (x.kind === 'line' && expanded)),
+              );
+              return (
+                <div
+                  key={card.salesOrderId}
+                  className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}
+                >
+                  {itemsForCard.map((item) => {
+                    const index = flatDraggables.indexOf(item);
+                    if (item.kind === 'po') {
+                      return (
+                        <Draggable key={item.id} draggableId={item.id} index={index}>
+                          {(dragProvided, dragSnapshot) => (
+                            <div
+                              ref={dragProvided.innerRef}
+                              {...dragProvided.draggableProps}
+                              style={{
+                                ...(dragProvided.draggableProps.style as React.CSSProperties),
+                                opacity: dragSnapshot.isDragging ? 0.95 : 1,
+                              }}
+                            >
+                              <PoMailroomPoCardHeader
+                                card={card}
+                                expanded={expanded}
+                                onToggleExpand={() => onToggleExpand(card.salesOrderId)}
+                                leading={
+                                  <PoMailroomDragGrip
+                                    dragHandleProps={dragProvided.dragHandleProps ?? undefined}
+                                    label={`Drag PO ${poLabelFromCard(card)}`}
+                                  />
+                                }
+                              />
+                            </div>
+                          )}
+                        </Draggable>
+                      );
+                    }
+                    const { line } = item;
+                    return (
+                      <Draggable key={item.id} draggableId={item.id} index={index}>
+                        {(dragProvided, dragSnapshot) => (
+                          <div
+                            ref={dragProvided.innerRef}
+                            {...dragProvided.draggableProps}
+                            style={{
+                              ...(dragProvided.draggableProps.style as React.CSSProperties),
+                              opacity: dragSnapshot.isDragging ? 0.92 : 1,
+                            }}
+                          >
+                            <PoMailroomLineRow
+                              line={line}
+                              nested
+                              dragHandle={
+                                <PoMailroomDragGrip
+                                  compact
+                                  dragHandleProps={dragProvided.dragHandleProps ?? undefined}
+                                  label={`Drag line ${line.itemName}`}
+                                />
+                              }
+                            />
+                          </div>
+                        )}
+                      </Draggable>
+                    );
+                  })}
+                  {expanded ? (
+                    <Text className="text-[10px] text-muted px-3 py-2 border-t border-border/40">
+                      Drag onto a ride card →
+                    </Text>
+                  ) : null}
+                </div>
+              );
+            })}
+            {provided.placeholder}
+          </div>
+        )}
+      </Droppable>
+    </View>
+  );
+}
 
 export function PoMailroomBoardWebDnD({
   poQueue,
   stagingRides,
+  needsReview,
+  onReviewPo,
   onDragEnd,
   emptyQueue,
   layout,
   onRefresh,
-  cardActions,
 }: {
   poQueue: MailroomPoCard[];
   stagingRides: MailroomStagingRide[];
+  needsReview: MailroomBoard['needsReview'];
+  onReviewPo: (inboundId: string) => void;
   onDragEnd?: (result: DropResult) => void;
   emptyQueue: React.ReactNode;
   layout: 'row' | 'column';
   onRefresh?: () => void;
-  cardActions: CardActions;
 }) {
   const row = layout === 'row';
+  const grouped = useMemo(() => groupPoQueueByLane(poQueue), [poQueue]);
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
     const first = poQueue[0]?.salesOrderId;
@@ -141,34 +289,22 @@ export function PoMailroomBoardWebDnD({
     });
   }, []);
 
-  const flatDraggables = useMemo(() => {
-    const items: Array<
-      | { kind: 'po'; card: MailroomPoCard; id: string }
-      | { kind: 'line'; card: MailroomPoCard; line: MailroomPoCard['lines'][number]; id: string }
-    > = [];
-    for (const card of poQueue) {
-      items.push({ kind: 'po', card, id: poDraggableId(card.salesOrderId) });
-      if (!expandedIds.has(card.salesOrderId)) continue;
-      for (const line of card.lines) {
-        items.push({
-          kind: 'line',
-          card,
-          line,
-          id: lineDraggableId(line.salesOrderLineId),
-        });
-      }
+  const laneDraggables = useMemo(() => {
+    const map = {} as Record<PoQueueLaneId, FlatDrag[]>;
+    for (const lane of PO_QUEUE_LANES) {
+      map[lane.lane] = buildLaneDraggables(grouped[lane.lane], expandedIds);
     }
-    return items;
-  }, [poQueue, expandedIds]);
+    return map;
+  }, [grouped, expandedIds]);
 
   return (
     <DragDropContext onDragEnd={(result) => onDragEnd?.(result)}>
       <View className="flex-1 min-h-0">
         <View className="mb-3 flex-row items-start justify-between gap-2">
           <View className="flex-1 min-w-0">
-            <Text className="text-base font-bold text-text">Open PO cards</Text>
+            <Text className="text-base font-bold text-text">Drag POs to dispatch</Text>
             <Text className="text-xs text-muted mt-1 leading-4">
-              Tap a card to see items. Drag the PO header or a line onto a ride card on the right.
+              Expand a PO to see lines. Drag from the handle onto a ride card — no buttons needed.
             </Text>
           </View>
           {onRefresh ? (
@@ -182,114 +318,55 @@ export function PoMailroomBoardWebDnD({
           ) : null}
         </View>
 
-        <View className={`flex-1 min-h-0 gap-4 ${row ? 'flex-row' : 'flex-col'}`}>
-          <View className={row ? 'flex-1 min-w-0' : 'w-full'}>
-            <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
-              PO queue ({poQueue.length})
-            </Text>
-            <Droppable droppableId={MAILROOM_PO_QUEUE_ID}>
-              {(provided) => (
-                <div
-                  className="overflow-y-auto pb-2 px-0.5"
-                  style={{ maxHeight: row ? 'min(62vh, 520px)' : undefined, minHeight: row ? 120 : 80 }}
-                  ref={provided.innerRef}
-                  {...provided.droppableProps}
-                >
-                  {poQueue.length === 0 ? emptyQueue : null}
-                  {poQueue.map((card) => {
-                    const expanded = expandedIds.has(card.salesOrderId);
-                    const sla = mailroomPoSlaBorder(card.sla);
-                    const shellStyle = mailroomCardShadowStyle();
-                    const itemsForCard = flatDraggables.filter(
-                      (x) =>
-                        x.card.salesOrderId === card.salesOrderId &&
-                        (x.kind === 'po' || (x.kind === 'line' && expanded)),
-                    );
+        {needsReview.length > 0 ? (
+          <View
+            className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/5 p-3 mb-4"
+            style={mailroomCardShadowStyle()}
+          >
+            <Text className="text-xs font-bold text-text mb-2">Awaiting catalog check</Text>
+            <View className="flex-row flex-wrap gap-2">
+              {needsReview.map((r) => (
+                <Pressable key={r.id} onPress={() => onReviewPo(r.id)}>
+                  <Card className="p-3 min-w-[160px] border border-amber-500/40">
+                    <Text className="text-xs font-semibold text-text" numberOfLines={2}>
+                      {r.subject || r.fromPhone || r.fromAddress || 'PO'}
+                    </Text>
+                    <Text className="text-[10px] text-muted mt-1">{r.status}</Text>
+                  </Card>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
 
-                    return (
-                      <div
-                        key={card.salesOrderId}
-                        className={`rounded-2xl border-2 bg-card overflow-hidden mb-4 ${sla}`}
-                        style={shellStyle as React.CSSProperties}
-                      >
-                        {itemsForCard.map((item) => {
-                            const index = flatDraggables.indexOf(item);
-                            if (item.kind === 'po') {
-                              return (
-                                <Draggable key={item.id} draggableId={item.id} index={index}>
-                                  {(dragProvided, dragSnapshot) => (
-                                    <div
-                                      ref={dragProvided.innerRef}
-                                      {...dragProvided.draggableProps}
-                                      style={{
-                                        ...(dragProvided.draggableProps.style as React.CSSProperties),
-                                        opacity: dragSnapshot.isDragging ? 0.95 : 1,
-                                      }}
-                                    >
-                                      <PoMailroomPoCardHeader
-                                        card={card}
-                                        expanded={expanded}
-                                        onToggleExpand={() => toggleExpand(card.salesOrderId)}
-                                        leading={
-                                          <PoMailroomDragGrip
-                                            dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                                            label={`Drag PO ${poLabelFromCard(card)}`}
-                                          />
-                                        }
-                                      />
-                                    </div>
-                                  )}
-                                </Draggable>
-                              );
-                            }
-                            const { line } = item;
-                            return (
-                              <Draggable key={item.id} draggableId={item.id} index={index}>
-                                {(dragProvided, dragSnapshot) => (
-                                  <div
-                                    ref={dragProvided.innerRef}
-                                    {...dragProvided.draggableProps}
-                                    style={{
-                                      ...(dragProvided.draggableProps.style as React.CSSProperties),
-                                      opacity: dragSnapshot.isDragging ? 0.92 : 1,
-                                    }}
-                                  >
-                                    <PoMailroomLineRow
-                                      line={line}
-                                      nested
-                                      dragHandle={
-                                        <PoMailroomDragGrip
-                                          compact
-                                          dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                                          label={`Drag line ${line.itemName}`}
-                                        />
-                                      }
-                                      onPlanLine={() =>
-                                        cardActions.onPlanLine(card, line.salesOrderLineId)
-                                      }
-                                    />
-                                  </div>
-                                )}
-                              </Draggable>
-                            );
-                          })}
-                        {expanded ? (
-                          <PoMailroomPoCardActions
-                            onMoveDispatch={() => cardActions.onMoveDispatch(card)}
-                            onEditShipBy={() => cardActions.onEditShipBy(card)}
-                            onUploadInvoice={() => cardActions.onUploadInvoice(card)}
-                          />
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                  {provided.placeholder}
-                </div>
-              )}
-            </Droppable>
+        {poQueue.length === 0 ? emptyQueue : null}
+
+        <View className={`flex-1 min-h-0 gap-3 ${row ? 'flex-row' : 'flex-col'}`}>
+          <View className={row ? 'flex-[1.4] min-w-0' : 'w-full'}>
+            <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
+              PO queue by status
+            </Text>
+            <View className={row ? 'flex-row gap-2 items-start' : 'gap-0'}>
+              {PO_QUEUE_LANES.map((lane) => (
+                <PoLaneColumn
+                  key={lane.lane}
+                  laneId={lane.lane}
+                  title={lane.title}
+                  subtitle={lane.subtitle}
+                  borderClass={lane.borderClass}
+                  headerClass={lane.headerClass}
+                  droppableId={lane.droppableId}
+                  cards={grouped[lane.lane]}
+                  flatDraggables={laneDraggables[lane.lane]}
+                  expandedIds={expandedIds}
+                  onToggleExpand={toggleExpand}
+                  row={row}
+                />
+              ))}
+            </View>
           </View>
 
-          <View className={row ? 'flex-1 min-w-0' : 'w-full'}>
+          <View className={row ? 'flex-1 min-w-[260px]' : 'w-full'}>
             <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
               Plan dispatch
             </Text>
@@ -310,7 +387,7 @@ export function PoMailroomBoardWebDnD({
                       <Text className="text-sm font-bold text-text">New ride</Text>
                     </View>
                     <Text className="text-xs text-muted">
-                      {snapshot.isDraggingOver ? 'Release to open dispatch…' : 'Drop a PO or line here'}
+                      {snapshot.isDraggingOver ? 'Release to open dispatch…' : 'Drop here'}
                     </Text>
                     {provided.placeholder}
                   </div>

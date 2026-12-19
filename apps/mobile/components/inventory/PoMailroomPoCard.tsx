@@ -4,7 +4,7 @@
 import React from 'react';
 import { View, Text, Pressable, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Badge, Button } from '@/components/ui';
+import { Badge } from '@/components/ui';
 import type { MailroomBoardLine, MailroomPoCard } from '@/services/inbound-orders.queries';
 import { inboundChannelLabel } from '@/utils/inbound-po-labels';
 
@@ -34,12 +34,11 @@ export function mailroomCardShadowStyle(): object | undefined {
 
 type LineRowProps = {
   line: MailroomBoardLine;
-  onPlanLine?: () => void;
   dragHandle?: React.ReactNode;
   nested?: boolean;
 };
 
-export function PoMailroomLineRow({ line, onPlanLine, dragHandle, nested }: LineRowProps) {
+export function PoMailroomLineRow({ line, dragHandle, nested }: LineRowProps) {
   const lineSla = slaBadge(line.sla);
   return (
     <View
@@ -64,9 +63,6 @@ export function PoMailroomLineRow({ line, onPlanLine, dragHandle, nested }: Line
           <Text className="text-[10px] text-muted">· ship {line.shipBy}</Text>
         </View>
       </View>
-      {onPlanLine ? (
-        <Button label="Plan" size="sm" variant="secondary" onPress={onPlanLine} />
-      ) : null}
     </View>
   );
 }
@@ -113,27 +109,9 @@ export function PoMailroomPoCardHeader({
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={22} color="#64748b" />
         </View>
         {!expanded ? (
-          <Text className="text-[11px] text-primary font-semibold mt-2">Tap to view items in this PO</Text>
+          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag handle to dispatch</Text>
         ) : null}
       </Pressable>
-    </View>
-  );
-}
-
-export function PoMailroomPoCardActions({
-  onMoveDispatch,
-  onEditShipBy,
-  onUploadInvoice,
-}: {
-  onMoveDispatch: () => void;
-  onEditShipBy: () => void;
-  onUploadInvoice: () => void;
-}) {
-  return (
-    <View className="flex-row flex-wrap gap-2 p-3 border-t border-border/60 bg-surface/50">
-      <Button label="Move all to dispatch" size="sm" variant="accent" onPress={onMoveDispatch} />
-      <Button label="Edit ship-by" size="sm" variant="secondary" onPress={onEditShipBy} />
-      <Button label="Upload invoice" size="sm" variant="secondary" onPress={onUploadInvoice} />
     </View>
   );
 }
@@ -142,26 +120,20 @@ type PoCardProps = {
   card: MailroomPoCard;
   expanded: boolean;
   onToggleExpand: () => void;
-  onMoveDispatch: () => void;
-  onEditShipBy: () => void;
-  onUploadInvoice: () => void;
-  onPlanLine: (line: MailroomBoardLine) => void;
   poDragHandle?: React.ReactNode;
+  renderLine?: (line: MailroomBoardLine) => React.ReactNode;
 };
 
 export function PoMailroomPoCard({
   card,
   expanded,
   onToggleExpand,
-  onMoveDispatch,
-  onEditShipBy,
-  onUploadInvoice,
-  onPlanLine,
   poDragHandle,
+  renderLine,
 }: PoCardProps) {
   return (
     <View
-      className={`rounded-2xl border-2 bg-card overflow-hidden mb-4 ${mailroomPoSlaBorder(card.sla)}`}
+      className={`rounded-2xl border-2 bg-card overflow-hidden mb-3 ${mailroomPoSlaBorder(card.sla)}`}
       style={mailroomCardShadowStyle()}
     >
       <PoMailroomPoCardHeader
@@ -175,19 +147,16 @@ export function PoMailroomPoCard({
           <Text className="text-[10px] font-semibold text-muted uppercase tracking-wide px-3 pt-2 pb-1">
             Items on this PO
           </Text>
-          {card.lines.map((line) => (
-            <PoMailroomLineRow
-              key={line.salesOrderLineId}
-              line={line}
-              nested
-              onPlanLine={() => onPlanLine(line)}
-            />
-          ))}
-          <PoMailroomPoCardActions
-            onMoveDispatch={onMoveDispatch}
-            onEditShipBy={onEditShipBy}
-            onUploadInvoice={onUploadInvoice}
-          />
+          {card.lines.map((line) =>
+            renderLine ? (
+              <React.Fragment key={line.salesOrderLineId}>{renderLine(line)}</React.Fragment>
+            ) : (
+              <PoMailroomLineRow key={line.salesOrderLineId} line={line} nested />
+            ),
+          )}
+          <Text className="text-[10px] text-muted px-3 py-2 border-t border-border/50">
+            Drag the PO or a line onto a ride card on the right
+          </Text>
         </View>
       ) : null}
     </View>
@@ -198,22 +167,40 @@ export function PoMailroomDragGrip({
   dragHandleProps,
   label,
   compact,
+  onLongPress,
 }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dragHandleProps?: any;
   label: string;
   compact?: boolean;
+  onLongPress?: () => void;
 }) {
-  if (Platform.OS !== 'web') return null;
+  const icon = <Ionicons name="reorder-three-outline" size={22} color="#64748b" />;
+
+  if (Platform.OS === 'web') {
+    return (
+      <View
+        {...dragHandleProps}
+        className={`px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab ${
+          compact ? 'py-2' : 'min-h-[72px]'
+        }`}
+        accessibilityLabel={label}
+      >
+        {icon}
+      </View>
+    );
+  }
+
   return (
-    <View
-      {...dragHandleProps}
-      className={`px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab ${
+    <Pressable
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      className={`px-2.5 justify-center border-r border-border/60 bg-surface/60 ${
         compact ? 'py-2' : 'min-h-[72px]'
       }`}
-      accessibilityLabel={label}
+      accessibilityLabel={`${label}. Long-press to plan dispatch`}
     >
-      <Ionicons name="reorder-three-outline" size={22} color="#64748b" />
-    </View>
+      {icon}
+    </Pressable>
   );
 }

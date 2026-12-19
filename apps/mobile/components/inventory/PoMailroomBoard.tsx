@@ -5,26 +5,32 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Pressable, Platform, RefreshControl } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
-import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
-import { Card, Button, LoadingSkeleton, BusyOverlay, useBusy } from '@/components/ui';
+import { Card, Button, LoadingSkeleton } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useMailroomBoard,
-  useUploadExternalInvoice,
+  type MailroomBoard,
   type MailroomPoCard,
   type MailroomStagingRide,
   type MailroomBoardLine,
 } from '@/services/inbound-orders.queries';
 import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/DispatchSheet';
-import { PoMailroomPoCard, poLabelFromCard } from '@/components/inventory/PoMailroomPoCard';
-import { ShipByEditModal } from '@/components/inventory/ShipByEditModal';
-import { ExternalInvoiceMatchModal } from '@/components/inventory/ExternalInvoiceMatchModal';
+import {
+  PoMailroomPoCard,
+  PoMailroomDragGrip,
+  PoMailroomLineRow,
+  poLabelFromCard,
+} from '@/components/inventory/PoMailroomPoCard';
 import {
   MailroomDispatchTargetSheet,
   type MailroomDispatchTarget,
 } from '@/components/inventory/MailroomDispatchTargetSheet';
-import { readInboundPoFileAsBase64 } from '@/hooks/useInboundPoUpload';
+import {
+  PO_QUEUE_LANES,
+  groupPoQueueByLane,
+  isPoQueueDroppable,
+} from '@/components/inventory/mailroom-queue-lanes';
 import { rideDisplayName } from '@/utils/ride-display';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 
@@ -55,7 +61,8 @@ function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
   if (rides.length === 0) {
     return (
       <Text className="text-sm text-muted text-center px-2 py-4">
-        Staged lines appear after you add them to a draft ride. Start the ride from the trip board when ready.
+        Staged lines appear after you add them to a draft ride. Long-press a PO grip, pick a ride, then confirm in
+        dispatch.
       </Text>
     );
   }
@@ -74,6 +81,33 @@ function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
         </Card>
       ))}
     </>
+  );
+}
+
+function NeedsReviewCard({
+  needsReview,
+  onReviewPo,
+}: {
+  needsReview: MailroomBoard['needsReview'];
+  onReviewPo: (inboundId: string) => void;
+}) {
+  if (!needsReview?.length) return null;
+  return (
+    <View className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/5 p-3 mb-4">
+      <Text className="text-xs font-bold text-text mb-2">Awaiting catalog check</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        {needsReview.map((row) => (
+          <Pressable key={row.id} onPress={() => onReviewPo(row.id)}>
+            <Card className="p-3 min-w-[160px] border border-amber-500/40">
+              <Text className="text-xs font-semibold text-text" numberOfLines={2}>
+                {row.subject || row.fromPhone || row.fromAddress || 'PO'}
+              </Text>
+              <Text className="text-[10px] text-muted mt-1">{row.status}</Text>
+            </Card>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -104,25 +138,13 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const router = useRouter();
   const { isPhone, isDesktop } = useViewport();
   const board = useMailroomBoard();
-  const uploadInvoice = useUploadExternalInvoice();
   const qc = useQueryClient();
-  const { busy, run } = useBusy();
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
 
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchPreset, setDispatchPreset] = useState<DispatchSheetPreset | null>(null);
   const [nativeTarget, setNativeTarget] = useState<PendingNativeDispatch | null>(null);
-  const [shipEdit, setShipEdit] = useState<{
-    title: string;
-    shipBy: string;
-    salesOrderId?: string;
-    salesOrderLineId?: string;
-  } | null>(null);
-  const [invoiceReview, setInvoiceReview] = useState<{
-    documentId: string;
-    matches: import('@/services/inbound-orders.queries').ExternalInvoiceMatchRow[];
-  } | null>(null);
 
   const openDispatch = useCallback((preset: DispatchSheetPreset) => {
     setDispatchPreset(preset);
@@ -139,34 +161,12 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     void board.refetch();
   }, [board]);
 
-  const pickInvoice = useCallback(
-    (card: MailroomPoCard) =>
-      void run(async () => {
-        const pick = await DocumentPicker.getDocumentAsync({
-          type: ['application/pdf', 'image/*'],
-          copyToCacheDirectory: true,
-        });
-        if (pick.canceled || !pick.assets?.[0]) return;
-        const asset = pick.assets[0];
-        const file = await readInboundPoFileAsBase64({
-          uri: asset.uri,
-          name: asset.name,
-          mimeType: asset.mimeType ?? undefined,
-        });
-        const res = await uploadInvoice.mutateAsync({
-          salesOrderId: card.salesOrderId,
-          inboundOrderMessageId: card.inboundId,
-          ...file,
-        });
-        setInvoiceReview({ documentId: res.documentId, matches: res.matches });
-      }),
-    [run, uploadInvoice],
-  );
-
   const needsReview = board.data?.needsReview ?? [];
   const poQueue = board.data?.poQueue ?? [];
   const staging = board.data?.dispatchStaging ?? [];
   const summary = board.data?.summary;
+
+  const groupedLanes = useMemo(() => groupPoQueueByLane(poQueue), [poQueue]);
 
   useEffect(() => {
     if (poQueue.length === 0) return;
@@ -255,7 +255,7 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
           poLabel: lineLabel ? `${poLabelFromCard(card)} · ${lineLabel}` : poLabelFromCard(card),
           customerName: card.customerName,
           dropTargetLabel,
-          entry: salesOrderLineId ? 'drag_line' : 'tap',
+          entry: salesOrderLineId ? 'drag_line' : 'drag_po',
         },
       };
       setNativeTarget(null);
@@ -270,8 +270,8 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     return (result: DropResult) => {
       if (!result.destination) return;
       const destId = result.destination.droppableId;
+      if (isPoQueueDroppable(destId)) return;
       if (!dnd.isMailroomDispatchDroppable(destId)) return;
-      if (destId === dnd.MAILROOM_PO_QUEUE_ID) return;
       const target = dnd.parseMailroomDropTarget(destId, staging);
       if (!target) return;
       const normalized =
@@ -300,24 +300,6 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     });
   }, []);
 
-  const mailroomCardActions = useMemo(
-    () => ({
-      onMoveDispatch: (card: MailroomPoCard) => beginNativeDispatch(card),
-      onEditShipBy: (card: MailroomPoCard) =>
-        setShipEdit({
-          title: `Ship-by · ${card.soNumber}`,
-          shipBy: card.shipBy,
-          salesOrderId: card.salesOrderId,
-        }),
-      onUploadInvoice: (card: MailroomPoCard) => void pickInvoice(card),
-      onPlanLine: (card: MailroomPoCard, lineId: string) => {
-        const line = card.lines.find((l) => l.salesOrderLineId === lineId);
-        beginNativeDispatch(card, line);
-      },
-    }),
-    [beginNativeDispatch, pickInvoice],
-  );
-
   const emptyQueue = (
     <View className="p-4 items-center">
       <Text className="text-sm text-muted text-center mb-3">
@@ -332,26 +314,73 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     </View>
   );
 
-  const nativeQueueSection = (
-    <>
-      <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">PO cards</Text>
-      {poQueue.length === 0
-        ? emptyQueue
-        : poQueue.map((card: MailroomPoCard) => (
+  const laneColumns = PO_QUEUE_LANES.map((lane) => (
+    <View
+      key={lane.lane}
+      className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[200px] ${lane.borderClass}`}
+    >
+      <View className={`px-3 py-2 border-b border-border/60 ${lane.headerClass}`}>
+        <Text className="text-xs font-bold text-text uppercase tracking-wide">{lane.title}</Text>
+        <Text className="text-[10px] text-muted">{lane.subtitle}</Text>
+        <Text className="text-[10px] font-semibold text-muted mt-0.5">
+          {groupedLanes[lane.lane].length} PO(s)
+        </Text>
+      </View>
+      <View className="p-2">
+        {groupedLanes[lane.lane].length === 0 ? (
+          <Text className="text-[11px] text-muted text-center py-4 px-2">No POs in this lane</Text>
+        ) : (
+          groupedLanes[lane.lane].map((card) => (
             <PoMailroomPoCard
               key={card.salesOrderId}
               card={card}
               expanded={expandedPoIds.has(card.salesOrderId)}
               onToggleExpand={() => togglePoExpanded(card.salesOrderId)}
-              onMoveDispatch={() => mailroomCardActions.onMoveDispatch(card)}
-              onEditShipBy={() => mailroomCardActions.onEditShipBy(card)}
-              onUploadInvoice={() => mailroomCardActions.onUploadInvoice(card)}
-              onPlanLine={(line) => beginNativeDispatch(card, line)}
+              poDragHandle={
+                <PoMailroomDragGrip
+                  label={`Drag PO ${poLabelFromCard(card)}`}
+                  onLongPress={() => beginNativeDispatch(card)}
+                />
+              }
+              renderLine={(line) => (
+                <PoMailroomLineRow
+                  key={line.salesOrderLineId}
+                  line={line}
+                  nested
+                  dragHandle={
+                    <PoMailroomDragGrip
+                      compact
+                      label={`Drag line ${line.itemName}`}
+                      onLongPress={() => beginNativeDispatch(card, line)}
+                    />
+                  }
+                />
+              )}
             />
-          ))}
-      <Text className="text-xs font-semibold text-muted uppercase tracking-wide mt-4 mb-2">
-        Dispatch staging
-      </Text>
+          ))
+        )}
+      </View>
+    </View>
+  ));
+
+  const nativeQueueSection = (
+    <>
+      <View className="mb-3">
+        <Text className="text-base font-bold text-text">Plan dispatch</Text>
+        <Text className="text-xs text-muted mt-1 leading-4">
+          Expand a PO for line items. Long-press the drag handle, then pick a ride — same as dragging on web.
+        </Text>
+      </View>
+      <NeedsReviewCard needsReview={needsReview} onReviewPo={onReviewPo} />
+      {poQueue.length === 0 ? (
+        emptyQueue
+      ) : (
+        <>
+          <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">PO queue by status</Text>
+          <View className={isDesktop && !isPhone ? 'flex-row gap-2 items-start' : ''}>{laneColumns}</View>
+        </>
+      )}
+      <Text className="text-xs font-semibold text-muted uppercase tracking-wide mt-4 mb-2">Dispatch staging</Text>
       <StagingColumn rides={staging} />
     </>
   );
@@ -383,38 +412,19 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     );
   }
 
-  const needsReviewStrip =
-    needsReview.length > 0 ? (
-      <View className="py-3 bg-amber-500/10 border-y border-amber-500/30 -mx-0 mt-3">
-        <Text className="text-xs font-semibold text-text mb-2">Needs catalog check (PO inbox)</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {needsReview.map((row: (typeof needsReview)[number]) => (
-            <Pressable key={row.id} onPress={() => onReviewPo(row.id)}>
-              <Card className="p-3 min-w-[200px] border border-amber-500/50">
-                <Text className="text-xs font-semibold text-text" numberOfLines={2}>
-                  {row.subject || row.fromPhone || row.fromAddress || 'PO'}
-                </Text>
-                <Text className="text-[10px] text-muted mt-1">{row.status}</Text>
-              </Card>
-            </Pressable>
-          ))}
-        </ScrollView>
-      </View>
-    ) : null;
-
   return (
     <View className="min-h-[360px]">
-      <BusyOverlay visible={busy} />
       {useWebDnD ? (
         <View className="min-h-[360px]">
           <WebDnD
             poQueue={poQueue}
             stagingRides={staging}
+            needsReview={needsReview}
+            onReviewPo={onReviewPo}
             onDragEnd={onDragEnd}
             emptyQueue={emptyQueue}
             layout={dndLayout}
             onRefresh={refreshBoard}
-            cardActions={mailroomCardActions}
           />
         </View>
       ) : (
@@ -434,7 +444,6 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
         </ScrollView>
       )}
 
-      {needsReviewStrip}
       <DashboardSummary summary={summary} />
 
       <MailroomDispatchTargetSheet
@@ -449,22 +458,6 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
       />
 
       <DispatchSheet open={dispatchOpen} onClose={closeDispatch} preset={dispatchPreset} />
-      <ShipByEditModal
-        visible={Boolean(shipEdit)}
-        onClose={() => setShipEdit(null)}
-        title={shipEdit?.title ?? ''}
-        shipBy={shipEdit?.shipBy ?? ''}
-        salesOrderId={shipEdit?.salesOrderId}
-        salesOrderLineId={shipEdit?.salesOrderLineId}
-      />
-      {invoiceReview ? (
-        <ExternalInvoiceMatchModal
-          visible
-          documentId={invoiceReview.documentId}
-          matches={invoiceReview.matches}
-          onClose={() => setInvoiceReview(null)}
-        />
-      ) : null}
     </View>
   );
 }
