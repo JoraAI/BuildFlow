@@ -28,6 +28,7 @@ import { notifyLowStock, notifyPoRateAnomaly } from './inventory-alerts.service'
 import { applyBatchIn, allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { logger } from '../config/logger';
+import { mergeCounterSaleLines } from '../lib/merge-counter-sale-lines';
 import {
   createDraftIndentsFromDemand,
   fetchBoqMaterialDemands,
@@ -1018,15 +1019,6 @@ export async function issueStockManual(
           },
         ];
 
-  // Defensive server-side duplicate block (UI also blocks duplicates).
-  const seen = new Set<string>();
-  for (const l of rawLines) {
-    if (seen.has(l.resourceId)) {
-      throw ApiError.badRequest('Each material can be issued only once per request.');
-    }
-    seen.add(l.resourceId);
-  }
-
   const resources = await prisma.resource.findMany({
     where: { id: { in: rawLines.map((l) => l.resourceId) }, companyId },
     select: { id: true, name: true, unit: true, avgCost: true, reorderPoint: true, trackingMode: true },
@@ -1036,9 +1028,20 @@ export async function issueStockManual(
     if (!resourceById.has(l.resourceId)) throw ApiError.notFound('Resource not found');
   }
 
+  let issueLines = rawLines;
+  try {
+    issueLines = mergeCounterSaleLines(
+      rawLines,
+      (id) => resourceById.get(id)!.unit,
+      (id) => resourceById.get(id)!.name,
+    );
+  } catch (err) {
+    throw ApiError.badRequest(err instanceof Error ? err.message : 'Invalid checkout lines');
+  }
+
   const unitFactors = await loadUnitFactors(
     companyId,
-    rawLines.map((l) => ({
+    issueLines.map((l) => ({
       resourceId: l.resourceId,
       unit: l.unit ?? resourceById.get(l.resourceId)?.unit,
     })),
@@ -1049,7 +1052,7 @@ export async function issueStockManual(
       locationId: input.locationId,
     });
     const results: IssueStockLineResult[] = [];
-    for (const l of rawLines) {
+    for (const l of issueLines) {
       const resource = resourceById.get(l.resourceId)!;
       const txnUnit = l.unit ?? resource.unit;
       const factor = unitFactors.get(unitFactorKey(l.resourceId, txnUnit)) ?? 1;
