@@ -268,13 +268,7 @@ export function PoMailroomBoardWebDnD({
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
       <View className="flex-1 min-h-0">
-        <View className="mb-3 flex-row items-start justify-between gap-2">
-          <View className="flex-1 min-w-0">
-            <Text className="text-base font-bold text-text">PO mailroom</Text>
-            <Text className="text-xs text-muted mt-1 leading-4">
-              Drag between Open and Yet to dispatch. Drop on Dispatched to upload proof and assign a vehicle.
-            </Text>
-          </View>
+        <View className="mb-3 flex-row items-center justify-end gap-2">
           {onRefresh ? (
             <Pressable
               onPress={onRefresh}

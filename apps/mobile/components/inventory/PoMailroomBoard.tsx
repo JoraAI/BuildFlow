@@ -219,7 +219,7 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const emptyQueue = (
     <View className="p-4 items-center">
       <Text className="text-sm text-muted text-center mb-3">
-        No open POs yet. Confirm customer POs in the inbox — they appear here for dispatch planning.
+        No open POs yet. Confirm customer POs in PO inbox; they appear here as Open POs for dispatch.
       </Text>
       <Button
         label="Open PO inbox"

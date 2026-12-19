@@ -368,7 +368,8 @@ function ReviewModal({
             nestedScrollEnabled
           >
             <Text className="text-xs text-muted mb-2">
-              {inboundChannelLabel(message.channel)} · {message.fromPhone || message.fromAddress || '—'}
+              {inboundChannelLabel(message.channel)} ·{' '}
+              {message.fromPhone || message.fromAddress || message.subject?.trim() || 'Unknown sender'}
               {extractionLabel ? ` · ${extractionLabel}` : ''}
             </Text>
             {message.salesOrder?.soNumber ? (

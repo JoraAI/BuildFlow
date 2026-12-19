@@ -80,6 +80,15 @@ export function PoMailroomPoCardHeader({
 }) {
   const poLabel = poLabelFromCard(card);
   const badge = slaBadge(card.sla);
+  const itemPreview = card.lines
+    .map((line) => line.itemName?.trim())
+    .filter((name): name is string => Boolean(name));
+  const previewLine =
+    itemPreview.length > 0
+      ? itemPreview.length <= 3
+        ? itemPreview.join(', ')
+        : `${itemPreview.slice(0, 3).join(', ')} +${itemPreview.length - 3} more`
+      : null;
 
   return (
     <View className="flex-row items-stretch flex-1 min-w-0">
@@ -105,11 +114,16 @@ export function PoMailroomPoCardHeader({
             <Text className="text-xs text-muted mt-1">
               {card.lines.length} item{card.lines.length === 1 ? '' : 's'} · Ship by {card.shipBy}
             </Text>
+            {!expanded && previewLine ? (
+              <Text className="text-[11px] text-muted mt-1" numberOfLines={2}>
+                {previewLine}
+              </Text>
+            ) : null}
           </View>
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={22} color="#64748b" />
         </View>
         {!expanded ? (
-          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag from ≡ handle</Text>
+          <Text className="text-[11px] text-muted mt-2">Tap to expand line items · drag from ≡ handle</Text>
         ) : null}
       </Pressable>
     </View>

@@ -60,9 +60,22 @@ export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
         >
           PO inbox
         </Text>{' '}
-        for catalog check. After confirm, move cards across{' '}
-        <Text className="font-semibold text-text">Open → Yet to dispatch → Dispatched</Text> (auto-packaging after 3 idle days).
+        for catalog check. After you confirm, drag cards across:
       </Text>
+      <View className="mt-2 gap-1.5">
+        <Text className="text-xs text-muted leading-4">
+          <Text className="font-semibold text-text">Open POs: </Text>
+          newly confirmed orders; expand a card to see line items.
+        </Text>
+        <Text className="text-xs text-muted leading-4">
+          <Text className="font-semibold text-text">Yet to dispatch: </Text>
+          packaging / ready; POs auto-move here after 3 idle days in Open.
+        </Text>
+        <Text className="text-xs text-muted leading-4">
+          <Text className="font-semibold text-text">Dispatched: </Text>
+          drop here to upload proof, pick a vehicle, and move stock OUT.
+        </Text>
+      </View>
     </View>
   );
 }
