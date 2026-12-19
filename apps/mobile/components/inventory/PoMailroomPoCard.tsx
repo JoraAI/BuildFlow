@@ -109,7 +109,7 @@ export function PoMailroomPoCardHeader({
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={22} color="#64748b" />
         </View>
         {!expanded ? (
-          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag between columns</Text>
+          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag from ≡ handle</Text>
         ) : null}
       </Pressable>
     </View>
@@ -178,14 +178,18 @@ export function PoMailroomDragGrip({
   const icon = <Ionicons name="reorder-three-outline" size={22} color="#64748b" />;
 
   if (Platform.OS === 'web') {
+    const className = `px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab active:cursor-grabbing select-none ${
+      compact ? 'py-2' : 'min-h-[72px]'
+    }`;
+    if (dragHandleProps) {
+      return (
+        <div {...dragHandleProps} className={className} style={{ touchAction: 'none' }} aria-label={label}>
+          {icon}
+        </div>
+      );
+    }
     return (
-      <View
-        {...dragHandleProps}
-        className={`px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab ${
-          compact ? 'py-2' : 'min-h-[72px]'
-        }`}
-        accessibilityLabel={label}
-      >
+      <View className={className} accessibilityLabel={label}>
         {icon}
       </View>
     );

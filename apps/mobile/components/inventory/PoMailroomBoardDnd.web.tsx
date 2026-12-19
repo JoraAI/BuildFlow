@@ -96,96 +96,112 @@ function PoColumn({
                 {columnId === 'dispatched' ? 'Approved dispatches appear here' : 'Drop POs here'}
               </Text>
             ) : null}
-            {cards.map((card) => {
+            {flatDraggables.map((item, index) => {
+              const card = item.card;
               const expanded = expandedIds.has(card.salesOrderId);
               const sla = mailroomPoSlaBorder(card.sla);
-              const itemsForCard = flatDraggables.filter(
-                (x) =>
-                  x.card.salesOrderId === card.salesOrderId &&
-                  (x.kind === 'po' || (x.kind === 'line' && expanded)),
-              );
-              return (
-                <div key={`${droppableId}-${card.salesOrderId}`} className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}>
-                  {itemsForCard.map((item) => {
-                    const index = flatDraggables.indexOf(item);
-                    if (item.kind === 'po') {
-                      if (!canDrag) {
-                        return (
-                          <div key={item.id}>
+              const compositeId = `${droppableId}::${item.id}`;
+              const isLastInPoShell =
+                item.kind === 'po' &&
+                !expanded &&
+                flatDraggables[index + 1]?.card.salesOrderId !== card.salesOrderId;
+              const isLastLineOfPo =
+                item.kind === 'line' &&
+                (flatDraggables[index + 1]?.card.salesOrderId !== card.salesOrderId ||
+                  flatDraggables[index + 1]?.kind === 'po');
+
+              if (item.kind === 'po') {
+                if (!canDrag) {
+                  return (
+                    <div
+                      key={compositeId}
+                      className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}
+                    >
+                      <PoMailroomPoCardHeader
+                        card={card}
+                        expanded={expanded}
+                        onToggleExpand={() => onToggleExpand(card.salesOrderId)}
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                    {(dragProvided, dragSnapshot) => (
+                      <div
+                        ref={dragProvided.innerRef}
+                        {...dragProvided.draggableProps}
+                        className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}
+                        style={{
+                          ...(dragProvided.draggableProps.style as React.CSSProperties),
+                          opacity: dragSnapshot.isDragging ? 0.95 : 1,
+                        }}
+                      >
+                        <View className="flex-row items-stretch">
+                          <PoMailroomDragGrip
+                            dragHandleProps={dragProvided.dragHandleProps ?? undefined}
+                            label={`Drag PO ${poLabelFromCard(card)}`}
+                          />
+                          <View className="flex-1 min-w-0">
                             <PoMailroomPoCardHeader
                               card={card}
                               expanded={expanded}
                               onToggleExpand={() => onToggleExpand(card.salesOrderId)}
                             />
-                          </div>
-                        );
-                      }
-                      return (
-                        <Draggable key={item.id} draggableId={`${droppableId}::${item.id}`} index={index}>
-                          {(dragProvided, dragSnapshot) => (
-                            <div
-                              ref={dragProvided.innerRef}
-                              {...dragProvided.draggableProps}
-                              style={{
-                                ...(dragProvided.draggableProps.style as React.CSSProperties),
-                                opacity: dragSnapshot.isDragging ? 0.95 : 1,
-                              }}
-                            >
-                              <View className="flex-row items-stretch">
-                                <PoMailroomDragGrip
-                                  dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                                  label={`Drag PO ${poLabelFromCard(card)}`}
-                                />
-                                <View className="flex-1 min-w-0">
-                                  <PoMailroomPoCardHeader
-                                    card={card}
-                                    expanded={expanded}
-                                    onToggleExpand={() => onToggleExpand(card.salesOrderId)}
-                                  />
-                                </View>
-                              </View>
-                            </div>
-                          )}
-                        </Draggable>
-                      );
-                    }
-                    const { line } = item;
-                    if (!canDrag) {
-                      return <PoMailroomLineRow key={item.id} line={line} nested />;
-                    }
-                    return (
-                      <Draggable key={item.id} draggableId={`${droppableId}::${item.id}`} index={index}>
-                        {(dragProvided, dragSnapshot) => (
-                          <div
-                            ref={dragProvided.innerRef}
-                            {...dragProvided.draggableProps}
-                            style={{
-                              ...(dragProvided.draggableProps.style as React.CSSProperties),
-                              opacity: dragSnapshot.isDragging ? 0.92 : 1,
-                            }}
-                          >
-                            <PoMailroomLineRow
-                              line={line}
-                              nested
-                              dragHandle={
-                                <PoMailroomDragGrip
-                                  compact
-                                  dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                                  label={`Drag line ${line.itemName}`}
-                                />
-                              }
+                          </View>
+                        </View>
+                        {!expanded && isLastInPoShell && canDrag ? (
+                          <Text className="text-[10px] text-muted px-3 py-2 border-t border-border/40">
+                            Drag grip to another column →
+                          </Text>
+                        ) : null}
+                      </div>
+                    )}
+                  </Draggable>
+                );
+              }
+
+              const { line } = item;
+              if (!canDrag) {
+                return (
+                  <div key={compositeId} className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}>
+                    <PoMailroomLineRow line={line} nested />
+                  </div>
+                );
+              }
+              return (
+                <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                  {(dragProvided, dragSnapshot) => (
+                    <div
+                      ref={dragProvided.innerRef}
+                      {...dragProvided.draggableProps}
+                      className="mb-0"
+                      style={{
+                        ...(dragProvided.draggableProps.style as React.CSSProperties),
+                        opacity: dragSnapshot.isDragging ? 0.92 : 1,
+                      }}
+                    >
+                      <View className={`border-x border-b bg-card overflow-hidden ${sla}`}>
+                        <PoMailroomLineRow
+                          line={line}
+                          nested
+                          dragHandle={
+                            <PoMailroomDragGrip
+                              compact
+                              dragHandleProps={dragProvided.dragHandleProps ?? undefined}
+                              label={`Drag line ${line.itemName}`}
                             />
-                          </div>
-                        )}
-                      </Draggable>
-                    );
-                  })}
-                  {expanded && canDrag ? (
-                    <Text className="text-[10px] text-muted px-3 py-2 border-t border-border/40">
-                      Drag to Yet to dispatch or Dispatched →
-                    </Text>
-                  ) : null}
-                </div>
+                          }
+                        />
+                      </View>
+                      {isLastLineOfPo && expanded && canDrag ? (
+                        <Text className="text-[10px] text-muted px-3 py-2 border border-t-0 border-border/40 rounded-b-xl bg-card mb-2">
+                          Drag to Yet to dispatch or Dispatched →
+                        </Text>
+                      ) : null}
+                    </div>
+                  )}
+                </Draggable>
               );
             })}
             {provided.placeholder}
