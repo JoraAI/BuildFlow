@@ -14,8 +14,11 @@ import {
   patchInboundOrderSchema,
   emailInboxSettingsSchema,
   patchMailroomShipBySchema,
+  patchMailroomLaneSchema,
   externalInvoiceUploadSchema,
   applyExternalInvoiceSchema,
+  confirmMailroomDispatchSchema,
+  directVehicleDispatchSchema,
   externalInvoiceDocumentIdParamsSchema,
 } from '@buildflow/shared';
 
@@ -50,11 +53,35 @@ inboundOrderRouter.patch(
   validate({ body: patchMailroomShipBySchema }),
   ctrl.patchMailroomShipBy,
 );
+inboundOrderRouter.patch(
+  '/mailroom-board/lane',
+  canManage,
+  validate({ body: patchMailroomLaneSchema }),
+  ctrl.patchMailroomLane,
+);
 inboundOrderRouter.post(
   '/mailroom-board/external-invoice',
   canManage,
   validate({ body: externalInvoiceUploadSchema }),
   ctrl.uploadExternalInvoice,
+);
+inboundOrderRouter.post(
+  '/mailroom-board/mailroom-dispatch/:documentId/confirm',
+  canManage,
+  validate({ params: externalInvoiceDocumentIdParamsSchema, body: confirmMailroomDispatchSchema }),
+  ctrl.confirmMailroomDispatch,
+);
+inboundOrderRouter.post(
+  '/mailroom-board/mailroom-dispatch/:documentId/reject',
+  canManage,
+  validate({ params: externalInvoiceDocumentIdParamsSchema }),
+  ctrl.rejectMailroomDispatch,
+);
+inboundOrderRouter.post(
+  '/mailroom-board/direct-dispatch',
+  canManage,
+  validate({ body: directVehicleDispatchSchema }),
+  ctrl.directVehicleDispatch,
 );
 inboundOrderRouter.post(
   '/mailroom-board/external-invoice/:documentId/apply',

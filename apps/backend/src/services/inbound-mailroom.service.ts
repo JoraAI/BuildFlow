@@ -1,8 +1,8 @@
 /**
- * Enterprise IM — PO mailroom board (queue vs dispatch staging).
+ * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import { randomUUID } from 'crypto';
-import type { Prisma } from '@prisma/client';
+import type { MailroomLane, Prisma } from '@prisma/client';
 import {
   addCalendarDays,
   dateOnlyFromDate,
@@ -12,8 +12,9 @@ import {
   todayDateOnly,
   DEFAULT_PO_SHIP_BY_DAYS,
   type ShipBySla,
-  type ApplyExternalInvoiceInput,
+  type ConfirmMailroomDispatchInput,
   type ExternalInvoiceUploadInput,
+  type PatchMailroomLaneInput,
   type PatchMailroomShipByInput,
 } from '@buildflow/shared';
 import { prisma } from '../lib/prisma';
@@ -22,10 +23,10 @@ import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
 import {
   createDeliveryRun,
-  getDeliveryRun,
+  dispatchDeliveryRun,
   listOpenShipments,
-  updateDeliveryRun,
 } from './delivery-run.service';
+import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
 import {
   collectVisionImages,
   isImageAttachment,
@@ -36,7 +37,7 @@ import {
   callLlmForVisionExtraction,
 } from './tender-extract.service';
 
-const RIDE_VEHICLE_CODE = 'RIDE';
+const VEHICLE_CODE = 'V1';
 
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
@@ -83,12 +84,179 @@ export async function ensureSalesOrderDefaultShipBy(
   });
 }
 
+export async function ensureMailroomLinesOnAccept(
+  companyId: string,
+  salesOrderId: string,
+  inboundReceivedAt: Date,
+): Promise<void> {
+  await prisma.salesOrderLine.updateMany({
+    where: { salesOrderId, salesOrder: { companyId } },
+    data: { mailroomOpenAt: inboundReceivedAt },
+  });
+}
+
+type BoardLine = {
+  salesOrderLineId: string;
+  itemName: string;
+  remainingQty: number;
+  unit: string;
+  reservedQty: number;
+  shipBy: string;
+  sla: ShipBySla;
+  mailroomLane: MailroomLane;
+  deliveredQty: number;
+};
+
+type BoardCard = {
+  inboundId: string;
+  salesOrderId: string;
+  soNumber: string;
+  customerName: string;
+  channel: string;
+  externalPoNumber: string | null;
+  receivedAt: string;
+  shipBy: string;
+  sla: ShipBySla;
+  lines: BoardLine[];
+};
+
+async function autoPromoteIdleOpenLines(companyId: string, defaultDays: number): Promise<void> {
+  const today = todayDateOnly();
+  const cutoff = addCalendarDays(today, -defaultDays);
+  const cutoffDate = parseDateOnlyToDate(cutoff);
+
+  const candidates = await prisma.salesOrderLine.findMany({
+    where: {
+      mailroomLane: 'OPEN',
+      salesOrder: {
+        companyId,
+        status: 'CONFIRMED',
+        inboundMessages: { some: { companyId, status: 'ACCEPTED' } },
+      },
+    },
+    select: {
+      id: true,
+      mailroomOpenAt: true,
+      salesOrder: {
+        select: {
+          inboundMessages: {
+            where: { companyId, status: 'ACCEPTED' },
+            orderBy: { receivedAt: 'asc' },
+            take: 1,
+            select: { receivedAt: true },
+          },
+        },
+      },
+    },
+    take: 500,
+  });
+
+  const toPackaging: string[] = [];
+  for (const line of candidates) {
+    const received =
+      line.mailroomOpenAt ?? line.salesOrder.inboundMessages[0]?.receivedAt ?? null;
+    if (!received) continue;
+    if (received <= cutoffDate) toPackaging.push(line.id);
+  }
+  if (toPackaging.length === 0) return;
+  await prisma.salesOrderLine.updateMany({
+    where: { id: { in: toPackaging }, mailroomLane: 'OPEN' },
+    data: { mailroomLane: 'PACKAGING' },
+  });
+}
+
+type InboundWithSo = {
+  id: string;
+  channel: string;
+  receivedAt: Date;
+  extractJson: unknown;
+  salesOrder: {
+    id: string;
+    soNumber: string;
+    customerName: string;
+    status: string;
+    expectedDelivery: Date | null;
+    lines: Array<{
+      id: string;
+      itemName: string;
+      unit: string;
+      mailroomLane: MailroomLane;
+      promisedShipBy: Date | null;
+      deliveredQty: { toString(): string } | number;
+    }>;
+  } | null;
+};
+
+function buildCardsForLane(
+  inboundAccepted: InboundWithSo[],
+  openByLineId: Map<string, Awaited<ReturnType<typeof listOpenShipments>>[number]>,
+  lane: MailroomLane,
+  today: string,
+  defaultDays: number,
+): BoardCard[] {
+  const cards: BoardCard[] = [];
+
+  for (const row of inboundAccepted) {
+    const so = row.salesOrder;
+    if (!so || so.status !== 'CONFIRMED') continue;
+
+    const extract = row.extractJson as { externalPoNumber?: string | null } | null;
+
+    const lines: BoardLine[] = [];
+
+    for (const sol of so.lines) {
+      if (sol.mailroomLane !== lane) continue;
+      const open = openByLineId.get(sol.id);
+      if (lane !== 'DISPATCHED') {
+        if (!open || open.remainingQty <= 0) continue;
+      } else if (Number(sol.deliveredQty) <= 0) {
+        continue;
+      }
+
+      const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
+      const remainingQty = open?.remainingQty ?? 0;
+      lines.push({
+        salesOrderLineId: sol.id,
+        itemName: sol.itemName,
+        remainingQty,
+        unit: sol.unit,
+        reservedQty: open?.reservedQty ?? 0,
+        shipBy,
+        sla: shipBySla(shipBy, today),
+        mailroomLane: sol.mailroomLane,
+        deliveredQty: Number(sol.deliveredQty),
+      });
+    }
+
+    if (lines.length === 0) continue;
+
+    const cardShipBy = lines.reduce((min, ln) => (ln.shipBy < min ? ln.shipBy : min), lines[0]!.shipBy);
+    const cardSla = worstSla(lines.map((l) => l.sla));
+
+    cards.push({
+      inboundId: row.id,
+      salesOrderId: so.id,
+      soNumber: so.soNumber,
+      customerName: so.customerName,
+      channel: row.channel,
+      externalPoNumber: extract?.externalPoNumber ?? null,
+      receivedAt: row.receivedAt.toISOString(),
+      shipBy: cardShipBy,
+      sla: cardSla,
+      lines,
+    });
+  }
+
+  return cards;
+}
+
 export async function getMailroomBoard(companyId: string, userId: string, role: string) {
   await resolveProject(companyId, userId, role);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
+  await autoPromoteIdleOpenLines(companyId, defaultDays);
 
-  const [inboundAccepted, openLines, draftRuns] = await Promise.all([
+  const [inboundAccepted, openLines] = await Promise.all([
     prisma.inboundOrderMessage.findMany({
       where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
       include: {
@@ -98,12 +266,6 @@ export async function getMailroomBoard(companyId: string, userId: string, role: 
       take: 200,
     }),
     listOpenShipments(companyId, userId, role),
-    prisma.deliveryRun.findMany({
-      where: { companyId, status: 'DRAFT' },
-      include: { lines: true, vehicles: true },
-      orderBy: { updatedAt: 'desc' },
-      take: 50,
-    }),
   ]);
 
   const openByLineId = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
@@ -129,127 +291,69 @@ export async function getMailroomBoard(companyId: string, userId: string, role: 
     },
   });
 
-  const poQueue: Array<{
-    inboundId: string;
-    salesOrderId: string;
-    soNumber: string;
-    customerName: string;
-    channel: string;
-    externalPoNumber: string | null;
-    receivedAt: string;
-    shipBy: string;
-    sla: ShipBySla;
-    lines: Array<{
-      salesOrderLineId: string;
-      itemName: string;
-      remainingQty: number;
-      unit: string;
-      reservedQty: number;
-      shipBy: string;
-      sla: ShipBySla;
-    }>;
-  }> = [];
+  const inboundRows = inboundAccepted as InboundWithSo[];
+  const openPos = buildCardsForLane(inboundRows, openByLineId, 'OPEN', today, defaultDays);
+  const yetToDispatch = buildCardsForLane(inboundRows, openByLineId, 'PACKAGING', today, defaultDays);
+  const dispatched = buildCardsForLane(inboundRows, openByLineId, 'DISPATCHED', today, defaultDays);
 
   let openLineCount = 0;
+  let packagingLineCount = 0;
+  let dispatchedLineCount = 0;
   let overdueLineCount = 0;
   let dueSoonCount = 0;
 
-  for (const row of inboundAccepted) {
-    const so = row.salesOrder;
-    if (!so || so.status !== 'CONFIRMED') continue;
-    const orderLines = openByOrder.get(so.id) ?? [];
-    if (orderLines.length === 0) continue;
-
-    const extract = row.extractJson as { externalPoNumber?: string | null } | null;
-    const lines = orderLines.map((l) => {
-      const sol = so.lines.find((x) => x.id === l.salesOrderLineId);
-      const shipBy = lineShipByDate(
-        sol?.promisedShipBy,
-        so.expectedDelivery,
-        row.receivedAt,
-        defaultDays,
-      );
-      const sla = shipBySla(shipBy, today);
-      if (sla === 'overdue') overdueLineCount += 1;
-      if (sla === 'due_soon') dueSoonCount += 1;
-      openLineCount += 1;
-      return {
-        salesOrderLineId: l.salesOrderLineId,
-        itemName: l.itemName,
-        remainingQty: l.remainingQty,
-        unit: l.unit,
-        reservedQty: l.reservedQty,
-        shipBy,
-        sla,
-      };
-    });
-
-    const cardShipBy = lines.reduce(
-      (min, ln) => (ln.shipBy < min ? ln.shipBy : min),
-      lines[0]!.shipBy,
-    );
-    const cardSla = worstSla(lines.map((l) => l.sla));
-
-    poQueue.push({
-      inboundId: row.id,
-      salesOrderId: so.id,
-      soNumber: so.soNumber,
-      customerName: so.customerName,
-      channel: row.channel,
-      externalPoNumber: extract?.externalPoNumber ?? null,
-      receivedAt: row.receivedAt.toISOString(),
-      shipBy: cardShipBy,
-      sla: cardSla,
-      lines,
-    });
+  for (const col of [...openPos, ...yetToDispatch]) {
+    for (const ln of col.lines) {
+      if (ln.mailroomLane === 'OPEN') openLineCount += 1;
+      if (ln.mailroomLane === 'PACKAGING') packagingLineCount += 1;
+      if (ln.sla === 'overdue') overdueLineCount += 1;
+      if (ln.sla === 'due_soon') dueSoonCount += 1;
+    }
   }
-
-  const stagingSoIds = [...new Set(draftRuns.flatMap((r) => r.lines.map((l) => l.salesOrderId)))];
-  const stagingSos =
-    stagingSoIds.length > 0
-      ? await prisma.salesOrder.findMany({
-          where: { id: { in: stagingSoIds } },
-          select: { id: true, soNumber: true },
-        })
-      : [];
-  const soNumbers = new Map(stagingSos.map((s) => [s.id, s.soNumber]));
-
-  const dispatchStaging = draftRuns
-    .filter((r) => r.lines.length > 0)
-    .map((run) => ({
-      draftRunId: run.id,
-      rideName: run.rideName,
-      runNumber: run.runNumber,
-      runDate: run.runDate.toISOString().slice(0, 10),
-      lines: run.lines.map((l) => {
-        const open = openByLineId.get(l.salesOrderLineId);
-        return {
-          salesOrderId: l.salesOrderId,
-          soNumber: soNumbers.get(l.salesOrderId) ?? '—',
-          salesOrderLineId: l.salesOrderLineId,
-          customerName: l.customerName,
-          itemName: l.itemName,
-          unit: l.unit,
-          reservedQty: Number(l.quantity),
-          orderedQty: open?.orderedQty ?? Number(l.quantity),
-          remainingQty: open?.remainingQty ?? 0,
-          rate: Number(l.rate),
-        };
-      }),
-    }));
+  for (const col of dispatched) {
+    dispatchedLineCount += col.lines.length;
+  }
 
   return {
     summary: {
-      poCount: poQueue.length,
+      openPoCount: openPos.length,
+      packagingPoCount: yetToDispatch.length,
+      dispatchedPoCount: dispatched.length,
       openLineCount,
+      packagingLineCount,
+      dispatchedLineCount,
       overdueLineCount,
       dueSoonCount,
-      stagingRideCount: dispatchStaging.length,
     },
     needsReview,
-    poQueue,
-    dispatchStaging,
+    openPos,
+    yetToDispatch,
+    dispatched,
   };
+}
+
+export async function patchMailroomLane(
+  companyId: string,
+  userId: string,
+  role: string,
+  input: PatchMailroomLaneInput,
+) {
+  await resolveProject(companyId, userId, role);
+  const lines = await prisma.salesOrderLine.findMany({
+    where: { id: { in: input.salesOrderLineIds }, salesOrder: { companyId } },
+    select: { id: true, mailroomLane: true },
+  });
+  if (lines.length !== input.salesOrderLineIds.length) {
+    throw ApiError.badRequest('One or more lines were not found');
+  }
+  if (lines.some((l) => l.mailroomLane === 'DISPATCHED')) {
+    throw ApiError.badRequest('Dispatched lines cannot be moved from the board');
+  }
+  await prisma.salesOrderLine.updateMany({
+    where: { id: { in: input.salesOrderLineIds }, salesOrder: { companyId } },
+    data: { mailroomLane: input.lane },
+  });
+  return { updated: input.salesOrderLineIds.length, lane: input.lane };
 }
 
 export async function patchMailroomShipBy(
@@ -284,84 +388,6 @@ export async function patchMailroomShipBy(
   return { salesOrderId: so.id, shipBy: input.shipBy };
 }
 
-function defaultVehiclePayload(plannedDepartAt = new Date()) {
-  return {
-    code: RIDE_VEHICLE_CODE,
-    label: 'Assign on ride board',
-    driverName: null as string | null,
-    transportMode: 'OWN' as const,
-    transporterName: null as string | null,
-    plannedDepartAt,
-  };
-}
-
-function mergeRunLineInputs(
-  existing: Array<{ salesOrderLineId: string; quantity: unknown; tentativeDeliveryAt?: Date | null }>,
-  additions: Array<{ salesOrderLineId: string; quantity: number }>,
-) {
-  const map = new Map<string, { salesOrderLineId: string; quantity: number; vehicleCode: string }>();
-  for (const l of existing) {
-    map.set(l.salesOrderLineId, {
-      salesOrderLineId: l.salesOrderLineId,
-      quantity: Number(l.quantity),
-      vehicleCode: RIDE_VEHICLE_CODE,
-    });
-  }
-  for (const a of additions) {
-    map.set(a.salesOrderLineId, {
-      salesOrderLineId: a.salesOrderLineId,
-      quantity: a.quantity,
-      vehicleCode: RIDE_VEHICLE_CODE,
-    });
-  }
-  return [...map.values()];
-}
-
-export async function stageLinesOnDraftRide(
-  companyId: string,
-  userId: string,
-  role: string,
-  opts: {
-    draftRunId?: string;
-    rideName?: string;
-    lines: Array<{ salesOrderLineId: string; quantity: number }>;
-  },
-) {
-  if (opts.lines.length === 0) throw ApiError.badRequest('Select at least one line');
-
-  const runDate = new Date();
-  const vehicle = defaultVehiclePayload(runDate);
-
-  if (opts.draftRunId) {
-    const existing = await getDeliveryRun(companyId, userId, role, opts.draftRunId);
-    const merged = mergeRunLineInputs(existing.lines, opts.lines);
-    return updateDeliveryRun(companyId, userId, role, opts.draftRunId, {
-      runDate: existing.runDate ?? runDate,
-      vehicles: [
-        {
-          ...vehicle,
-          fleetVehicleId: existing.vehicles[0]?.fleetVehicleId ?? undefined,
-          label: existing.vehicles[0]?.label ?? vehicle.label,
-          driverName: existing.vehicles[0]?.driverName ?? null,
-          plannedDepartAt: existing.vehicles[0]?.plannedDepartAt ?? runDate,
-        },
-      ],
-      lines: merged,
-    });
-  }
-
-  return createDeliveryRun(companyId, userId, role, {
-    rideName: (opts.rideName ?? `PO mailroom ${dateOnlyFromDate(runDate)}`).trim(),
-    runDate,
-    vehicles: [vehicle],
-    lines: opts.lines.map((l) => ({
-      salesOrderLineId: l.salesOrderLineId,
-      quantity: l.quantity,
-      vehicleCode: RIDE_VEHICLE_CODE,
-    })),
-  });
-}
-
 type InvoiceExtractLine = { description: string; quantity: number; unit?: string | null };
 
 async function extractExternalInvoiceLines(
@@ -372,7 +398,7 @@ async function extractExternalInvoiceLines(
 ): Promise<InvoiceExtractLine[]> {
   const buf = Buffer.from(fileContent, 'base64');
   const prompt =
-    'Extract line items from this sales invoice (not a purchase order). Return STRICT JSON: ' +
+    'Extract line items from this sales invoice or dispatch proof document. Return STRICT JSON: ' +
     '{"lines":[{"description":string,"quantity":number,"unit":string|null}]}. Quantities must be > 0.';
 
   let raw: string | null = null;
@@ -389,18 +415,18 @@ async function extractExternalInvoiceLines(
   }
   if (!raw) {
     const text = buf.length < 500_000 ? buf.toString('utf8').slice(0, 20_000) : '';
-    raw = await textLlm(companyId, `${prompt}\n\n--- INVOICE TEXT ---\n${text}`);
+    raw = await textLlm(companyId, `${prompt}\n\n--- DOCUMENT TEXT ---\n${text}`);
   }
-  if (!raw) throw ApiError.badRequest('AI extraction is not configured for invoices');
+  if (!raw) throw ApiError.badRequest('AI extraction is not configured for dispatch documents');
 
   let parsed: { lines?: InvoiceExtractLine[] };
   try {
     parsed = JSON.parse(raw) as { lines?: InvoiceExtractLine[] };
   } catch {
-    throw ApiError.badRequest('Could not parse invoice extract — try a clearer PDF or image');
+    throw ApiError.badRequest('Could not parse document extract — try a clearer PDF or image');
   }
   const lines = (parsed.lines ?? []).filter((l) => l.description?.trim() && l.quantity > 0);
-  if (lines.length === 0) throw ApiError.badRequest('No invoice lines found in this document');
+  if (lines.length === 0) throw ApiError.badRequest('No line items found in this document');
   return lines;
 }
 
@@ -422,9 +448,14 @@ export async function uploadExternalInvoice(
   if (!so) throw ApiError.notFound('Sales order not found');
 
   const openLines = await listOpenShipments(companyId, userId, role);
-  const openForOrder = openLines.filter((l) => l.salesOrderId === so.id);
+  const packagingLineIds = new Set(
+    so.lines.filter((l) => l.mailroomLane === 'PACKAGING').map((l) => l.id),
+  );
+  const openForOrder = openLines.filter(
+    (l) => l.salesOrderId === so.id && packagingLineIds.has(l.salesOrderLineId),
+  );
   if (openForOrder.length === 0) {
-    throw ApiError.badRequest('No remaining lines on this order to match');
+    throw ApiError.badRequest('Move lines to Yet to dispatch before uploading dispatch proof');
   }
 
   const extracted = await extractExternalInvoiceLines(
@@ -472,7 +503,7 @@ export async function uploadExternalInvoice(
   }
 
   if (matches.length === 0) {
-    throw ApiError.badRequest('Could not match invoice lines to open PO lines — map manually in Add to ride');
+    throw ApiError.badRequest('Could not match document lines to PO lines — adjust quantities manually');
   }
 
   const doc = await prisma.externalDispatchDocument.create({
@@ -493,46 +524,194 @@ export async function uploadExternalInvoice(
   return { documentId: doc.id, matches, extractedLines: extracted };
 }
 
-export async function applyExternalInvoice(
+async function runVehicleDispatch(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: {
+    soNumber: string;
+    fleetVehicleId: string;
+    driverName?: string | null;
+    transportMode?: 'OWN' | 'THIRD_PARTY';
+    transporterName?: string | null;
+    lines: Array<{ salesOrderLineId: string; quantity: number }>;
+  },
+) {
+  const fleet = await assertFleetVehicleForCompany(companyId, opts.fleetVehicleId);
+  const label = fleet.displayName?.trim() || fleet.registrationNumber;
+  const transportMode = opts.transportMode ?? (fleet.ownership === 'HIRED_STANDING' ? 'THIRD_PARTY' : 'OWN');
+  const runDate = new Date();
+
+  const draft = await createDeliveryRun(companyId, userId, role, {
+    rideName: `PO ${opts.soNumber} · ${label}`.slice(0, 120),
+    runDate,
+    vehicles: [
+      {
+        code: VEHICLE_CODE,
+        label,
+        fleetVehicleId: fleet.id,
+        driverName: opts.driverName ?? fleet.defaultDriverName ?? null,
+        transportMode,
+        transporterName: opts.transporterName ?? fleet.transporterName ?? null,
+        plannedDepartAt: runDate,
+      },
+    ],
+    lines: opts.lines.map((l) => ({
+      salesOrderLineId: l.salesOrderLineId,
+      quantity: l.quantity,
+      vehicleCode: VEHICLE_CODE,
+    })),
+  });
+
+  const dispatched = await dispatchDeliveryRun(companyId, userId, role, draft.id);
+  return dispatched;
+}
+
+export async function confirmMailroomDispatch(
   companyId: string,
   userId: string,
   role: string,
   documentId: string,
-  input: ApplyExternalInvoiceInput,
+  input: ConfirmMailroomDispatchInput,
 ) {
   const doc = await prisma.externalDispatchDocument.findFirst({
     where: { id: documentId, companyId },
+    include: { salesOrder: { select: { soNumber: true } } },
   });
-  if (!doc) throw ApiError.notFound('Invoice document not found');
-  if (doc.status === 'APPLIED') throw ApiError.badRequest('Invoice already applied');
+  if (!doc) throw ApiError.notFound('Dispatch document not found');
+  if (doc.status === 'APPLIED') throw ApiError.badRequest('Dispatch document already applied');
+  if (doc.status === 'REJECTED') throw ApiError.badRequest('Dispatch document was rejected — upload again');
 
   const selected = input.matches.filter((m) => m.selected !== false);
   if (selected.length === 0) throw ApiError.badRequest('Select at least one line');
 
-  const rideName =
-    input.rideName?.trim() ||
-    `Invoice ${doc.filename.replace(/\.[^.]+$/, '').slice(0, 40)}`;
+  const lineIds = selected.map((m) => m.salesOrderLineId);
+  const lines = await prisma.salesOrderLine.findMany({
+    where: { id: { in: lineIds }, salesOrderId: doc.salesOrderId },
+    select: { id: true, mailroomLane: true },
+  });
+  if (lines.length !== lineIds.length) throw ApiError.badRequest('Invalid line selection');
+  if (lines.some((l) => l.mailroomLane !== 'PACKAGING')) {
+    throw ApiError.badRequest('Only lines in Yet to dispatch can be confirmed');
+  }
 
-  const run = await stageLinesOnDraftRide(companyId, userId, role, {
-    draftRunId: input.draftRunId,
-    rideName,
+  const run = await runVehicleDispatch(companyId, userId, role, {
+    soNumber: doc.salesOrder.soNumber,
+    fleetVehicleId: input.fleetVehicleId,
+    driverName: input.driverName,
+    transportMode: input.transportMode,
+    transporterName: input.transporterName,
     lines: selected.map((m) => ({
       salesOrderLineId: m.salesOrderLineId,
       quantity: m.quantity,
     })),
   });
 
+  const dispatchedAt = new Date();
+  await prisma.$transaction([
+    prisma.salesOrderLine.updateMany({
+      where: { id: { in: lineIds } },
+      data: { mailroomLane: 'DISPATCHED' },
+    }),
+    prisma.externalDispatchDocument.update({
+      where: { id: doc.id },
+      data: {
+        status: 'APPLIED',
+        fleetVehicleId: input.fleetVehicleId,
+        deliveryRunId: run.id,
+        dispatchedAt,
+        matchJson: {
+          ...(doc.matchJson as object),
+          applied: input.matches,
+        } as Prisma.InputJsonValue,
+      },
+    }),
+  ]);
+
+  return run;
+}
+
+export async function rejectMailroomDispatch(
+  companyId: string,
+  userId: string,
+  role: string,
+  documentId: string,
+) {
+  await resolveProject(companyId, userId, role);
+  const doc = await prisma.externalDispatchDocument.findFirst({
+    where: { id: documentId, companyId },
+  });
+  if (!doc) throw ApiError.notFound('Dispatch document not found');
+  if (doc.status === 'APPLIED') throw ApiError.badRequest('Dispatch already completed');
   await prisma.externalDispatchDocument.update({
     where: { id: doc.id },
-    data: {
-      status: 'APPLIED',
-      matchJson: {
-        ...(doc.matchJson as object),
-        applied: input.matches,
-        draftRunId: run.id,
-      } as Prisma.InputJsonValue,
-    },
+    data: { status: 'REJECTED' },
+  });
+  return { documentId, status: 'REJECTED' as const };
+}
+
+/** Enterprise sales: dispatch from Ready to ship without a prior mailroom drag. */
+export async function directVehicleDispatch(
+  companyId: string,
+  userId: string,
+  role: string,
+  input: ConfirmMailroomDispatchInput & { salesOrderId: string },
+) {
+  await resolveProject(companyId, userId, role);
+  const so = await prisma.salesOrder.findFirst({
+    where: { id: input.salesOrderId, companyId },
+    select: { soNumber: true },
+  });
+  if (!so) throw ApiError.notFound('Sales order not found');
+
+  const selected = input.matches.filter((m) => m.selected !== false);
+  if (selected.length === 0) throw ApiError.badRequest('Select at least one line');
+
+  const lineIds = selected.map((m) => m.salesOrderLineId);
+  const lines = await prisma.salesOrderLine.findMany({
+    where: { id: { in: lineIds }, salesOrderId: input.salesOrderId },
+    select: { id: true, mailroomLane: true },
+  });
+  if (lines.length !== lineIds.length) throw ApiError.badRequest('Invalid line selection');
+
+  const run = await runVehicleDispatch(companyId, userId, role, {
+    soNumber: so.soNumber,
+    fleetVehicleId: input.fleetVehicleId,
+    driverName: input.driverName,
+    transportMode: input.transportMode,
+    transporterName: input.transporterName,
+    lines: selected.map((m) => ({
+      salesOrderLineId: m.salesOrderLineId,
+      quantity: m.quantity,
+    })),
+  });
+
+  await prisma.salesOrderLine.updateMany({
+    where: { id: { in: lineIds } },
+    data: { mailroomLane: 'DISPATCHED' },
   });
 
   return run;
+}
+
+/** @deprecated Use confirmMailroomDispatch */
+export async function applyExternalInvoice(
+  companyId: string,
+  userId: string,
+  role: string,
+  documentId: string,
+  input: { fleetVehicleId?: string; matches: ConfirmMailroomDispatchInput['matches'] } & Partial<
+    ConfirmMailroomDispatchInput
+  >,
+) {
+  if (!input.fleetVehicleId) {
+    throw ApiError.badRequest('Select a vehicle and confirm dispatch from the mailroom modal');
+  }
+  return confirmMailroomDispatch(companyId, userId, role, documentId, {
+    fleetVehicleId: input.fleetVehicleId,
+    driverName: input.driverName,
+    transportMode: input.transportMode,
+    transporterName: input.transporterName,
+    matches: input.matches,
+  });
 }

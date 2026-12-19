@@ -1338,7 +1338,13 @@ enum ExternalDispatchDocumentStatus {
   REJECTED
 }
 
-/// Third-party sales invoice upload → LLM match → stage lines on draft ride (planning only).
+enum MailroomLane {
+  OPEN
+  PACKAGING
+  DISPATCHED
+}
+
+/// Dispatch proof (invoice / document) → LLM match → vehicle dispatch (enterprise mailroom).
 model ExternalDispatchDocument {
   id                    String                         @id @default(uuid()) @db.Uuid
   companyId             String                         @map("company_id") @db.Uuid
@@ -1349,13 +1355,18 @@ model ExternalDispatchDocument {
   status                ExternalDispatchDocumentStatus @default(REVIEW)
   extractJson           Json?                          @map("extract_json")
   matchJson             Json?                          @map("match_json")
+  fleetVehicleId        String?                        @map("fleet_vehicle_id") @db.Uuid
+  deliveryRunId         String?                        @map("delivery_run_id") @db.Uuid
+  dispatchedAt          DateTime?                      @map("dispatched_at")
   createdBy             String?                        @map("created_by") @db.Uuid
   createdAt             DateTime                       @default(now()) @map("created_at")
   updatedAt             DateTime                       @updatedAt @map("updated_at")
 
-  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  inbound     InboundOrderMessage? @relation(fields: [inboundOrderMessageId], references: [id], onDelete: SetNull)
-  salesOrder  SalesOrder           @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  company       Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  inbound       InboundOrderMessage? @relation(fields: [inboundOrderMessageId], references: [id], onDelete: SetNull)
+  salesOrder    SalesOrder           @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  fleetVehicle  FleetVehicle?        @relation(fields: [fleetVehicleId], references: [id], onDelete: SetNull)
+  deliveryRun   DeliveryRun?         @relation(fields: [deliveryRunId], references: [id], onDelete: SetNull)
 
   @@index([companyId, salesOrderId])
   @@index([companyId, status])
@@ -1395,6 +1406,8 @@ model SalesOrderLine {
   deliveredQty  Decimal @default(0) @map("delivered_qty") @db.Decimal(12, 3)
   /// Overrides sales order expectedDelivery for mailroom SLA on this line.
   promisedShipBy DateTime? @map("promised_ship_by") @db.Date
+  mailroomLane   MailroomLane @default(OPEN) @map("mailroom_lane")
+  mailroomOpenAt DateTime?    @map("mailroom_open_at") @db.Timestamptz
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   invoiceLineItems InvoiceLineItem[]
@@ -1458,6 +1471,7 @@ model DeliveryRun {
   lines    DeliveryRunLine[]
   challans DeliveryChallan[]
   invoices Invoice[]
+  externalDispatchDocuments ExternalDispatchDocument[]
 
   @@unique([companyId, runNumber])
   @@index([companyId, status])
@@ -1528,6 +1542,7 @@ model FleetVehicle {
 
   company            Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
   deliveryRunVehicles DeliveryRunVehicle[]
+  externalDispatchDocuments ExternalDispatchDocument[]
 
   @@unique([companyId, registrationNumber])
   @@index([companyId, isActive])

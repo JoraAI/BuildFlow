@@ -32,6 +32,11 @@ import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/
 import { ReadyToShipPanel } from '@/components/inventory/ReadyToShipPanel';
 import { DispatchTripsBoard } from '@/components/inventory/DispatchTripsBoard';
 import {
+  EnterpriseVehicleDispatchModal,
+  type EnterpriseDispatchPreset,
+} from '@/components/inventory/EnterpriseVehicleDispatchModal';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
+import {
   challanTripLabel,
   challanVehicleDriverLabel,
   orderHasRemainingShipment,
@@ -201,7 +206,13 @@ export default function InventorySalesScreen() {
   const [soOpen, setSoOpen] = useState(false);
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchPreset, setDispatchPreset] = useState<DispatchSheetPreset | null>(null);
+  const [enterpriseDispatchPreset, setEnterpriseDispatchPreset] = useState<EnterpriseDispatchPreset | null>(null);
+  const enterpriseIm = isEnterpriseImSurface();
   const [deliveriesView, setDeliveriesView] = useState<DeliveriesView>('ready');
+
+  useEffect(() => {
+    if (enterpriseIm && deliveriesView === 'trips') setDeliveriesView('ready');
+  }, [enterpriseIm, deliveriesView]);
   const [dispatchChallan, setDispatchChallan] = useState<DeliveryChallan | null>(null);
   const [returnChallan, setReturnChallan] = useState<DeliveryChallan | null>(null);
   const [salesReturnOpen, setSalesReturnOpen] = useState(false);
@@ -275,8 +286,35 @@ export default function InventorySalesScreen() {
   };
 
   const openDispatch = (preset?: DispatchSheetPreset | null) => {
+    if (enterpriseIm) {
+      const salesOrderId = preset?.salesOrderId;
+      if (!salesOrderId) {
+        toast.info('Open an order or select ready lines from one sales order');
+        return;
+      }
+      setEnterpriseDispatchPreset({
+        salesOrderId,
+        preselectLineIds: preset.preselectLineIds,
+      });
+      return;
+    }
     setDispatchPreset(preset ?? null);
     setDispatchOpen(true);
+  };
+
+  const openEnterpriseFromReady = (opts?: {
+    preselectLineIds?: string[];
+    salesOrderId?: string;
+    draftRunId?: string;
+  }) => {
+    if (!opts?.salesOrderId) {
+      toast.info('Select lines from one sales order');
+      return;
+    }
+    setEnterpriseDispatchPreset({
+      salesOrderId: opts.salesOrderId,
+      preselectLineIds: opts.preselectLineIds,
+    });
   };
 
   const orderLines = (item: SalesOrder): PreviewLine[] =>
@@ -949,17 +987,19 @@ export default function InventorySalesScreen() {
     return renderNote({ item });
   };
 
-  const deliveriesSubTabs: readonly SegmentedTab<DeliveriesView>[] = isPhone
-    ? [
-        { value: 'ready', label: 'Ready' },
-        { value: 'trips', label: 'Rides' },
-        { value: 'challans', label: 'Challans' },
-      ]
-    : [
-        { value: 'ready', label: 'Ready to ship' },
-        { value: 'trips', label: 'Ride board' },
-        { value: 'challans', label: 'Challan history' },
-      ];
+  const deliveriesSubTabs = (
+    (isPhone
+      ? [
+          { value: 'ready' as const, label: 'Ready' },
+          { value: 'trips' as const, label: 'Rides' },
+          { value: 'challans' as const, label: 'Challans' },
+        ]
+      : [
+          { value: 'ready' as const, label: 'Ready to ship' },
+          { value: 'trips' as const, label: 'Ride board' },
+          { value: 'challans' as const, label: 'Challan history' },
+        ]) satisfies readonly SegmentedTab<DeliveriesView>[]
+  ).filter((t) => !(enterpriseIm && t.value === 'trips'));
 
   const salesPageActionItems = useMemo((): OverflowMenuItem[] => {
     if (tab === 'orders') {
@@ -977,7 +1017,7 @@ export default function InventorySalesScreen() {
       const items: OverflowMenuItem[] = [
         {
           key: 'dispatch',
-          label: 'Add to ride',
+          label: enterpriseIm ? 'Dispatch with vehicle' : 'Add to ride',
           icon: 'bus-outline',
           tone: 'accent',
           onPress: () => openDispatch(null),
@@ -1020,7 +1060,13 @@ export default function InventorySalesScreen() {
           <Button label="New order" size="sm" variant="accent" disabled={busy} onPress={() => setSoOpen(true)} />
         ) : null}
         {tab === 'deliveries' ? (
-          <Button label="Add to ride" size="sm" variant="accent" disabled={busy} onPress={() => openDispatch(null)} />
+          <Button
+            label={enterpriseIm ? 'Dispatch' : 'Add to ride'}
+            size="sm"
+            variant="accent"
+            disabled={busy}
+            onPress={() => openDispatch(null)}
+          />
         ) : null}
         {salesPageActionItems.filter((i) => i.key !== 'new-order' && i.key !== 'dispatch').length > 0 ? (
           <RowActionsMenu
@@ -1207,25 +1253,35 @@ export default function InventorySalesScreen() {
               {deliveriesView === 'ready' ? (
                 <ReadyToShipPanel
                   query={filters.debouncedQuery}
+                  actionLabel={enterpriseIm ? 'Dispatch…' : 'Add to ride…'}
                   onOpenDispatch={(opts) =>
-                    openDispatch(
-                      opts
-                        ? {
-                            preselectLineIds: opts.preselectLineIds,
-                            draftRunId: opts.draftRunId,
-                          }
-                        : null,
-                    )
+                    enterpriseIm
+                      ? openEnterpriseFromReady(opts)
+                      : openDispatch(
+                          opts
+                            ? {
+                                preselectLineIds: opts.preselectLineIds,
+                                salesOrderId: opts.salesOrderId,
+                                draftRunId: opts.draftRunId,
+                              }
+                            : null,
+                        )
                   }
                 />
-              ) : (
+              ) : deliveriesView === 'trips' && !enterpriseIm ? (
                 <DispatchTripsBoard
                   onOpenDispatch={(opts) =>
                     openDispatch(opts?.draftRunId ? { draftRunId: opts.draftRunId } : null)
                   }
                   onInvoiceChallan={openChallanInvoice}
                 />
-              )}
+              ) : deliveriesView === 'trips' ? (
+                <View className="px-4 py-6">
+                  <Text className="text-sm text-muted text-center">
+                    Use PO mailroom or Ready to ship to dispatch with a vehicle.
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
           ) : (
           <InventoryScreenList
@@ -1336,7 +1392,7 @@ export default function InventorySalesScreen() {
           }}
         />
       ) : null}
-      {dispatchOpen ? (
+      {dispatchOpen && !enterpriseIm ? (
         <DispatchSheet
           open={dispatchOpen}
           preset={dispatchPreset}
@@ -1346,6 +1402,11 @@ export default function InventorySalesScreen() {
           }}
         />
       ) : null}
+      <EnterpriseVehicleDispatchModal
+        open={enterpriseDispatchPreset != null}
+        preset={enterpriseDispatchPreset}
+        onClose={() => setEnterpriseDispatchPreset(null)}
+      />
       {dispatchChallan ? (
         <DispatchChallanSheet
           open

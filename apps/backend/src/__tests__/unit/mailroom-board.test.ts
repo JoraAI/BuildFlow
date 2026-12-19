@@ -1,4 +1,4 @@
-import { addCalendarDays, shipBySla, worstSla } from '@buildflow/shared';
+import { addCalendarDays, parseDateOnlyToDate, shipBySla, worstSla } from '@buildflow/shared';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
@@ -20,5 +20,13 @@ describe('mailroom board SLA buckets', () => {
       shipBySla(today, today),
     ];
     expect(worstSla(lines)).toBe('due_soon');
+  });
+
+  it('auto-packaging idle threshold uses default ship-by window', () => {
+    const received = parseDateOnlyToDate('2026-12-15');
+    const cutoffForToday = parseDateOnlyToDate(addCalendarDays(today, -3));
+    expect(received <= cutoffForToday).toBe(true);
+    const fresh = parseDateOnlyToDate('2026-12-18');
+    expect(fresh <= cutoffForToday).toBe(false);
   });
 });

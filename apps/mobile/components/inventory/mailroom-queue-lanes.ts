@@ -1,60 +1,66 @@
 import type { MailroomPoCard } from '@/services/inbound-orders.queries';
-import type { ShipBySla } from '@buildflow/shared';
 
-export type PoQueueLaneId = 'overdue' | 'due_soon' | 'on_track';
+export type MailroomColumnId = 'open' | 'packaging' | 'dispatched';
 
-export const PO_QUEUE_LANES: Array<{
-  lane: PoQueueLaneId;
+export const MAILROOM_COLUMNS: Array<{
+  column: MailroomColumnId;
   droppableId: string;
+  laneApi: 'OPEN' | 'PACKAGING' | 'DISPATCHED';
   title: string;
   subtitle: string;
   borderClass: string;
   headerClass: string;
+  acceptsDrop: boolean;
 }> = [
   {
-    lane: 'overdue',
-    droppableId: 'po-queue-overdue',
-    title: 'Overdue',
-    subtitle: 'Past ship-by date',
-    borderClass: 'border-danger/40',
-    headerClass: 'bg-danger/10',
-  },
-  {
-    lane: 'due_soon',
-    droppableId: 'po-queue-due-soon',
-    title: 'Due soon',
-    subtitle: 'Ship within 24 hours',
-    borderClass: 'border-amber-500/40',
-    headerClass: 'bg-amber-500/10',
-  },
-  {
-    lane: 'on_track',
-    droppableId: 'po-queue-on-track',
-    title: 'On track',
-    subtitle: 'On schedule',
+    column: 'open',
+    droppableId: 'mailroom-col-open',
+    laneApi: 'OPEN',
+    title: 'Open POs',
+    subtitle: 'Newly confirmed — expand for line items',
     borderClass: 'border-border',
     headerClass: 'bg-surface',
+    acceptsDrop: true,
+  },
+  {
+    column: 'packaging',
+    droppableId: 'mailroom-col-packaging',
+    laneApi: 'PACKAGING',
+    title: 'Yet to dispatch',
+    subtitle: 'Packaging / ready — auto after 3 idle days',
+    borderClass: 'border-amber-500/40',
+    headerClass: 'bg-amber-500/10',
+    acceptsDrop: true,
+  },
+  {
+    column: 'dispatched',
+    droppableId: 'mailroom-col-dispatched',
+    laneApi: 'DISPATCHED',
+    title: 'Dispatched',
+    subtitle: 'Proof approved & vehicle assigned',
+    borderClass: 'border-emerald-600/40',
+    headerClass: 'bg-emerald-600/10',
+    acceptsDrop: true,
   },
 ];
 
-export function poCardLane(sla: ShipBySla): PoQueueLaneId {
-  if (sla === 'overdue') return 'overdue';
-  if (sla === 'due_soon') return 'due_soon';
-  return 'on_track';
+export function mailroomColumnForDroppable(droppableId: string) {
+  return MAILROOM_COLUMNS.find((c) => c.droppableId === droppableId);
 }
 
-export function groupPoQueueByLane(poQueue: MailroomPoCard[]): Record<PoQueueLaneId, MailroomPoCard[]> {
-  const out: Record<PoQueueLaneId, MailroomPoCard[]> = {
-    overdue: [],
-    due_soon: [],
-    on_track: [],
-  };
-  for (const card of poQueue) {
-    out[poCardLane(card.sla)].push(card);
-  }
-  return out;
+export function isMailroomColumnDroppable(droppableId: string): boolean {
+  return MAILROOM_COLUMNS.some((c) => c.droppableId === droppableId);
 }
 
-export function isPoQueueDroppable(droppableId: string): boolean {
-  return PO_QUEUE_LANES.some((l) => l.droppableId === droppableId);
+export function cardsForColumn(
+  column: MailroomColumnId,
+  board: {
+    openPos: MailroomPoCard[];
+    yetToDispatch: MailroomPoCard[];
+    dispatched: MailroomPoCard[];
+  },
+): MailroomPoCard[] {
+  if (column === 'open') return board.openPos;
+  if (column === 'packaging') return board.yetToDispatch;
+  return board.dispatched;
 }

@@ -3,9 +3,10 @@ import { View, Text, Modal, Pressable, ScrollView, TextInput } from 'react-nativ
 import { Button, BusyOverlay, useBusy, toast, Card } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
-  useApplyExternalInvoice,
+  useConfirmMailroomDispatch,
   type ExternalInvoiceMatchRow,
 } from '@/services/inbound-orders.queries';
+import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
 
 type RowState = ExternalInvoiceMatchRow & { quantity: string; selected: boolean };
 
@@ -14,19 +15,18 @@ export function ExternalInvoiceMatchModal({
   onClose,
   documentId,
   matches,
-  draftRunId,
 }: {
   visible: boolean;
   onClose: () => void;
   documentId: string;
   matches: ExternalInvoiceMatchRow[];
-  draftRunId?: string;
 }) {
   const { isPhone } = useViewport();
-  const apply = useApplyExternalInvoice();
+  const confirm = useConfirmMailroomDispatch();
+  const fleetQ = useFleetVehicles(visible);
   const { busy, run } = useBusy();
   const [rows, setRows] = useState<RowState[]>([]);
-  const [rideName, setRideName] = useState('');
+  const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -37,25 +37,17 @@ export function ExternalInvoiceMatchModal({
         selected: m.confidence >= 0.5,
       })),
     );
-    setRideName('');
+    setFleetVehicleId(null);
   }, [visible, matches]);
 
-  const toggle = (id: string) => {
-    setRows((prev) =>
-      prev.map((r) =>
-        r.salesOrderLineId === id ? { ...r, selected: !r.selected } : r,
-      ),
-    );
-  };
-
-  const setQty = (id: string, quantity: string) => {
-    setRows((prev) =>
-      prev.map((r) => (r.salesOrderLineId === id ? { ...r, quantity } : r)),
-    );
-  };
+  const applyFleet = (f: FleetVehicle) => setFleetVehicleId(f.id);
 
   const applyToStaging = () =>
     void run(async () => {
+      if (!fleetVehicleId) {
+        toast.error('Select a vehicle');
+        return;
+      }
       const selected = rows.filter((r) => r.selected);
       if (selected.length === 0) {
         toast.error('Select at least one line');
@@ -68,79 +60,58 @@ export function ExternalInvoiceMatchModal({
           return;
         }
       }
-      await apply.mutateAsync({
+      await confirm.mutateAsync({
         documentId,
-        draftRunId,
-        rideName: rideName.trim() || undefined,
+        fleetVehicleId,
         matches: selected.map((r) => ({
           salesOrderLineId: r.salesOrderLineId,
           quantity: Number(r.quantity),
           selected: true,
         })),
       });
-      toast.success('Staged on draft ride — start ride on trip board to dispatch stock');
+      toast.success('Dispatched');
       onClose();
     });
 
   return (
-    <Modal visible={visible} transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={onClose}>
-      <Pressable className="flex-1 bg-black/40 items-center justify-center p-2" onPress={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable className="flex-1 bg-black/40 justify-center p-4" onPress={onClose}>
         <Pressable
-          className={`bg-card rounded-2xl w-full ${isPhone ? 'max-h-[92%]' : 'max-w-3xl max-h-[90vh]'} flex flex-col`}
+          className={`bg-card rounded-2xl max-h-[85%] ${isPhone ? '' : 'max-w-md mx-auto w-full'}`}
           onPress={(e) => e.stopPropagation()}
         >
           <BusyOverlay visible={busy} />
-          <View className="p-4 border-b border-border">
-            <Text className="text-lg font-bold text-text">Match external invoice</Text>
-            <Text className="text-xs text-muted mt-1">
-              Confirm lines to stage on a draft ride (planning only — stock moves when you start the ride).
-            </Text>
-            <TextInput
-              className="border border-border rounded-lg px-3 py-2 text-text mt-3"
-              value={rideName}
-              onChangeText={setRideName}
-              placeholder="Draft ride name (optional)"
-            />
-          </View>
-          <ScrollView className="flex-1 px-4 py-2">
-            {rows.map((r) => {
-              const low = r.confidence < 0.6;
-              return (
-                <Card key={r.salesOrderLineId} className="p-3 mb-2">
-                  <Pressable onPress={() => toggle(r.salesOrderLineId)} className="flex-row gap-2">
-                    <View
-                      className={`w-5 h-5 rounded border mt-0.5 ${
-                        r.selected ? 'bg-primary border-primary' : 'border-border'
-                      }`}
-                    />
-                    <View className="flex-1 min-w-0">
-                      <Text className="text-sm font-semibold text-text">{r.invoiceDescription}</Text>
-                      <Text className="text-xs text-muted mt-0.5">
-                        → {r.itemName}
-                        {low ? ' · check match' : ''}
-                      </Text>
-                    </View>
-                  </Pressable>
-                  {r.selected ? (
-                    <View className="flex-row items-center gap-2 mt-2 pl-7">
-                      <Text className="text-xs text-muted">Qty</Text>
-                      <TextInput
-                        className="border border-border rounded-lg px-2 py-1 text-sm text-text w-24"
-                        keyboardType="decimal-pad"
-                        value={r.quantity}
-                        onChangeText={(v) => setQty(r.salesOrderLineId, v)}
-                      />
-                      <Text className="text-xs text-muted">max {r.maxQty}</Text>
-                    </View>
-                  ) : null}
-                </Card>
-              );
-            })}
+          <ScrollView className="p-4">
+            <Text className="text-base font-bold text-text mb-2">Verify dispatch proof</Text>
+            <ScrollView horizontal className="mb-3">
+              {(fleetQ.data ?? []).map((f: FleetVehicle) => (
+                <Pressable
+                  key={f.id}
+                  onPress={() => applyFleet(f)}
+                  className={`mr-2 px-3 py-2 rounded-lg border ${
+                    fleetVehicleId === f.id ? 'border-primary' : 'border-border'
+                  }`}
+                >
+                  <Text className="text-xs">{f.registrationNumber}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            {rows.map((r) => (
+              <Card key={r.salesOrderLineId} className="p-3 mb-2">
+                <Text className="text-sm font-medium">{r.itemName}</Text>
+                <TextInput
+                  className="border border-border rounded px-2 py-1 mt-1"
+                  value={r.quantity}
+                  onChangeText={(q) =>
+                    setRows((prev) =>
+                      prev.map((x) => (x.salesOrderLineId === r.salesOrderLineId ? { ...x, quantity: q } : x)),
+                    )
+                  }
+                />
+              </Card>
+            ))}
+            <Button label="Approve dispatch" variant="accent" onPress={applyToStaging} />
           </ScrollView>
-          <View className="p-4 flex-row gap-2 justify-end border-t border-border">
-            <Button label="Cancel" variant="secondary" onPress={onClose} />
-            <Button label="Apply to dispatch column" variant="accent" onPress={applyToStaging} />
-          </View>
         </Pressable>
       </Pressable>
     </Modal>

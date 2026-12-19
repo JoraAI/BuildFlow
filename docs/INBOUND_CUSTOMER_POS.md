@@ -40,10 +40,13 @@ Mailroom board API (enterprise IM):
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/mailroom-board` | PO queue + draft ride staging + SLA summary |
+| `GET` | `/mailroom-board` | Kanban columns: `openPos`, `yetToDispatch`, `dispatched` + SLA summary |
+| `PATCH` | `/mailroom-board/lane` | Move lines between `OPEN` and `PACKAGING` |
 | `PATCH` | `/mailroom-board/ship-by` | Update `expectedDelivery` or per-line `promisedShipBy` |
-| `POST` | `/mailroom-board/external-invoice` | Upload invoice → LLM extract + fuzzy match (review) |
-| `POST` | `/mailroom-board/external-invoice/:documentId/apply` | Confirmed matches → draft ride lines only |
+| `POST` | `/mailroom-board/external-invoice` | Upload dispatch proof → LLM extract + fuzzy match |
+| `POST` | `/mailroom-board/mailroom-dispatch/:documentId/confirm` | Vehicle + approved matches → stock OUT + `DISPATCHED` lane |
+| `POST` | `/mailroom-board/mailroom-dispatch/:documentId/reject` | Reject proof; lines stay in `PACKAGING` |
+| `POST` | `/mailroom-board/direct-dispatch` | Enterprise sales: vehicle dispatch without prior drag |
 
 ---
 

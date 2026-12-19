@@ -4,15 +4,17 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Button } from '@/components/ui';
+import { Button, toast } from '@/components/ui';
 import { useOpenShipments, type OpenShipmentLine } from '@/services/sales.queries';
 
 export function ReadyToShipPanel({
   query,
   onOpenDispatch,
+  actionLabel = 'Add to ride…',
 }: {
   query: string;
-  onOpenDispatch: (opts?: { preselectLineIds: string[]; draftRunId?: string }) => void;
+  onOpenDispatch: (opts?: { preselectLineIds: string[]; salesOrderId?: string; draftRunId?: string }) => void;
+  actionLabel?: string;
 }) {
   const { data, isLoading } = useOpenShipments(true, { refetchOnWindowFocus: true });
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -43,7 +45,14 @@ export function ReadyToShipPanel({
       onOpenDispatch();
       return;
     }
-    onOpenDispatch({ preselectLineIds: [...selected] });
+    const selectedLines = rows.filter((r: OpenShipmentLine) => selected.has(r.salesOrderLineId));
+    const soIds = new Set(selectedLines.map((r: OpenShipmentLine) => r.salesOrderId));
+    if (soIds.size > 1) {
+      toast.error('Select lines from one sales order at a time');
+      return;
+    }
+    const salesOrderId = selectedLines[0]?.salesOrderId;
+    onOpenDispatch({ preselectLineIds: [...selected], salesOrderId });
   };
 
   if (isLoading) {
@@ -63,7 +72,7 @@ export function ReadyToShipPanel({
       <View className="flex-row items-center justify-between gap-2 mb-2">
         <Text className="text-sm font-semibold text-text">Ready to ship</Text>
         <Button
-          label={selected.size > 0 ? `Add to ride (${selected.size})` : 'Add to ride…'}
+          label={selected.size > 0 ? `${actionLabel.replace('…', '')} (${selected.size})` : actionLabel}
           size="sm"
           variant="accent"
           onPress={openFullDispatch}

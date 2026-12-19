@@ -109,7 +109,7 @@ export function PoMailroomPoCardHeader({
           <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={22} color="#64748b" />
         </View>
         {!expanded ? (
-          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag handle to dispatch</Text>
+          <Text className="text-[11px] text-muted mt-2">Tap to expand · drag between columns</Text>
         ) : null}
       </Pressable>
     </View>
@@ -155,7 +155,7 @@ export function PoMailroomPoCard({
             ),
           )}
           <Text className="text-[10px] text-muted px-3 py-2 border-t border-border/50">
-            Drag the PO or a line onto a ride card on the right
+            Drag to Yet to dispatch, then drop on Dispatched to upload proof
           </Text>
         </View>
       ) : null}

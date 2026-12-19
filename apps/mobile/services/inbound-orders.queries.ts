@@ -131,6 +131,8 @@ export type WhatsAppBridgeStatus = {
 
 export type ShipBySla = 'ok' | 'due_soon' | 'overdue';
 
+export type MailroomLane = 'OPEN' | 'PACKAGING' | 'DISPATCHED';
+
 export type MailroomBoardLine = {
   salesOrderLineId: string;
   itemName: string;
@@ -139,6 +141,8 @@ export type MailroomBoardLine = {
   reservedQty: number;
   shipBy: string;
   sla: ShipBySla;
+  mailroomLane: MailroomLane;
+  deliveredQty: number;
 };
 
 export type MailroomPoCard = {
@@ -154,34 +158,16 @@ export type MailroomPoCard = {
   lines: MailroomBoardLine[];
 };
 
-export type MailroomStagingLine = {
-  salesOrderId: string;
-  soNumber: string;
-  salesOrderLineId: string;
-  customerName: string;
-  itemName: string;
-  unit: string;
-  reservedQty: number;
-  orderedQty: number;
-  remainingQty: number;
-  rate: number;
-};
-
-export type MailroomStagingRide = {
-  draftRunId: string;
-  rideName: string | null;
-  runNumber: string;
-  runDate: string;
-  lines: MailroomStagingLine[];
-};
-
 export type MailroomBoard = {
   summary: {
-    poCount: number;
+    openPoCount: number;
+    packagingPoCount: number;
+    dispatchedPoCount: number;
     openLineCount: number;
+    packagingLineCount: number;
+    dispatchedLineCount: number;
     overdueLineCount: number;
     dueSoonCount: number;
-    stagingRideCount: number;
   };
   needsReview: Array<{
     id: string;
@@ -192,8 +178,9 @@ export type MailroomBoard = {
     fromPhone: string | null;
     fromAddress: string | null;
   }>;
-  poQueue: MailroomPoCard[];
-  dispatchStaging: MailroomStagingRide[];
+  openPos: MailroomPoCard[];
+  yetToDispatch: MailroomPoCard[];
+  dispatched: MailroomPoCard[];
 };
 
 export type ExternalInvoiceMatchRow = {
@@ -225,6 +212,18 @@ export function usePatchPoShipBy() {
   });
 }
 
+export function usePatchMailroomLane() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { salesOrderLineIds: string[]; lane: 'OPEN' | 'PACKAGING' }) =>
+      apiFetch<{ updated: number; lane: string }>('/inventory/inbound-orders/mailroom-board/lane', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => invalidateMailroom(qc),
+  });
+}
+
 export function useUploadExternalInvoice() {
   return useMutation({
     mutationFn: (body: {
@@ -245,22 +244,57 @@ export function useUploadExternalInvoice() {
   });
 }
 
-export function useApplyExternalInvoice() {
+export function useConfirmMailroomDispatch() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: {
       documentId: string;
-      draftRunId?: string;
-      rideName?: string;
+      fleetVehicleId: string;
+      driverName?: string | null;
+      transportMode?: 'OWN' | 'THIRD_PARTY';
+      transporterName?: string | null;
       matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
     }) =>
-      apiFetch(`/inventory/inbound-orders/mailroom-board/external-invoice/${input.documentId}/apply`, {
+      apiFetch(`/inventory/inbound-orders/mailroom-board/mailroom-dispatch/${input.documentId}/confirm`, {
         method: 'POST',
         body: JSON.stringify({
-          draftRunId: input.draftRunId,
-          rideName: input.rideName,
+          fleetVehicleId: input.fleetVehicleId,
+          driverName: input.driverName,
+          transportMode: input.transportMode,
+          transporterName: input.transporterName,
           matches: input.matches,
         }),
+      }),
+    onSuccess: () => invalidateMailroom(qc),
+  });
+}
+
+export function useRejectMailroomDispatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (documentId: string) =>
+      apiFetch(`/inventory/inbound-orders/mailroom-board/mailroom-dispatch/${documentId}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    onSuccess: () => invalidateMailroom(qc),
+  });
+}
+
+export function useDirectVehicleDispatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      salesOrderId: string;
+      fleetVehicleId: string;
+      driverName?: string | null;
+      transportMode?: 'OWN' | 'THIRD_PARTY';
+      transporterName?: string | null;
+      matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
+    }) =>
+      apiFetch('/inventory/inbound-orders/mailroom-board/direct-dispatch', {
+        method: 'POST',
+        body: JSON.stringify(input),
       }),
     onSuccess: () => invalidateMailroom(qc),
   });

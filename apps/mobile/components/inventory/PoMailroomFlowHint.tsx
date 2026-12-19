@@ -33,7 +33,7 @@ export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
               </View>
               <Text className="flex-1 text-xs text-muted leading-4">
                 <Text className="font-semibold text-text">PO mailroom: </Text>
-                drag confirmed POs or lines onto a ride card (or tap Move to dispatch) to plan the lorry.
+                drag POs between Open and Yet to dispatch, then drop on Dispatched to upload proof and assign a vehicle.
               </Text>
             </View>
           </View>
@@ -60,8 +60,8 @@ export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
         >
           PO inbox
         </Text>{' '}
-        for catalog check. After confirm, plan rides here — drop a PO or line on{' '}
-        <Text className="font-semibold text-text">New ride</Text> or an existing draft card.
+        for catalog check. After confirm, move cards across{' '}
+        <Text className="font-semibold text-text">Open → Yet to dispatch → Dispatched</Text> (auto-packaging after 3 idle days).
       </Text>
     </View>
   );

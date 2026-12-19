@@ -21,8 +21,12 @@ import {
 } from '../services/inbound-order.service';
 import {
   applyExternalInvoice as applyExternalInvoiceService,
+  confirmMailroomDispatch as confirmMailroomDispatchService,
+  directVehicleDispatch as directVehicleDispatchService,
   getMailroomBoard,
+  patchMailroomLane as patchMailroomLaneService,
   patchMailroomShipBy as patchMailroomShipByService,
+  rejectMailroomDispatch as rejectMailroomDispatchService,
   uploadExternalInvoice as uploadExternalInvoiceService,
 } from '../services/inbound-mailroom.service';
 import { ok, created } from '../utils/response';
@@ -212,6 +216,15 @@ export async function patchMailroomShipBy(req: Request, res: Response, next: Nex
   }
 }
 
+export async function patchMailroomLane(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await patchMailroomLaneService(companyId, userId, role, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function uploadExternalInvoice(req: Request, res: Response, next: NextFunction) {
   try {
     const { companyId, id: userId, role } = req.user!;
@@ -226,6 +239,35 @@ export async function applyExternalInvoice(req: Request, res: Response, next: Ne
     const { companyId, id: userId, role } = req.user!;
     const { documentId } = req.params as { documentId: string };
     ok(res, await applyExternalInvoiceService(companyId, userId, role, documentId, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function confirmMailroomDispatch(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const { documentId } = req.params as { documentId: string };
+    ok(res, await confirmMailroomDispatchService(companyId, userId, role, documentId, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function rejectMailroomDispatch(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const { documentId } = req.params as { documentId: string };
+    ok(res, await rejectMailroomDispatchService(companyId, userId, role, documentId));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function directVehicleDispatch(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await directVehicleDispatchService(companyId, userId, role, req.body));
   } catch (err) {
     next(err);
   }
