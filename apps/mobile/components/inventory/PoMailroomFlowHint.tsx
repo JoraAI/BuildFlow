@@ -1,0 +1,68 @@
+/**
+ * Explains the two PO completion paths on enterprise IM.
+ */
+import React from 'react';
+import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { Card } from '@/components/ui';
+
+type Variant = 'home' | 'inbox';
+
+export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
+  const router = useRouter();
+
+  if (variant === 'inbox') {
+    return (
+      <View className="mx-4 mb-3">
+        <Card className="p-3 border border-border bg-surface">
+          <Text className="text-xs font-semibold text-text mb-2">How POs get fulfilled</Text>
+          <View className="gap-2">
+            <View className="flex-row gap-2">
+              <View className="w-5 h-5 rounded-full bg-primary/15 items-center justify-center mt-0.5">
+                <Text className="text-[10px] font-bold text-primary">1</Text>
+              </View>
+              <Text className="flex-1 text-xs text-muted leading-4">
+                <Text className="font-semibold text-text">Here (PO inbox): </Text>
+                map lines to your catalog and confirm → sales order.
+              </Text>
+            </View>
+            <View className="flex-row gap-2">
+              <View className="w-5 h-5 rounded-full bg-primary/15 items-center justify-center mt-0.5">
+                <Text className="text-[10px] font-bold text-primary">2</Text>
+              </View>
+              <Text className="flex-1 text-xs text-muted leading-4">
+                <Text className="font-semibold text-text">Home mailroom: </Text>
+                drag confirmed POs or lines onto a ride card (or tap Move to dispatch) to plan the lorry.
+              </Text>
+            </View>
+          </View>
+          <Pressable
+            onPress={() => router.push('/inventory' as never)}
+            className="mt-3 flex-row items-center gap-1 self-start active:opacity-70"
+          >
+            <Ionicons name="home-outline" size={14} color="#ea580c" />
+            <Text className="text-xs font-semibold text-primary">Open mailroom on Home</Text>
+          </Pressable>
+        </Card>
+      </View>
+    );
+  }
+
+  return (
+    <View className="mb-3">
+      <Text className="text-sm font-bold text-text">PO mailroom</Text>
+      <Text className="text-xs text-muted mt-1 leading-4">
+        New POs land in{' '}
+        <Text
+          className="font-semibold text-primary"
+          onPress={() => router.push('/inventory/inbound-orders' as never)}
+        >
+          PO inbox
+        </Text>{' '}
+        for catalog check. After confirm, plan rides here — drop a PO or line on{' '}
+        <Text className="font-semibold text-text">New ride</Text> or an existing draft card.
+      </Text>
+    </View>
+  );
+}

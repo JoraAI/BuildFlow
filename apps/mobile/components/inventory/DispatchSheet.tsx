@@ -37,11 +37,19 @@ type PickRow = OpenShipmentLine & {
   tentativeReachLocal: string;
 };
 
+export type MailroomSheetContext = {
+  poLabel?: string;
+  customerName?: string;
+  dropTargetLabel?: string;
+  entry?: 'drag_po' | 'drag_line' | 'tap';
+};
+
 export type DispatchSheetPreset = {
   salesOrderId?: string;
   preselectLineIds?: string[];
   qtyByLineId?: Record<string, string>;
   draftRunId?: string;
+  mailroomContext?: MailroomSheetContext;
 };
 
 const DispatchLineRow = memo(function DispatchLineRow({
@@ -457,11 +465,24 @@ export function DispatchSheet({
           >
             <BusyOverlay visible={busy} />
             <View className="px-4 pt-4 pb-2 shrink-0">
-              <Text className="text-lg font-bold text-text">Add to ride</Text>
-              <Text className="text-xs text-muted mt-1">
-                Pick a draft ride or start a new one, choose lines, and set ride date and planned
-                departure. Assign the lorry and start the ride on the ride board.
+              <Text className="text-lg font-bold text-text">
+                {preset?.mailroomContext ? 'Plan dispatch' : 'Add to ride'}
               </Text>
+              {preset?.mailroomContext ? (
+                <Text className="text-xs text-muted mt-1 leading-4">
+                  {[preset.mailroomContext.poLabel, preset.mailroomContext.customerName]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {preset.mailroomContext.dropTargetLabel
+                    ? ` → ${preset.mailroomContext.dropTargetLabel}`
+                    : ''}
+                </Text>
+              ) : (
+                <Text className="text-xs text-muted mt-1">
+                  Pick a draft ride or start a new one, choose lines, and set ride date and planned
+                  departure. Assign the lorry and start the ride on the ride board.
+                </Text>
+              )}
             </View>
 
             <ScrollView

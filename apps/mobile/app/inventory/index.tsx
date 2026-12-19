@@ -7,6 +7,7 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, ScrollView, Pressable, RefreshControl, type DimensionValue } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { LoadingSkeleton, toast } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useManufacturerVertical } from '@/hooks/useInventoryVertical';
@@ -20,6 +21,9 @@ import { CompanyLogo } from '@/components/ui/Avatar';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { IncomeExpenseSection } from '@/components/inventory/IncomeExpenseSection';
 import { UpcomingDeliveriesSection } from '@/components/inventory/UpcomingDeliveriesSection';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
+import { PoMailroomFlowHint } from '@/components/inventory/PoMailroomFlowHint';
+import { PoMailroomBoard } from '@/components/inventory/PoMailroomBoard';
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
@@ -43,6 +47,8 @@ export default function InventoryHomeScreen() {
   const date = todayISO();
   const summaryQ = useDailySalesSummary(date, true);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const enterpriseIm = isEnterpriseImSurface();
+  const qc = useQueryClient();
 
   const lowStock = useMemo(() => {
     return (stock ?? [])
@@ -86,9 +92,14 @@ export default function InventoryHomeScreen() {
           refreshing={pullRefreshing}
           onRefresh={() => {
             setPullRefreshing(true);
-            void Promise.all([refetch(), refetchStock(), summaryQ.refetch()]).finally(() =>
-              setPullRefreshing(false),
-            );
+            void Promise.all([
+              refetch(),
+              refetchStock(),
+              summaryQ.refetch(),
+              enterpriseIm
+                ? qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] })
+                : Promise.resolve(),
+            ]).finally(() => setPullRefreshing(false));
           }}
         />
       }
@@ -102,6 +113,17 @@ export default function InventoryHomeScreen() {
           <Text className="text-xs text-muted">Today · {date}</Text>
         </View>
       </View>
+
+      {enterpriseIm ? (
+        <View className="mb-5 rounded-2xl border border-border bg-card p-4">
+          <PoMailroomFlowHint variant="home" />
+          <PoMailroomBoard
+            onReviewPo={(inboundId) =>
+              router.push(`/inventory/inbound-orders?review=${inboundId}` as never)
+            }
+          />
+        </View>
+      ) : null}
 
       {isLoading ? (
         <View className="flex-row flex-wrap gap-3 mb-4">
