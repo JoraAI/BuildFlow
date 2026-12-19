@@ -138,13 +138,15 @@ export default function InboundOrdersScreen() {
       </View>
 
       {enterpriseBoard && viewMode === 'board' ? (
-        <PoMailroomBoard
-          onReviewPo={(inboundId) => {
-            const row = rows.find((r: InboundOrderMessage) => r.id === inboundId);
-            if (row) openReviewIfNeeded(row);
-            else router.push(`/inventory/inbound-orders?review=${inboundId}` as never);
-          }}
-        />
+        <View className="flex-1 min-h-0">
+          <PoMailroomBoard
+            onReviewPo={(inboundId) => {
+              const row = rows.find((r: InboundOrderMessage) => r.id === inboundId);
+              if (row) openReviewIfNeeded(row);
+              else router.push(`/inventory/inbound-orders?review=${inboundId}` as never);
+            }}
+          />
+        </View>
       ) : null}
 
       {viewMode === 'list' && list.isLoading ? (

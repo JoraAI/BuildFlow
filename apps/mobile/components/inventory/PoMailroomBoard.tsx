@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom board (queue vs draft ride staging).
  */
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Pressable, Platform } from 'react-native';
+import { View, Text, ScrollView, Pressable, Platform, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import * as DocumentPicker from 'expo-document-picker';
@@ -57,48 +57,65 @@ function PoCardContent({
   onMoveDispatch,
   onEditShipBy,
   onUploadInvoice,
+  compactActions,
 }: {
   card: MailroomPoCard;
   onMoveDispatch: () => void;
   onEditShipBy: () => void;
   onUploadInvoice: () => void;
+  compactActions?: boolean;
 }) {
   const badge = slaBadge(card.sla);
   const poLabel = card.externalPoNumber ? `PO ${card.externalPoNumber}` : card.soNumber;
 
   return (
-  <>
-    <View className="flex-row items-start justify-between gap-2">
-      <View className="flex-1 min-w-0">
-        <View className="flex-row flex-wrap items-center gap-1 mb-1">
-          <Badge label={inboundChannelLabel(card.channel as never)} color="neutral" />
-          {badge ? <Badge label={badge.label} color={badge.color} /> : null}
+    <>
+      <View className="flex-row items-start justify-between gap-2">
+        <View className="flex-1 min-w-0">
+          <View className="flex-row flex-wrap items-center gap-1 mb-1">
+            <Badge label={inboundChannelLabel(card.channel as never)} color="neutral" />
+            {badge ? <Badge label={badge.label} color={badge.color} /> : null}
+          </View>
+          <Text className="text-sm font-semibold text-text" numberOfLines={1}>
+            {poLabel} · {card.customerName}
+          </Text>
+          <Text className="text-xs text-muted mt-0.5">
+            {card.lines.length} line{card.lines.length === 1 ? '' : 's'} · ship by {card.shipBy}
+          </Text>
         </View>
-        <Text className="text-sm font-semibold text-text" numberOfLines={1}>
-          {poLabel} · {card.customerName}
-        </Text>
-        <Text className="text-xs text-muted mt-0.5">
-          {card.lines.length} line{card.lines.length === 1 ? '' : 's'} · ship by {card.shipBy}
-        </Text>
+        {Platform.OS === 'web' ? (
+          <View className="items-center justify-center px-1">
+            <Ionicons name="move-outline" size={22} color="#64748b" accessibilityLabel="Drag to dispatch" />
+          </View>
+        ) : null}
       </View>
-      {Platform.OS === 'web' ? (
-        <Ionicons name="reorder-three-outline" size={22} color="#94a3b8" accessibilityLabel="Drag handle" />
-      ) : null}
-    </View>
-    <View className="flex-row flex-wrap gap-2 mt-3">
-      <Button label="Move to dispatch" size="sm" variant="accent" onPress={onMoveDispatch} />
-      <Button label="Edit ship-by" size="sm" variant="secondary" onPress={onEditShipBy} />
-      <Button label="Upload invoice" size="sm" variant="secondary" onPress={onUploadInvoice} />
-    </View>
-  </>
+      <View className={`flex-row flex-wrap gap-2 ${compactActions ? 'mt-2' : 'mt-3'}`}>
+        <Button label="Move to dispatch" size="sm" variant="accent" onPress={onMoveDispatch} />
+        {!compactActions ? (
+          <>
+            <Button label="Edit ship-by" size="sm" variant="secondary" onPress={onEditShipBy} />
+            <Button label="Upload invoice" size="sm" variant="secondary" onPress={onUploadInvoice} />
+          </>
+        ) : (
+          <Pressable onPress={onEditShipBy} className="px-2 py-1.5">
+            <Text className="text-xs font-semibold text-primary">Ship-by</Text>
+          </Pressable>
+        )}
+        {compactActions ? (
+          <Pressable onPress={onUploadInvoice} className="px-2 py-1.5">
+            <Text className="text-xs font-semibold text-muted">Invoice</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </>
   );
 }
 
 function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
   if (rides.length === 0) {
     return (
-      <Text className="text-sm text-muted p-3 border border-dashed border-border rounded-xl">
-        Drag a PO here or use Move to dispatch. Lines stay on draft rides until you start the ride on the trip board.
+      <Text className="text-sm text-muted text-center px-2 py-4">
+        Staged lines appear here after you add them to a draft ride. Start the ride from the trip board when ready.
       </Text>
     );
   }
@@ -120,12 +137,36 @@ function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
   );
 }
 
+function DashboardSummary({
+  summary,
+}: {
+  summary: NonNullable<ReturnType<typeof useMailroomBoard>['data']>['summary'];
+}) {
+  if (!summary) return null;
+  return (
+    <View className="px-4 pt-4 pb-6 border-t border-border/80 mt-2">
+      <Text className="text-sm font-bold text-text mb-2">Dashboard</Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingRight: 16 }}
+      >
+        <SummaryCard label="POs to ship" value={summary.poCount} />
+        <SummaryCard label="Open lines" value={summary.openLineCount} />
+        <SummaryCard label="Overdue" value={summary.overdueLineCount} tone="danger" />
+        <SummaryCard label="Due ≤24h" value={summary.dueSoonCount} tone="warning" />
+      </ScrollView>
+    </View>
+  );
+}
+
 export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const { isPhone, isDesktop } = useViewport();
   const board = useMailroomBoard();
   const uploadInvoice = useUploadExternalInvoice();
   const qc = useQueryClient();
   const { busy, run } = useBusy();
+  const [pullRefreshing, setPullRefreshing] = useState(false);
 
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchPreset, setDispatchPreset] = useState<DispatchSheetPreset | null>(null);
@@ -150,6 +191,10 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     setDispatchPreset(null);
     void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
   }, [qc]);
+
+  const refreshBoard = useCallback(() => {
+    void board.refetch();
+  }, [board]);
 
   const pickInvoice = useCallback(
     (card: MailroomPoCard) =>
@@ -196,12 +241,14 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
           .PoMailroomBoardWebDnD
       : null;
 
-  const twoCol = isDesktop && !isPhone;
+  const useWebDnD = Platform.OS === 'web' && WebDnD;
+  const dndLayout = isDesktop && !isPhone ? 'row' : 'column';
 
   const renderPoCard = useCallback(
-    (card: MailroomPoCard) => (
+    (card: MailroomPoCard, compact?: boolean) => (
       <PoCardContent
         card={card}
+        compactActions={compact}
         onMoveDispatch={() => openDispatch({ salesOrderId: card.salesOrderId })}
         onEditShipBy={() =>
           setShipEdit({
@@ -217,7 +264,34 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   );
 
   const emptyQueue = (
-    <Text className="text-sm text-muted p-3">No open POs — confirm inbound orders to see them here.</Text>
+    <Text className="text-sm text-muted p-3 text-center">
+      No open POs yet — confirm customer POs from the list or uploads above.
+    </Text>
+  );
+
+  const nativeQueueSection = (
+    <>
+      <View className="px-4 mb-2">
+        <Text className="text-base font-bold text-text">PO mailroom</Text>
+        <Text className="text-xs text-muted mt-1">
+          Tap <Text className="font-semibold">Move to dispatch</Text> on each card to plan the ride (drag is available on web).
+        </Text>
+      </View>
+      <Text className="text-xs font-semibold text-muted uppercase tracking-wide px-4 mb-2">Open POs</Text>
+      {poQueue.length === 0
+        ? <View className="px-4">{emptyQueue}</View>
+        : poQueue.map((card: MailroomPoCard) => (
+            <View key={card.salesOrderId} className="px-4 mb-2">
+              <Card className={`p-3 ${slaBorder(card.sla)}`}>{renderPoCard(card)}</Card>
+            </View>
+          ))}
+      <Text className="text-xs font-semibold text-muted uppercase tracking-wide px-4 mt-4 mb-2">
+        Dispatch staging
+      </Text>
+      <View className="px-4 mb-2">
+        <StagingColumn rides={staging} />
+      </View>
+    </>
   );
 
   if (board.isLoading) {
@@ -232,64 +306,61 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     );
   }
 
+  const needsReviewStrip =
+    needsReview.length > 0 ? (
+      <View className="px-4 py-3 bg-amber-500/10 border-y border-amber-500/30">
+        <Text className="text-xs font-semibold text-text mb-2">Needs catalog check</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {needsReview.map((row: (typeof needsReview)[number]) => (
+            <Pressable key={row.id} onPress={() => onReviewPo(row.id)}>
+              <Card className="p-3 min-w-[200px] border border-amber-500/50">
+                <Text className="text-xs font-semibold text-text" numberOfLines={2}>
+                  {row.subject || row.fromPhone || row.fromAddress || 'PO'}
+                </Text>
+                <Text className="text-[10px] text-muted mt-1">{row.status}</Text>
+              </Card>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+    ) : null;
+
   return (
     <View className="flex-1">
       <BusyOverlay visible={busy} />
-      {summary ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="px-4 mb-2"
-          contentContainerStyle={{ gap: 8, paddingRight: 16 }}
-        >
-          <SummaryCard label="POs to ship" value={summary.poCount} />
-          <SummaryCard label="Open lines" value={summary.openLineCount} />
-          <SummaryCard label="Overdue" value={summary.overdueLineCount} tone="danger" />
-          <SummaryCard label="Due ≤24h" value={summary.dueSoonCount} tone="warning" />
-        </ScrollView>
-      ) : null}
-
-      {needsReview.length > 0 ? (
-        <View className="px-4 mb-3">
-          <Text className="text-xs font-semibold text-muted mb-1">Needs catalog check</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            {needsReview.map((row: (typeof needsReview)[number]) => (
-              <Pressable key={row.id} onPress={() => onReviewPo(row.id)}>
-                <Card className="p-3 min-w-[200px] border border-amber-500/50">
-                  <Text className="text-xs font-semibold text-text" numberOfLines={2}>
-                    {row.subject || row.fromPhone || row.fromAddress || 'PO'}
-                  </Text>
-                  <Text className="text-[10px] text-muted mt-1">{row.status}</Text>
-                </Card>
-              </Pressable>
-            ))}
-          </ScrollView>
+      {useWebDnD ? (
+        <View className="flex-1 min-h-0 flex-shrink">
+          <WebDnD
+            poQueue={poQueue}
+            onDragEnd={onDragEnd}
+            renderPoCard={(card) => renderPoCard(card, true)}
+            emptyQueue={emptyQueue}
+            slaBorder={slaBorder}
+            stagingColumn={<StagingColumn rides={staging} />}
+            layout={dndLayout}
+            onRefresh={refreshBoard}
+          />
         </View>
-      ) : null}
-
-      {twoCol && WebDnD ? (
-        <WebDnD
-          poQueue={poQueue}
-          onDragEnd={onDragEnd}
-          renderPoCard={renderPoCard}
-          emptyQueue={emptyQueue}
-          slaBorder={slaBorder}
-          stagingColumn={<StagingColumn rides={staging} />}
-        />
       ) : (
-        <ScrollView className="flex-1 px-4" contentContainerStyle={{ paddingBottom: 48 }}>
-          <Text className="text-xs font-semibold text-muted mb-2">PO queue</Text>
-          {poQueue.length === 0
-            ? emptyQueue
-            : poQueue.map((card: MailroomPoCard) => (
-                <Card key={card.salesOrderId} className={`p-3 mb-2 ${slaBorder(card.sla)}`}>
-                  {renderPoCard(card)}
-                </Card>
-              ))}
-          <Text className="text-xs font-semibold text-muted mt-4 mb-2">Dispatch staging</Text>
-          <StagingColumn rides={staging} />
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ paddingBottom: 24 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={pullRefreshing}
+              onRefresh={() => {
+                setPullRefreshing(true);
+                void board.refetch().finally(() => setPullRefreshing(false));
+              }}
+            />
+          }
+        >
+          {nativeQueueSection}
         </ScrollView>
       )}
+
+      {needsReviewStrip}
+      <DashboardSummary summary={summary} />
 
       <DispatchSheet open={dispatchOpen} onClose={closeDispatch} preset={dispatchPreset} />
       <ShipByEditModal
