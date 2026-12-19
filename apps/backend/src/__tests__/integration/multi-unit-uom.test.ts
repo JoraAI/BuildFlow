@@ -149,6 +149,48 @@ describe('Multi-unit UOM (integration)', () => {
     expect(Number(invLines[0].quantity)).toBe(2);
     expect(Number(invLines[0].rate)).toBe(380);
 
+    const multiLine = await authPost(token, `/api/projects/${projectId}/procurement/stock/issue`, {
+      lines: [
+        { resourceId, quantity: 1, unit: 'bag', unitPrice: 380 },
+        { resourceId, quantity: 10, unit: 'kg', unitPrice: 9 },
+      ],
+      customerName: 'Multi line buyer',
+    });
+    expect(multiLine.status).toBe(201);
+    expect(
+      (multiLine.body.data.lines as Array<{ unit: string }>).map((l) => l.unit).sort(),
+    ).toEqual(['bag', 'kg']);
+
+    const summaryAfter = await authGet(
+      token,
+      `/api/projects/${projectId}/procurement/stock/summary`,
+    );
+    const rowAfter = (
+      summaryAfter.body.data as Array<{ resourceId: string; balance: number }>
+    ).find((r) => r.resourceId === resourceId);
+    // 100 kg after prior issue; -50 (1 bag) -10 (kg) = 40
+    expect(Number(rowAfter!.balance)).toBeCloseTo(40, 3);
+
+    const mergedSameUnit = await authPost(
+      token,
+      `/api/projects/${projectId}/procurement/stock/issue`,
+      {
+        lines: [
+          { resourceId, quantity: 2, unit: 'kg', unitPrice: 10 },
+          { resourceId, quantity: 3, unit: 'kg', unitPrice: 12 },
+        ],
+        customerName: 'Merged qty',
+      },
+    );
+    expect(mergedSameUnit.status).toBe(201);
+    const mergedLines = mergedSameUnit.body.data.lines as Array<{
+      quantityIssued: number;
+      unit: string;
+    }>;
+    expect(mergedLines).toHaveLength(1);
+    expect(mergedLines[0].unit).toBe('kg');
+    expect(Number(mergedLines[0].quantityIssued)).toBe(5);
+
     await authPut(token, '/api/settings/company', { multiUnitEnabled: false });
     const blocked = await authPost(token, '/api/resources', {
       name: `Blocked Alt ${Date.now()}`,

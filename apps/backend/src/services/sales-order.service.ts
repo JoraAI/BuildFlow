@@ -23,6 +23,7 @@ import {
   recalculateDraftInvoiceTotals,
 } from './invoice.service';
 import { notifyLowStock } from './inventory-alerts.service';
+import { mergeCounterSaleLines } from '../lib/merge-counter-sale-lines';
 import { resolveEffectiveRates } from './price-list.service';
 import { allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
@@ -892,13 +893,27 @@ export async function createScheduledSale(
     select: { id: true, name: true, unit: true, rate: true, gstRate: true, hsnSacCode: true },
   });
   const byId = new Map(resources.map((r) => [r.id, r]));
+  for (const l of input.lines) {
+    if (!byId.has(l.resourceId)) throw ApiError.notFound('Resource not found');
+  }
+  let scheduleLines = input.lines;
+  try {
+    scheduleLines = mergeCounterSaleLines(
+      input.lines,
+      (id) => byId.get(id)!.unit,
+      (id) => byId.get(id)!.name,
+    );
+  } catch (err) {
+    throw ApiError.badRequest(err instanceof Error ? err.message : 'Invalid checkout lines');
+  }
+
   const fallbackRates = await resolveEffectiveRates(
     companyId,
     input.customerId ?? null,
-    input.lines.filter((l) => l.unitPrice == null).map((l) => l.resourceId),
+    scheduleLines.filter((l) => l.unitPrice == null).map((l) => l.resourceId),
   );
 
-  const soLines = input.lines.map((l) => {
+  const soLines = scheduleLines.map((l) => {
     const r = byId.get(l.resourceId);
     if (!r) throw ApiError.notFound('Resource not found');
     const rate =
