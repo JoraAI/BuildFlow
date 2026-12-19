@@ -146,6 +146,8 @@ export async function allocateBatchOut(
     unit: string;
     quantity: number;
     allowExpired?: boolean;
+    /** When set, allocate up to on-hand lots without throwing if requested qty exceeds stock. */
+    allowPartial?: boolean;
   },
 ): Promise<BatchAllocation[]> {
   // Heal orphan aggregate stock (e.g. Frosty seed opening qty without lots).
@@ -169,17 +171,23 @@ export async function allocateBatchOut(
   const candidates = input.allowExpired ? [...fresh, ...expired] : fresh;
 
   const totalUsable = candidates.reduce((s, l) => s + Number(l.quantity), 0);
+  let targetQty = input.quantity;
   if (totalUsable + EPS < input.quantity) {
-    const expiredQty = round3(expired.reduce((s, l) => s + Number(l.quantity), 0));
-    const msg =
-      expiredQty > 0
-        ? `${input.resourceName}: only ${round3(totalUsable)} ${input.unit} available in non-expired lots (${expiredQty} ${input.unit} expired). Tick "Include expired" to sell it.`
-        : `${input.resourceName}: only ${round3(totalUsable)} ${input.unit} available in tracked lots, requested ${round3(input.quantity)} ${input.unit}. Stock on hand may be missing lot codes — receive stock with a batch/expiry, or re-try after deploy (legacy lot backfill).`;
-    throw ApiError.unprocessable(msg);
+    if (input.allowPartial) {
+      targetQty = totalUsable;
+    } else {
+      const expiredQty = round3(expired.reduce((s, l) => s + Number(l.quantity), 0));
+      const msg =
+        expiredQty > 0
+          ? `${input.resourceName}: only ${round3(totalUsable)} ${input.unit} available in non-expired lots (${expiredQty} ${input.unit} expired). Tick "Include expired" to sell it.`
+          : `${input.resourceName}: only ${round3(totalUsable)} ${input.unit} available in tracked lots, requested ${round3(input.quantity)} ${input.unit}. Stock on hand may be missing lot codes — receive stock with a batch/expiry, or re-try after deploy (legacy lot backfill).`;
+      throw ApiError.unprocessable(msg);
+    }
   }
+  if (targetQty <= EPS) return [];
 
   const allocations: BatchAllocation[] = [];
-  let remaining = input.quantity;
+  let remaining = targetQty;
   for (const lot of candidates) {
     if (remaining <= EPS) break;
     const lotQty = Number(lot.quantity);

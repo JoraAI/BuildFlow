@@ -2,9 +2,10 @@
  * Shared stock OUT + SO deliveredQty updates for challan / delivery-run dispatch.
  */
 import type { Prisma } from '@prisma/client';
-import { ApiError } from '../utils/errors';
 import { allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
+
+const EPS = 0.000_5;
 
 export type DispatchStockLine = {
   resourceId: string;
@@ -39,20 +40,25 @@ export async function applyDispatchStockOut(
   const byId = new Map(modes.map((r) => [r.id, r]));
 
   for (const line of opts.lines) {
+    const lineQty = Number(line.quantity);
+    if (line.salesOrderLineId) {
+      await tx.salesOrderLine.update({
+        where: { id: line.salesOrderLineId },
+        data: { deliveredQty: { increment: lineQty } },
+      });
+    }
+
     const balance = await tx.stockBalance.findUnique({
       where: {
         locationId_resourceId: { locationId: opts.locationId, resourceId: line.resourceId },
       },
     });
     const onHand = balance ? Number(balance.quantity) : 0;
-    const lineQty = Number(line.quantity);
     const factor = unitFactors.get(unitFactorKey(line.resourceId, line.unit)) ?? 1;
-    const stockQty = toBaseQty(lineQty, factor);
-    if (!balance || onHand < stockQty) {
-      throw ApiError.unprocessable(
-        `${line.itemName}: insufficient stock for dispatch (need ${stockQty} base).`,
-      );
-    }
+    const stockQtyNeeded = toBaseQty(lineQty, factor);
+    const stockQtyOut = !balance || onHand <= EPS ? 0 : Math.min(onHand, stockQtyNeeded);
+    if (stockQtyOut <= EPS) continue;
+
     const res = byId.get(line.resourceId);
     if (isBatchTracked(res?.trackingMode)) {
       const allocations = await allocateBatchOut(tx, {
@@ -60,11 +66,14 @@ export async function applyDispatchStockOut(
         resourceId: line.resourceId,
         resourceName: res?.name ?? line.itemName,
         unit: res?.unit ?? line.unit,
-        quantity: stockQty,
+        quantity: stockQtyOut,
+        allowPartial: true,
       });
+      const allocatedTotal = allocations.reduce((s, a) => s + a.quantity, 0);
+      if (allocatedTotal <= EPS) continue;
       await tx.stockBalance.update({
-        where: { id: balance.id },
-        data: { quantity: { decrement: stockQty } },
+        where: { id: balance!.id },
+        data: { quantity: { decrement: allocatedTotal } },
       });
       for (const alloc of allocations) {
         await tx.stockMovement.create({
@@ -84,28 +93,22 @@ export async function applyDispatchStockOut(
       }
     } else {
       await tx.stockBalance.update({
-        where: { id: balance.id },
-        data: { quantity: { decrement: stockQty } },
+        where: { id: balance!.id },
+        data: { quantity: { decrement: stockQtyOut } },
       });
       await tx.stockMovement.create({
         data: {
           locationId: opts.locationId,
           resourceId: line.resourceId,
-          quantity: stockQty,
+          quantity: stockQtyOut,
           type: 'OUT',
           referenceType: opts.referenceType,
           referenceId: opts.referenceId,
           notes: opts.referenceLabel,
           unitCost: Number(res?.avgCost ?? 0),
-          inventoryValue: Math.round(Number(res?.avgCost ?? 0) * stockQty * 100) / 100,
+          inventoryValue: Math.round(Number(res?.avgCost ?? 0) * stockQtyOut * 100) / 100,
           batchCode: line.batchCode ?? null,
         },
-      });
-    }
-    if (line.salesOrderLineId) {
-      await tx.salesOrderLine.update({
-        where: { id: line.salesOrderLineId },
-        data: { deliveredQty: { increment: lineQty } },
       });
     }
   }
