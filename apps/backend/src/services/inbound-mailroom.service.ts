@@ -393,7 +393,12 @@ async function extractExternalInvoiceLines(
   }
   if (!raw) throw ApiError.badRequest('AI extraction is not configured for invoices');
 
-  const parsed = JSON.parse(raw) as { lines?: InvoiceExtractLine[] };
+  let parsed: { lines?: InvoiceExtractLine[] };
+  try {
+    parsed = JSON.parse(raw) as { lines?: InvoiceExtractLine[] };
+  } catch {
+    throw ApiError.badRequest('Could not parse invoice extract — try a clearer PDF or image');
+  }
   const lines = (parsed.lines ?? []).filter((l) => l.description?.trim() && l.quantity > 0);
   if (lines.length === 0) throw ApiError.badRequest('No invoice lines found in this document');
   return lines;

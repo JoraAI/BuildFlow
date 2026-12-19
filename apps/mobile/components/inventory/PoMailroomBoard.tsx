@@ -196,10 +196,6 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
           .PoMailroomBoardWebDnD
       : null;
 
-  if (board.isLoading) {
-    return <LoadingSkeleton className="mx-4 mt-2 h-48" />;
-  }
-
   const twoCol = isDesktop && !isPhone;
 
   const renderPoCard = useCallback(
@@ -223,6 +219,18 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const emptyQueue = (
     <Text className="text-sm text-muted p-3">No open POs — confirm inbound orders to see them here.</Text>
   );
+
+  if (board.isLoading) {
+    return <LoadingSkeleton className="mx-4 mt-2 h-48" />;
+  }
+
+  if (board.isError) {
+    return (
+      <Text className="text-sm text-danger px-4 py-3">
+        Could not load mailroom board. Pull to refresh or switch to List view.
+      </Text>
+    );
+  }
 
   return (
     <View className="flex-1">

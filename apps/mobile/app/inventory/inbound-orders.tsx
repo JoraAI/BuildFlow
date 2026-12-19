@@ -68,7 +68,7 @@ export default function InboundOrdersScreen() {
   const rows = useMemo(() => list.data ?? [], [list.data]);
 
   const openReviewIfNeeded = (row: InboundOrderMessage) => {
-    if (row.status === 'NEEDS_REVIEW' || row.status === 'FAILED') setReview(row);
+    if (row.status !== 'ACCEPTED') setReview(row);
   };
 
   const { pickUpload, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
