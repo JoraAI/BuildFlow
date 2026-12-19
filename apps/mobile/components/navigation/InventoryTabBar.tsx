@@ -64,6 +64,14 @@ export const INVENTORY_PO_INBOX_NAV: InventoryNavItem = {
   href: '/inventory/inbound-orders',
 };
 
+/** Enterprise IM fulfillment board — first in Store nav; default post-login landing. */
+export const INVENTORY_MAILROOM_NAV: InventoryNavItem = {
+  key: 'mailroom',
+  label: 'PO mailroom',
+  icon: 'albums-outline',
+  href: '/inventory/mailroom',
+};
+
 /** Secondary destinations — mobile More hub + desktop sidebar (no More entry). */
 export const INVENTORY_SECONDARY_NAV: readonly InventoryNavItem[] = [
   { key: 'parties', label: 'Parties', icon: 'people-outline', href: '/inventory/parties' },
@@ -98,6 +106,9 @@ function visiblePrimaryTabs(
   const includeMore = opts?.includeMore ?? true;
   const enterpriseIm = opts?.enterpriseIm ?? isEnterpriseImSurface();
   const out: InventoryPrimaryNavItem[] = [];
+  if (enterpriseIm) {
+    out.push(INVENTORY_MAILROOM_NAV);
+  }
   for (const tab of INVENTORY_PRIMARY_TABS) {
     if (tab.key === 'production' && vertical !== 'MANUFACTURER') continue;
     if (tab.key === 'more' && !includeMore) continue;
@@ -116,6 +127,9 @@ function isPathActive(
   opts?: { onHandAsStock?: boolean; enterpriseIm?: boolean },
 ): boolean {
   const enterpriseIm = opts?.enterpriseIm ?? isEnterpriseImSurface();
+  if (key === 'mailroom' || href === '/inventory/mailroom') {
+    return pathname === '/inventory/mailroom' || pathname.startsWith('/inventory/mailroom/');
+  }
   if (key === 'home' || href === '/inventory') {
     return pathname === '/inventory' || pathname === '/inventory/';
   }

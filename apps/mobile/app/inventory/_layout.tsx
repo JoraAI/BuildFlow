@@ -130,6 +130,7 @@ function InventoryLayoutBody() {
               }}
             >
               <Stack.Screen name="index" />
+              <Stack.Screen name="mailroom" />
               <Stack.Screen name="on-hand" />
               <Stack.Screen name="stock/[resourceId]" />
               <Stack.Screen name="materials" />

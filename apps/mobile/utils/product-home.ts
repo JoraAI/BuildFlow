@@ -1,9 +1,13 @@
 import { getAppVariant, isNativeProductLocked } from '@/constants/app-variant';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 
 export type ProductMode = 'construction' | 'inventory' | undefined | null;
 
-/** Enterprise IM branch: always inventory home. */
-export function homeHrefForProduct(_productMode?: ProductMode): '/inventory' {
+export type InventoryHomeHref = '/inventory' | '/inventory/mailroom';
+
+/** Inventory entry route — enterprise IM clerks land on PO mailroom first. */
+export function homeHrefForProduct(_productMode?: ProductMode): InventoryHomeHref {
+  if (isEnterpriseImSurface()) return '/inventory/mailroom';
   return '/inventory';
 }
 

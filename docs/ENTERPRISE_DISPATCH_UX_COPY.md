@@ -7,7 +7,7 @@ Clerk-facing labels in Sales → Dispatch & challans. Two-phase ride dispatch (p
 **Two paths:**
 
 1. **PO inbox** — list, upload, review modal: map catalog lines and **Confirm as sales order** (unchanged).
-2. **Home → PO mailroom** — after confirm, plan fulfillment: drag a **whole PO** or a **single line** onto **New ride** or an **existing draft** card (web), or tap **Move to dispatch** / **Plan line** (native target picker) → **Plan dispatch** sheet.
+2. **PO mailroom** (Store nav, default landing) — after confirm, plan fulfillment: drag a **whole PO** or a **single line** onto **New ride** or an **existing draft** card (web), or tap **Move to dispatch** / **Plan line** (native target picker) → **Plan dispatch** sheet.
 
 - Staging is **draft rides** only — same **Add to ride** / **Plan dispatch** sheet as Sales.
 - **Upload invoice** (where exposed) proposes line matches; apply adds qty to a draft ride only.

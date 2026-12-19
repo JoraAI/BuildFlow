@@ -100,6 +100,32 @@ export function errorHandler(
         );
         return;
       }
+      if (column.includes('promised_ship_by')) {
+        fail(
+          res,
+          ApiError.badRequest(
+            'Database migration required: run prisma migrate deploy on the enterprise database (20261219120000_po_mailroom).',
+          ),
+        );
+        return;
+      }
+      fail(
+        res,
+        ApiError.badRequest(
+          `Database schema out of date (${column || 'missing column'}). Run prisma migrate deploy on the server, then redeploy Render.`,
+        ),
+      );
+      return;
+    }
+    if (err.code === 'P2021') {
+      const table = String(err.meta?.table ?? err.message ?? '');
+      fail(
+        res,
+        ApiError.badRequest(
+          `Database migration required (${table || 'missing table'}). Run prisma migrate deploy on the enterprise database.`,
+        ),
+      );
+      return;
     }
   }
 

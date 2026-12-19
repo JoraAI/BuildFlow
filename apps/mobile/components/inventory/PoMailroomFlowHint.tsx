@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Card } from '@/components/ui';
 
-type Variant = 'home' | 'inbox';
+type Variant = 'mailroom' | 'inbox';
 
 export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
   const router = useRouter();
@@ -32,17 +32,17 @@ export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
                 <Text className="text-[10px] font-bold text-primary">2</Text>
               </View>
               <Text className="flex-1 text-xs text-muted leading-4">
-                <Text className="font-semibold text-text">Home mailroom: </Text>
+                <Text className="font-semibold text-text">PO mailroom: </Text>
                 drag confirmed POs or lines onto a ride card (or tap Move to dispatch) to plan the lorry.
               </Text>
             </View>
           </View>
           <Pressable
-            onPress={() => router.push('/inventory' as never)}
+            onPress={() => router.push('/inventory/mailroom' as never)}
             className="mt-3 flex-row items-center gap-1 self-start active:opacity-70"
           >
-            <Ionicons name="home-outline" size={14} color="#ea580c" />
-            <Text className="text-xs font-semibold text-primary">Open mailroom on Home</Text>
+            <Ionicons name="albums-outline" size={14} color="#ea580c" />
+            <Text className="text-xs font-semibold text-primary">Open PO mailroom</Text>
           </Pressable>
         </Card>
       </View>

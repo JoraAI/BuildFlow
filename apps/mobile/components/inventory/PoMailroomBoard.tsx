@@ -442,7 +442,11 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   }
 
   if (board.isError) {
-    const errMsg = errorMessageFromUnknown(board.error, 'Could not load mailroom board.');
+    let errMsg = errorMessageFromUnknown(board.error, 'Could not load mailroom board.');
+    if (errMsg === 'Something went wrong') {
+      errMsg =
+        'Server could not load the mailroom board. Ask your admin to redeploy the latest Render API and run prisma migrate deploy on the enterprise database (PO mailroom migrations).';
+    }
     return (
       <View className="rounded-2xl border border-danger/30 bg-danger/5 p-4">
         <Text className="text-sm font-semibold text-danger">Mailroom unavailable</Text>
