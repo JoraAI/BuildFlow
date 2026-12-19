@@ -41,6 +41,8 @@ import {
 import { confirmThenRun } from '@/utils/confirm';
 import { inventorySalesHref } from '@/utils/navigation-paths';
 import { ApiError } from '@/lib/api-client';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
+import { PoMailroomBoard } from '@/components/inventory/PoMailroomBoard';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -53,6 +55,8 @@ export default function InboundOrdersScreen() {
   const router = useRouter();
   const { review: reviewParam } = useLocalSearchParams<{ review?: string }>();
   const { isPhone } = useViewport();
+  const enterpriseBoard = isEnterpriseImSurface();
+  const [viewMode, setViewMode] = useState<'board' | 'list'>(enterpriseBoard ? 'board' : 'list');
   const list = useInboundOrders();
   const accept = useAcceptInboundOrder();
   const reject = useRejectInboundOrder();
@@ -105,7 +109,27 @@ export default function InboundOrdersScreen() {
             {INBOUND_INBOX_SUBTITLE}
           </Text>
         </View>
-        <View className="items-end">
+        <View className="items-end gap-2">
+          {enterpriseBoard ? (
+            <View className="flex-row rounded-lg border border-border overflow-hidden">
+              <Pressable
+                onPress={() => setViewMode('board')}
+                className={`px-3 py-1.5 ${viewMode === 'board' ? 'bg-primary' : 'bg-card'}`}
+              >
+                <Text className={`text-xs font-semibold ${viewMode === 'board' ? 'text-white' : 'text-text'}`}>
+                  Board
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setViewMode('list')}
+                className={`px-3 py-1.5 ${viewMode === 'list' ? 'bg-primary' : 'bg-card'}`}
+              >
+                <Text className={`text-xs font-semibold ${viewMode === 'list' ? 'text-white' : 'text-text'}`}>
+                  List
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
           <InboundPoUploadButtons onUpload={pickUpload} label="Upload file" />
           <Text className="text-[10px] text-muted mt-1 text-right max-w-[140px]">
             PDF · image · Excel · CSV
@@ -113,14 +137,24 @@ export default function InboundOrdersScreen() {
         </View>
       </View>
 
-      {list.isLoading ? (
+      {enterpriseBoard && viewMode === 'board' ? (
+        <PoMailroomBoard
+          onReviewPo={(inboundId) => {
+            const row = rows.find((r: InboundOrderMessage) => r.id === inboundId);
+            if (row) openReviewIfNeeded(row);
+            else router.push(`/inventory/inbound-orders?review=${inboundId}` as never);
+          }}
+        />
+      ) : null}
+
+      {viewMode === 'list' && list.isLoading ? (
         <LoadingSkeleton className="mx-4 mt-2 h-24" />
-      ) : rows.length === 0 ? (
+      ) : viewMode === 'list' && rows.length === 0 ? (
         <EmptyState
           title="PO inbox is empty"
           description="Upload a PDF, image, or Excel PO here, or connect WhatsApp / email in Settings. After you check catalog lines and confirm, the order moves to Sales."
         />
-      ) : (
+      ) : viewMode === 'list' ? (
         <ScrollView className="flex-1" contentContainerStyle={{ paddingBottom: 48 }}>
           {rows.map((item: InboundOrderMessage) => (
             <View key={item.id} className="px-4 mb-2">
@@ -192,7 +226,7 @@ export default function InboundOrdersScreen() {
             </View>
           ))}
         </ScrollView>
-      )}
+      ) : null}
 
       {review ? (
         <ReviewModal

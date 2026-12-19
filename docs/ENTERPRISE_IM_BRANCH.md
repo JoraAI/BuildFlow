@@ -116,6 +116,7 @@ After the ERP strip, this branch starts from an IM-only baseline and adds forwar
 
 - `apps/backend/prisma/migrations/20261209160000_im_baseline`
 - `apps/backend/prisma/migrations/20260326120000_inbound_customer_pos` (inbound PO inbox)
+- `apps/backend/prisma/migrations/20261219120000_po_mailroom` (mailroom SLA ship-by, external invoice staging docs)
 
 Do **not** cherry-pick migration folders from `main`. Port schema changes as **new** migrations on this branch.
 
@@ -125,7 +126,7 @@ See **[INBOUND_CUSTOMER_POS.md](./INBOUND_CUSTOMER_POS.md)** for Gmail IMAP, Wha
 
 ## Dispatch-first fulfillment (partial batches)
 
-Customer POs are **Sales Orders**. Stock ships in waves from **Sales → Dispatch & challans**:
+Customer POs are **Sales Orders**. After confirm in **PO inbox → Board** (mailroom), clerks stage lines on draft rides without leaving the inbox; **Start ride** on the trip board still performs stock OUT (see [ENTERPRISE_DISPATCH_UX_COPY.md](./ENTERPRISE_DISPATCH_UX_COPY.md)). Stock also ships in waves from **Sales → Dispatch & challans**:
 
 - **Ready to ship** lists open line qty; **Dispatch trip** assigns qty + vehicle per line. Every live dispatch creates a **delivery run** (even one truck / one order) and stock OUT + challan(s) per customer × vehicle.
 - **Sales orders** show shipped/ordered per line, a **Partial** badge when applicable, and a shipment history of challans.

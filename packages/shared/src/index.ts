@@ -20,6 +20,7 @@ export * from './inventory-labels';
 export * from './uom';
 export * from './permissions';
 export * from './utils/date';
+export * from './utils/mailroom-sla';
 export * from './utils/procurement-eligibility';
 
 /* ------------------------------------------------------------------ */

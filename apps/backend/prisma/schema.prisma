@@ -491,7 +491,8 @@ model Company {
   gstHandoffPacks     GstHandoffPack[]
   auditorManualEntries AuditorManualEntry[]
   companyUnits        CompanyUnit[]
-  inboundOrderMessages InboundOrderMessage[]
+  inboundOrderMessages      InboundOrderMessage[]
+  externalDispatchDocuments ExternalDispatchDocument[]
   inboundCatalogAliases InboundCatalogAlias[]
   fleetVehicles         FleetVehicle[]
 
@@ -1288,7 +1289,8 @@ model SalesOrder {
   invoices         Invoice[]
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.2): sales order created from an accepted quote.
   quote            Quote?             @relation("QuoteSalesOrder")
-  inboundMessages  InboundOrderMessage[]
+  inboundMessages           InboundOrderMessage[]
+  externalDispatchDocuments ExternalDispatchDocument[]
 
   @@index([companyId])
   @@index([companyId, source])
@@ -1320,12 +1322,44 @@ model InboundOrderMessage {
   updatedAt    DateTime            @updatedAt @map("updated_at")
 
   company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  salesOrder SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  salesOrder                SalesOrder?                @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  externalDispatchDocuments ExternalDispatchDocument[]
 
   @@unique([companyId, channel, externalId])
   @@index([companyId, status])
   @@index([companyId, receivedAt])
   @@map("inbound_order_messages")
+}
+
+enum ExternalDispatchDocumentStatus {
+  PENDING
+  REVIEW
+  APPLIED
+  REJECTED
+}
+
+/// Third-party sales invoice upload → LLM match → stage lines on draft ride (planning only).
+model ExternalDispatchDocument {
+  id                    String                         @id @default(uuid()) @db.Uuid
+  companyId             String                         @map("company_id") @db.Uuid
+  inboundOrderMessageId String?                        @map("inbound_order_message_id") @db.Uuid
+  salesOrderId          String                         @map("sales_order_id") @db.Uuid
+  filename              String
+  contentType           String                         @map("content_type")
+  status                ExternalDispatchDocumentStatus @default(REVIEW)
+  extractJson           Json?                          @map("extract_json")
+  matchJson             Json?                          @map("match_json")
+  createdBy             String?                        @map("created_by") @db.Uuid
+  createdAt             DateTime                       @default(now()) @map("created_at")
+  updatedAt             DateTime                       @updatedAt @map("updated_at")
+
+  company     Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  inbound     InboundOrderMessage? @relation(fields: [inboundOrderMessageId], references: [id], onDelete: SetNull)
+  salesOrder  SalesOrder           @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, salesOrderId])
+  @@index([companyId, status])
+  @@map("external_dispatch_documents")
 }
 
 /// Company-scoped alias memory for inbound PO catalog matching (description / SKU → resource).
@@ -1359,6 +1393,8 @@ model SalesOrderLine {
   amount        Decimal @default(0) @db.Decimal(14, 2)
   gstRate       Decimal @default(0) @map("gst_rate") @db.Decimal(5, 2)
   deliveredQty  Decimal @default(0) @map("delivered_qty") @db.Decimal(12, 3)
+  /// Overrides sales order expectedDelivery for mailroom SLA on this line.
+  promisedShipBy DateTime? @map("promised_ship_by") @db.Date
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   invoiceLineItems InvoiceLineItem[]

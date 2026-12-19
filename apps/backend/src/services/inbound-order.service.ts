@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { InboundOrderChannel, InboundOrderStatus, Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
+import { ensureSalesOrderDefaultShipBy } from './inbound-mailroom.service';
 import { ApiError } from '../utils/errors';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
@@ -902,6 +903,7 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
           companyId,
         });
       });
+      await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, msg.receivedAt);
       return prisma.inboundOrderMessage.update({
         where: { id },
         data: { status: 'ACCEPTED', salesOrderId, extractJson: extract as unknown as Prisma.InputJsonValue },
@@ -916,6 +918,7 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   if (!salesOrderId) throw ApiError.badRequest('Could not build draft sales order');
 
   await updateSalesOrderStatus(companyId, userId, role, salesOrderId, 'confirm');
+  await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, msg.receivedAt);
 
   await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
     logger.warn('inbound catalog alias upsert failed on accept', { error: String(e), companyId });

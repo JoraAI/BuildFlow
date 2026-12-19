@@ -19,6 +19,12 @@ import {
   requestWhatsAppQr,
   disconnectWhatsAppBridge,
 } from '../services/inbound-order.service';
+import {
+  applyExternalInvoice as applyExternalInvoiceService,
+  getMailroomBoard,
+  patchMailroomShipBy as patchMailroomShipByService,
+  uploadExternalInvoice as uploadExternalInvoiceService,
+} from '../services/inbound-mailroom.service';
 import { ok, created } from '../utils/response';
 import { recordAudit } from '../utils/audit';
 
@@ -183,6 +189,43 @@ export async function waDisconnect(req: Request, res: Response, next: NextFuncti
   try {
     const { companyId, id: userId, role } = req.user!;
     ok(res, await disconnectWhatsAppBridge(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function mailroomBoard(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getMailroomBoard(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchMailroomShipBy(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await patchMailroomShipByService(companyId, userId, role, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function uploadExternalInvoice(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await uploadExternalInvoiceService(companyId, userId, role, req.body));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function applyExternalInvoice(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const { documentId } = req.params as { documentId: string };
+    ok(res, await applyExternalInvoiceService(companyId, userId, role, documentId, req.body));
   } catch (err) {
     next(err);
   }

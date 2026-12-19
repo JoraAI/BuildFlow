@@ -30,10 +30,20 @@ Confirm → Sales Order CONFIRMED
 UI entry points:
 
 - **PO inbox** — bottom tab (enterprise IM) or **More → PO inbox**; WhatsApp/email ingest, manual upload, map catalog, confirm → sales order
+- **PO mailroom board** (enterprise IM, default **Board** view) — accepted POs on the left, **dispatch staging** (draft rides) on the right; **Move to dispatch** or web drag opens the same **Add to ride** sheet as Sales → Ready to ship. Ship-by defaults to **PO received + 3 calendar days** (editable per PO or line; red overdue, yellow due within 24h). Optional **Upload invoice** (third-party billing PDF) → AI match → review → stage on a draft ride only (no stock OUT until **Start ride** on the trip board).
 - **Sales** (Orders tab) — **Customer POs** card links to inbox; confirmed orders list here
 - **Settings → Customer PO channels** — WhatsApp + email only
 
 API base: `/api/inventory/inbound-orders` (auth + inventory plan required).
+
+Mailroom board API (enterprise IM):
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/mailroom-board` | PO queue + draft ride staging + SLA summary |
+| `PATCH` | `/mailroom-board/ship-by` | Update `expectedDelivery` or per-line `promisedShipBy` |
+| `POST` | `/mailroom-board/external-invoice` | Upload invoice → LLM extract + fuzzy match (review) |
+| `POST` | `/mailroom-board/external-invoice/:documentId/apply` | Confirmed matches → draft ride lines only |
 
 ---
 

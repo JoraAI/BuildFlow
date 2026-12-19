@@ -5,9 +5,17 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { invalidateTransactions } from '@/services/sales.queries';
 
+const KEY = ['inbound-orders'] as const;
+const MAILROOM_KEY = ['inbound-orders', 'mailroom-board'] as const;
+
+function invalidateMailroom(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: MAILROOM_KEY });
+  invalidateTransactions(qc);
+}
+
 function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: KEY });
-  invalidateTransactions(qc);
+  invalidateMailroom(qc);
   void qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
 }
 
@@ -121,7 +129,142 @@ export type WhatsAppBridgeStatus = {
   disclaimer: string;
 };
 
-const KEY = ['inbound-orders'] as const;
+export type ShipBySla = 'ok' | 'due_soon' | 'overdue';
+
+export type MailroomBoardLine = {
+  salesOrderLineId: string;
+  itemName: string;
+  remainingQty: number;
+  unit: string;
+  reservedQty: number;
+  shipBy: string;
+  sla: ShipBySla;
+};
+
+export type MailroomPoCard = {
+  inboundId: string;
+  salesOrderId: string;
+  soNumber: string;
+  customerName: string;
+  channel: string;
+  externalPoNumber: string | null;
+  receivedAt: string;
+  shipBy: string;
+  sla: ShipBySla;
+  lines: MailroomBoardLine[];
+};
+
+export type MailroomStagingLine = {
+  salesOrderId: string;
+  soNumber: string;
+  salesOrderLineId: string;
+  customerName: string;
+  itemName: string;
+  unit: string;
+  reservedQty: number;
+  orderedQty: number;
+  remainingQty: number;
+  rate: number;
+};
+
+export type MailroomStagingRide = {
+  draftRunId: string;
+  rideName: string | null;
+  runNumber: string;
+  runDate: string;
+  lines: MailroomStagingLine[];
+};
+
+export type MailroomBoard = {
+  summary: {
+    poCount: number;
+    openLineCount: number;
+    overdueLineCount: number;
+    dueSoonCount: number;
+    stagingRideCount: number;
+  };
+  needsReview: Array<{
+    id: string;
+    channel: string;
+    subject: string | null;
+    status: string;
+    receivedAt: string;
+    fromPhone: string | null;
+    fromAddress: string | null;
+  }>;
+  poQueue: MailroomPoCard[];
+  dispatchStaging: MailroomStagingRide[];
+};
+
+export type ExternalInvoiceMatchRow = {
+  salesOrderLineId: string;
+  itemName: string;
+  suggestedQty: number;
+  maxQty: number;
+  confidence: number;
+  invoiceDescription: string;
+};
+
+export function useMailroomBoard(enabled = true) {
+  return useQuery({
+    queryKey: MAILROOM_KEY,
+    enabled,
+    queryFn: () => apiFetch<MailroomBoard>('/inventory/inbound-orders/mailroom-board'),
+  });
+}
+
+export function usePatchPoShipBy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { salesOrderId?: string; salesOrderLineId?: string; shipBy: string }) =>
+      apiFetch<{ shipBy: string }>('/inventory/inbound-orders/mailroom-board/ship-by', {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => invalidateMailroom(qc),
+  });
+}
+
+export function useUploadExternalInvoice() {
+  return useMutation({
+    mutationFn: (body: {
+      salesOrderId: string;
+      inboundOrderMessageId?: string;
+      fileContent: string;
+      filename: string;
+      contentType: string;
+    }) =>
+      apiFetch<{
+        documentId: string;
+        matches: ExternalInvoiceMatchRow[];
+        extractedLines: Array<{ description: string; quantity: number }>;
+      }>('/inventory/inbound-orders/mailroom-board/external-invoice', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+  });
+}
+
+export function useApplyExternalInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      documentId: string;
+      draftRunId?: string;
+      rideName?: string;
+      matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
+    }) =>
+      apiFetch(`/inventory/inbound-orders/mailroom-board/external-invoice/${input.documentId}/apply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          draftRunId: input.draftRunId,
+          rideName: input.rideName,
+          matches: input.matches,
+        }),
+      }),
+    onSuccess: () => invalidateMailroom(qc),
+  });
+}
 
 export function useInboundOrders(status?: InboundOrderStatus) {
   return useQuery({

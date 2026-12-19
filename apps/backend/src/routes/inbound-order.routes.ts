@@ -13,6 +13,10 @@ import {
   inboundOrderIdParamsSchema,
   patchInboundOrderSchema,
   emailInboxSettingsSchema,
+  patchMailroomShipBySchema,
+  externalInvoiceUploadSchema,
+  applyExternalInvoiceSchema,
+  externalInvoiceDocumentIdParamsSchema,
 } from '@buildflow/shared';
 
 export const inboundOrderRouter = Router();
@@ -39,6 +43,25 @@ inboundOrderRouter.post('/whatsapp/qr', ownerOnly, ctrl.waQr);
 inboundOrderRouter.post('/whatsapp/disconnect', ownerOnly, ctrl.waDisconnect);
 
 inboundOrderRouter.post('/upload', canManage, validate({ body: inboundOrderUploadSchema }), ctrl.upload);
+inboundOrderRouter.get('/mailroom-board', canManage, ctrl.mailroomBoard);
+inboundOrderRouter.patch(
+  '/mailroom-board/ship-by',
+  canManage,
+  validate({ body: patchMailroomShipBySchema }),
+  ctrl.patchMailroomShipBy,
+);
+inboundOrderRouter.post(
+  '/mailroom-board/external-invoice',
+  canManage,
+  validate({ body: externalInvoiceUploadSchema }),
+  ctrl.uploadExternalInvoice,
+);
+inboundOrderRouter.post(
+  '/mailroom-board/external-invoice/:documentId/apply',
+  canManage,
+  validate({ params: externalInvoiceDocumentIdParamsSchema, body: applyExternalInvoiceSchema }),
+  ctrl.applyExternalInvoice,
+);
 inboundOrderRouter.get('/:id', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.getOne);
 inboundOrderRouter.patch(
   '/:id',

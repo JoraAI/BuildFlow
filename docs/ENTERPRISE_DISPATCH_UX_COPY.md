@@ -2,6 +2,13 @@
 
 Clerk-facing labels in Sales → Dispatch & challans. Two-phase ride dispatch (plan lines, then execute on the board).
 
+## PO mailroom board (PO inbox → Board)
+
+- **Board** (default on enterprise IM) stages lines on **draft rides** in the right column — same **Add to ride** sheet as Sales.
+- **List** toggles back to the classic inbox audit/review list.
+- **Upload invoice** on a PO card proposes line matches; **Apply to dispatch column** adds qty to a draft ride only.
+- Stock still moves only when the clerk taps **Start ride** on the ride board (unchanged).
+
 ## Add to ride sheet
 
 1. **Select ride** — **New ride** (enter a **ride name** once) or pick an existing **draft** by name across sales orders (name cannot be changed later).

@@ -18,6 +18,7 @@
   "dependencies": {
     "@buildflow/shared": "workspace:*",
     "@expo/vector-icons": "^14.0.0",
+    "@hello-pangea/dnd": "^18.0.1",
     "@react-native-async-storage/async-storage": "1.23.1",
     "@react-native-community/datetimepicker": "8.0.1",
     "@react-native-community/netinfo": "^11.3.0",
