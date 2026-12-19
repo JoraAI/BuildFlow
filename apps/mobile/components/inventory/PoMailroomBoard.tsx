@@ -1,14 +1,13 @@
 /**
  * Enterprise IM — PO mailroom board (queue vs draft ride staging).
  */
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Pressable, Platform, RefreshControl } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
 import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
-import { Card, Button, LoadingSkeleton, Badge, BusyOverlay, useBusy } from '@/components/ui';
+import { Card, Button, LoadingSkeleton, BusyOverlay, useBusy } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useMailroomBoard,
@@ -17,8 +16,8 @@ import {
   type MailroomStagingRide,
   type MailroomBoardLine,
 } from '@/services/inbound-orders.queries';
-import { inboundChannelLabel } from '@/utils/inbound-po-labels';
 import { DispatchSheet, type DispatchSheetPreset } from '@/components/inventory/DispatchSheet';
+import { PoMailroomPoCard, poLabelFromCard } from '@/components/inventory/PoMailroomPoCard';
 import { ShipByEditModal } from '@/components/inventory/ShipByEditModal';
 import { ExternalInvoiceMatchModal } from '@/components/inventory/ExternalInvoiceMatchModal';
 import {
@@ -28,22 +27,6 @@ import {
 import { readInboundPoFileAsBase64 } from '@/hooks/useInboundPoUpload';
 import { rideDisplayName } from '@/utils/ride-display';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
-
-function slaBorder(sla: string): string {
-  if (sla === 'overdue') return 'border-danger border-2';
-  if (sla === 'due_soon') return 'border-amber-500 border-2';
-  return 'border-border';
-}
-
-function slaBadge(sla: string): { label: string; color: 'danger' | 'warning' | 'neutral' } | null {
-  if (sla === 'overdue') return { label: 'Overdue', color: 'danger' };
-  if (sla === 'due_soon') return { label: 'Due soon', color: 'warning' };
-  return null;
-}
-
-function poLabelFromCard(card: MailroomPoCard): string {
-  return card.externalPoNumber ? `PO ${card.externalPoNumber}` : card.soNumber;
-}
 
 type BoardProps = {
   onReviewPo: (inboundId: string) => void;
@@ -68,87 +51,6 @@ function SummaryCard({ label, value, tone }: { label: string; value: number; ton
   );
 }
 
-function PoCardContent({
-  card,
-  onMoveDispatch,
-  onEditShipBy,
-  onUploadInvoice,
-  compactActions,
-}: {
-  card: MailroomPoCard;
-  onMoveDispatch: () => void;
-  onEditShipBy: () => void;
-  onUploadInvoice: () => void;
-  compactActions?: boolean;
-}) {
-  const badge = slaBadge(card.sla);
-  const poLabel = poLabelFromCard(card);
-
-  return (
-    <>
-      <View className="flex-row items-start justify-between gap-2">
-        <View className="flex-1 min-w-0">
-          <View className="flex-row flex-wrap items-center gap-1 mb-1">
-            <Badge label={inboundChannelLabel(card.channel as never)} color="neutral" />
-            {badge ? <Badge label={badge.label} color={badge.color} /> : null}
-          </View>
-          <Text className="text-sm font-semibold text-text" numberOfLines={1}>
-            {poLabel} · {card.customerName}
-          </Text>
-          <Text className="text-xs text-muted mt-0.5">
-            {card.lines.length} line{card.lines.length === 1 ? '' : 's'} · ship by {card.shipBy}
-          </Text>
-        </View>
-        {Platform.OS === 'web' ? (
-          <View className="items-center justify-center px-1">
-            <Ionicons name="move-outline" size={22} color="#64748b" accessibilityLabel="Drag to dispatch" />
-          </View>
-        ) : null}
-      </View>
-      <View className={`flex-row flex-wrap gap-2 ${compactActions ? 'mt-2' : 'mt-3'}`}>
-        <Button label="Move to dispatch" size="sm" variant="accent" onPress={onMoveDispatch} />
-        {!compactActions ? (
-          <>
-            <Button label="Edit ship-by" size="sm" variant="secondary" onPress={onEditShipBy} />
-            <Button label="Upload invoice" size="sm" variant="secondary" onPress={onUploadInvoice} />
-          </>
-        ) : (
-          <Pressable onPress={onEditShipBy} className="px-2 py-1.5">
-            <Text className="text-xs font-semibold text-primary">Ship-by</Text>
-          </Pressable>
-        )}
-        {compactActions ? (
-          <Pressable onPress={onUploadInvoice} className="px-2 py-1.5">
-            <Text className="text-xs font-semibold text-muted">Invoice</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    </>
-  );
-}
-
-function NativeLineRow({
-  line,
-  onPlanLine,
-}: {
-  line: MailroomBoardLine;
-  onPlanLine: () => void;
-}) {
-  return (
-    <View className="flex-row items-center justify-between gap-2 py-2 border-t border-border/60 mt-1">
-      <View className="flex-1 min-w-0">
-        <Text className="text-xs font-medium text-text" numberOfLines={1}>
-          {line.itemName}
-        </Text>
-        <Text className="text-[10px] text-muted">
-          {line.remainingQty} {line.unit} · ship {line.shipBy}
-        </Text>
-      </View>
-      <Button label="Plan line" size="sm" variant="secondary" onPress={onPlanLine} />
-    </View>
-  );
-}
-
 function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
   if (rides.length === 0) {
     return (
@@ -160,7 +62,7 @@ function StagingColumn({ rides }: { rides: MailroomStagingRide[] }) {
   return (
     <>
       {rides.map((ride) => (
-        <Card key={ride.draftRunId} className="p-3 mb-2 border border-border">
+        <Card key={ride.draftRunId} className="p-3 mb-3 border-2 border-border rounded-2xl">
           <Text className="text-sm font-semibold text-text">
             {rideDisplayName({ rideName: ride.rideName, runNumber: ride.runNumber })} · {ride.runDate}
           </Text>
@@ -206,6 +108,7 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const qc = useQueryClient();
   const { busy, run } = useBusy();
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
 
   const [dispatchOpen, setDispatchOpen] = useState(false);
   const [dispatchPreset, setDispatchPreset] = useState<DispatchSheetPreset | null>(null);
@@ -264,6 +167,23 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const poQueue = board.data?.poQueue ?? [];
   const staging = board.data?.dispatchStaging ?? [];
   const summary = board.data?.summary;
+
+  useEffect(() => {
+    if (poQueue.length === 0) return;
+    setExpandedPoIds((prev) => {
+      if (prev.size > 0) return prev;
+      return new Set([poQueue[0]!.salesOrderId]);
+    });
+  }, [poQueue]);
+
+  const togglePoExpanded = useCallback((salesOrderId: string) => {
+    setExpandedPoIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(salesOrderId)) next.delete(salesOrderId);
+      else next.add(salesOrderId);
+      return next;
+    });
+  }, []);
 
   const findCardBySalesOrderId = useCallback(
     (salesOrderId: string) => poQueue.find((c: MailroomPoCard) => c.salesOrderId === salesOrderId),
@@ -380,22 +300,21 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     });
   }, []);
 
-  const renderPoCardActions = useCallback(
-    (card: MailroomPoCard, compact?: boolean) => (
-      <PoCardContent
-        card={card}
-        compactActions={compact}
-        onMoveDispatch={() => beginNativeDispatch(card)}
-        onEditShipBy={() =>
-          setShipEdit({
-            title: `Ship-by · ${card.soNumber}`,
-            shipBy: card.shipBy,
-            salesOrderId: card.salesOrderId,
-          })
-        }
-        onUploadInvoice={() => void pickInvoice(card)}
-      />
-    ),
+  const mailroomCardActions = useMemo(
+    () => ({
+      onMoveDispatch: (card: MailroomPoCard) => beginNativeDispatch(card),
+      onEditShipBy: (card: MailroomPoCard) =>
+        setShipEdit({
+          title: `Ship-by · ${card.soNumber}`,
+          shipBy: card.shipBy,
+          salesOrderId: card.salesOrderId,
+        }),
+      onUploadInvoice: (card: MailroomPoCard) => void pickInvoice(card),
+      onPlanLine: (card: MailroomPoCard, lineId: string) => {
+        const line = card.lines.find((l) => l.salesOrderLineId === lineId);
+        beginNativeDispatch(card, line);
+      },
+    }),
     [beginNativeDispatch, pickInvoice],
   );
 
@@ -415,20 +334,20 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
 
   const nativeQueueSection = (
     <>
-      <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">Open POs</Text>
+      <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">PO cards</Text>
       {poQueue.length === 0
         ? emptyQueue
         : poQueue.map((card: MailroomPoCard) => (
-            <View key={card.salesOrderId} className="mb-2">
-              <Card className={`p-3 ${slaBorder(card.sla)}`}>{renderPoCardActions(card)}</Card>
-              {card.lines.map((line) => (
-                <NativeLineRow
-                  key={line.salesOrderLineId}
-                  line={line}
-                  onPlanLine={() => beginNativeDispatch(card, line)}
-                />
-              ))}
-            </View>
+            <PoMailroomPoCard
+              key={card.salesOrderId}
+              card={card}
+              expanded={expandedPoIds.has(card.salesOrderId)}
+              onToggleExpand={() => togglePoExpanded(card.salesOrderId)}
+              onMoveDispatch={() => mailroomCardActions.onMoveDispatch(card)}
+              onEditShipBy={() => mailroomCardActions.onEditShipBy(card)}
+              onUploadInvoice={() => mailroomCardActions.onUploadInvoice(card)}
+              onPlanLine={(line) => beginNativeDispatch(card, line)}
+            />
           ))}
       <Text className="text-xs font-semibold text-muted uppercase tracking-wide mt-4 mb-2">
         Dispatch staging
@@ -493,9 +412,9 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
             stagingRides={staging}
             onDragEnd={onDragEnd}
             emptyQueue={emptyQueue}
-            slaBorder={slaBorder}
             layout={dndLayout}
             onRefresh={refreshBoard}
+            cardActions={mailroomCardActions}
           />
         </View>
       ) : (
