@@ -3,6 +3,7 @@
  */
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
+import { INBOUND_PO_POLL_MS, inventoryLiveQueryOptions } from '@/lib/inventory-live';
 import { invalidateTransactions } from '@/services/sales.queries';
 
 const KEY = ['inbound-orders'] as const;
@@ -197,6 +198,7 @@ export function useMailroomBoard(enabled = true) {
     queryKey: MAILROOM_KEY,
     enabled,
     queryFn: () => apiFetch<MailroomBoard>('/inventory/inbound-orders/mailroom-board'),
+    ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
 }
 
@@ -307,6 +309,7 @@ export function useInboundOrders(status?: InboundOrderStatus) {
       apiFetch<InboundOrderMessage[]>(
         `/inventory/inbound-orders${status ? `?status=${status}` : ''}`,
       ),
+    ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
 }
 
@@ -315,6 +318,7 @@ export function useInboundOrder(id: string | null) {
     queryKey: [...KEY, id],
     enabled: Boolean(id),
     queryFn: () => apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}`),
+    ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
 }
 

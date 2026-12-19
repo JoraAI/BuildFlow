@@ -9,6 +9,8 @@ import type { QueryClient } from '@tanstack/react-query';
 
 export const INVENTORY_NOTIF_POLL_MS = 8_000;
 export const INVENTORY_STOCK_POLL_MS = 10_000;
+/** Email/WhatsApp/upload PO inbox and mailroom kanban. */
+export const INBOUND_PO_POLL_MS = 15_000;
 
 const LIVE_QUERY_DEFAULTS = {
   staleTime: 0,
