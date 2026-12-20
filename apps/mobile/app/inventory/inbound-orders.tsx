@@ -34,8 +34,6 @@ import {
 import { confirmThenRun } from '@/utils/confirm';
 import { inventorySalesHref } from '@/utils/navigation-paths';
 import { handleInboundOrderAccepted } from '@/utils/inbound-po-accept';
-import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
-import { PoMailroomFlowHint } from '@/components/inventory/PoMailroomFlowHint';
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -48,7 +46,6 @@ export default function InboundOrdersScreen() {
   const router = useRouter();
   const { review: reviewParam } = useLocalSearchParams<{ review?: string }>();
   const { isPhone } = useViewport();
-  const enterpriseIm = isEnterpriseImSurface();
   const list = useInboundOrders();
   const deleteInbound = useDeleteInboundOrder();
   const [review, setReview] = useState<InboundOrderMessage | null>(null);
@@ -106,8 +103,6 @@ export default function InboundOrdersScreen() {
           </Text>
         </View>
       </View>
-
-      {enterpriseIm ? <PoMailroomFlowHint variant="inbox" /> : null}
 
       {list.isLoading ? (
         <LoadingSkeleton className="mx-4 mt-2 h-24" />

@@ -6,7 +6,6 @@ import { View, ScrollView, RefreshControl, Platform } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useViewport } from '@/hooks/useViewport';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
-import { PoMailroomFlowHint } from '@/components/inventory/PoMailroomFlowHint';
 import { PoMailroomBoard } from '@/components/inventory/PoMailroomBoard';
 
 export default function InventoryMailroomScreen() {
@@ -23,12 +22,9 @@ export default function InventoryMailroomScreen() {
   };
 
   const board = (
-    <>
-      <PoMailroomFlowHint variant="mailroom" />
-      <View className="flex-1 min-h-0 min-h-[360px]">
-        <PoMailroomBoard />
-      </View>
-    </>
+    <View className="flex-1 min-h-0 min-h-[360px]">
+      <PoMailroomBoard />
+    </View>
   );
 
   // Outer ScrollView breaks @hello-pangea/dnd pointer offset on web.
