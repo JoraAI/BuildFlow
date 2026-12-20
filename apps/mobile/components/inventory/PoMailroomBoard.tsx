@@ -41,6 +41,8 @@ import {
   type MailroomDispatchPreset,
 } from '@/components/inventory/MailroomDispatchConfirmModal';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
+import { confirmThenRun } from '@/utils/confirm';
+import { handleInboundOrderAccepted } from '@/utils/inbound-po-accept';
 
 type BoardProps = {
   /** @deprecated use inline review modal; kept for optional parent hooks */
@@ -417,9 +419,9 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
       <InboundOrderReviewModal
         message={reviewInboundId ? reviewMessage : null}
         onClose={() => setReviewInboundId(null)}
-        onAccepted={() => {
+        onAccepted={(salesOrderId, soNumber) => {
           setReviewInboundId(null);
-          toast.success('PO confirmed — moved to Open POs');
+          handleInboundOrderAccepted(router, salesOrderId, soNumber);
         }}
         onRejected={() => {
           setReviewInboundId(null);
@@ -428,10 +430,15 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
         onDelete={
           reviewInboundId
             ? () => {
-                void deleteInbound.mutateAsync(reviewInboundId).then(() => {
-                  setReviewInboundId(null);
-                  toast.success('Customer PO deleted');
-                });
+                void confirmThenRun(
+                  'Delete customer PO?',
+                  'This removes the PO from the inbox and deletes the linked draft sales order.',
+                  async () => {
+                    await deleteInbound.mutateAsync(reviewInboundId);
+                    setReviewInboundId(null);
+                    toast.success('Customer PO deleted');
+                  },
+                );
               }
             : undefined
         }

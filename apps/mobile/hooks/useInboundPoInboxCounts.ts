@@ -11,7 +11,10 @@ export function useInboundPoInboxCounts() {
     const rows = data ?? [];
     const needsCheck = rows.filter(
       (r: InboundOrderMessage) =>
-        r.status === 'NEEDS_REVIEW' || r.status === 'FAILED' || r.status === 'EXTRACTING',
+        r.status === 'NEEDS_REVIEW' ||
+        r.status === 'FAILED' ||
+        r.status === 'EXTRACTING' ||
+        r.status === 'RECEIVED',
     ).length;
     return { needsCheck, total: rows.length, isLoading };
   }, [data, isLoading]);

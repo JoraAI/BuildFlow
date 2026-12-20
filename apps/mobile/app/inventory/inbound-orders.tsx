@@ -33,6 +33,7 @@ import {
 } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
 import { inventorySalesHref } from '@/utils/navigation-paths';
+import { handleInboundOrderAccepted } from '@/utils/inbound-po-accept';
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { PoMailroomFlowHint } from '@/components/inventory/PoMailroomFlowHint';
 
@@ -194,10 +195,7 @@ export default function InboundOrdersScreen() {
         onClose={() => setReview(null)}
         onAccepted={(salesOrderId, soNumber) => {
           setReview(null);
-          toast.success(soNumber ? `Sales order ${soNumber} confirmed` : 'Sales order confirmed');
-          if (salesOrderId) {
-            router.push(inventorySalesHref({ tab: 'orders', focus: salesOrderId }) as never);
-          }
+          handleInboundOrderAccepted(router, salesOrderId, soNumber);
         }}
         onRejected={() => {
           setReview(null);
