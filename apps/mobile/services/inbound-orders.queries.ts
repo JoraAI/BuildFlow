@@ -199,6 +199,8 @@ export type ExternalInvoiceMatchRow = {
   maxQty: number;
   confidence: number;
   invoiceDescription: string;
+  /** True when AI linked this PO line to a line on the uploaded invoice. */
+  invoiceMatched?: boolean;
 };
 
 export function useMailroomBoard(enabled = true) {
@@ -247,6 +249,8 @@ export function useUploadExternalInvoice() {
         documentId: string;
         matches: ExternalInvoiceMatchRow[];
         extractedLines: Array<{ description: string; quantity: number; unit?: string | null }>;
+        extractionMethod?: 'text' | 'vision' | 'vision+text' | 'none';
+        extractWarning?: string;
       }>('/inventory/inbound-orders/mailroom-board/external-invoice', {
         method: 'POST',
         body: JSON.stringify(body),

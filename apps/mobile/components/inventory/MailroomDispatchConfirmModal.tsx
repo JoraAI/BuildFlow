@@ -56,6 +56,8 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [extractedPreview, setExtractedPreview] = useState<string[]>([]);
+  const [extractionMethod, setExtractionMethod] = useState<string | null>(null);
+  const [extractWarning, setExtractWarning] = useState<string | null>(null);
   const [matches, setMatches] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('');
@@ -66,23 +68,23 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     setUploadBusy(false);
     setUploadError(null);
     setExtractedPreview([]);
+    setExtractionMethod(null);
+    setExtractWarning(null);
     setMatches([]);
     setFleetVehicleId(null);
     setDriverName('');
   }, []);
 
-  const mergeUploadMatches = useCallback((prev: RowState[], uploaded: ExternalInvoiceMatchRow[]) => {
-    const byLine = new Map(prev.map((r) => [r.salesOrderLineId, r]));
-    for (const m of uploaded) {
-      const existing = byLine.get(m.salesOrderLineId);
-      byLine.set(m.salesOrderLineId, {
-        ...m,
-        quantity: existing?.quantity ?? String(m.suggestedQty),
-        selected: m.confidence >= 0.35 || existing?.selected === true,
-      });
-    }
-    return [...byLine.values()];
-  }, []);
+  const rowsFromUpload = useCallback((uploaded: ExternalInvoiceMatchRow[]): RowState[] => {
+    const preselect = new Set(preset?.lineIds ?? []);
+    return uploaded.map((m) => ({
+      ...m,
+      quantity: String(m.suggestedQty),
+      selected:
+        m.invoiceMatched === true &&
+        (preselect.size === 0 || preselect.has(m.salesOrderLineId)),
+    }));
+  }, [preset?.lineIds]);
 
   useEffect(() => {
     if (!visible) {
@@ -137,8 +139,14 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             l.unit ? `${l.description} · ${l.quantity} ${l.unit}` : `${l.description} · ${l.quantity}`,
           ),
         );
-        setMatches((prev) => mergeUploadMatches(prev, res.matches));
-        toast.success('Dispatch proof attached — verify quantities below');
+        setExtractionMethod(res.extractionMethod ?? null);
+        setExtractWarning(res.extractWarning ?? null);
+        setMatches(rowsFromUpload(res.matches));
+        toast.success(
+          res.extractedLines?.length
+            ? 'Invoice read with AI — matched lines are selected below'
+            : 'Proof saved — select lines manually to dispatch',
+        );
       } catch (e) {
         const msg = errorMessageFromUnknown(e, 'Could not upload dispatch proof');
         setUploadError(msg);
@@ -281,6 +289,11 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                       </Text>
                     </View>
                   </View>
+                  {extractionMethod && extractionMethod !== 'none' ? (
+                    <Text className="text-[10px] text-muted mt-1">
+                      Same AI read as PO inbox ({extractionMethod === 'vision' ? 'scan' : extractionMethod})
+                    </Text>
+                  ) : null}
                   {extractedPreview.length > 0 ? (
                     <Text className="text-[11px] text-muted mt-2">
                       Read from document: {extractedPreview.join(' · ')}
@@ -298,8 +311,14 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
               {uploadError ? (
                 <Text className="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 mt-2 mb-2">{uploadError}</Text>
               ) : null}
+              {extractWarning && documentId ? (
+                <Text className="text-xs text-amber-800 bg-amber-500/15 rounded-lg px-3 py-2 mt-2 mb-2">
+                  {extractWarning}
+                </Text>
+              ) : null}
               <Text className="text-[11px] text-muted mt-2 mb-3">
-                Invoice or packing list — we match lines before stock leaves the warehouse.
+                Invoice or packing list — AI reads it like PO inbox upload; tick lines to dispatch (unmatched lines
+                stay in Yet to dispatch).
               </Text>
               {preset && matches.length === 0 ? (
                 <Text className="text-xs text-amber-700 bg-amber-500/10 rounded-lg px-3 py-2 mb-3">
@@ -358,8 +377,14 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                           />
                           <Text className="text-sm font-medium text-text flex-1">{r.itemName}</Text>
                         </View>
-                        {documentId && r.invoiceDescription !== r.itemName ? (
-                          <Text className="text-[10px] text-muted mt-1 ml-6">Invoice: {r.invoiceDescription}</Text>
+                        {documentId ? (
+                          <Text
+                            className={`text-[10px] mt-1 ml-6 ${
+                              r.invoiceMatched ? 'text-emerald-700' : 'text-muted'
+                            }`}
+                          >
+                            {r.invoiceMatched ? 'On invoice' : 'Not on invoice'} · {r.invoiceDescription}
+                          </Text>
                         ) : null}
                       </Pressable>
                       <TextInput

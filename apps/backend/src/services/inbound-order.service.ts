@@ -539,16 +539,11 @@ export async function processInboundMessage(
     const text = await textFromAttachments(attachments, msg.rawText);
     let visionImages = collectVisionImages(attachments);
     if (visionImages.length === 0) {
-      const { isPdfAttachment, pdfPagesToVisionImages, looksLikePdfBinaryText } = await import(
-        './pdf-inbound.util'
-      );
-      for (const att of attachments) {
-        if (!att.base64 || !isPdfAttachment(att)) continue;
-        const sparseText = text.trim().length < SPARSE_TEXT_CHARS || looksLikePdfBinaryText(text);
-        if (sparseText) {
-          visionImages = await pdfPagesToVisionImages(att.base64);
-        }
-        break;
+      const att = attachments.find((a) => a.base64);
+      if (att?.base64) {
+        const { prepareInboundUploadForLlm } = await import('./inbound-document-llm.util');
+        const prep = await prepareInboundUploadForLlm(att.base64, att.filename, att.contentType);
+        visionImages = prep.visionImages;
       }
     }
     if (!text.trim() && visionImages.length === 0) {

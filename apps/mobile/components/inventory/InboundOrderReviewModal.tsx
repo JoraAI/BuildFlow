@@ -207,7 +207,8 @@ export function InboundOrderReviewModal({
                 <Text className="text-sm font-semibold text-text">Still reading this PO</Text>
                 <Text className="text-xs text-muted mt-1 leading-4">
                   Extract is in progress. This screen updates automatically; when status is Ready to check, map lines
-                  and confirm to move the PO to Open POs on the mailroom board.
+                  and confirm to move the PO to Open POs on the mailroom board. Dispatch proof on the board uses the
+                  same AI read as uploads here.
                 </Text>
               </View>
             ) : null}

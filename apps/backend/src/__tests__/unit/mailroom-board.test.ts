@@ -1,5 +1,6 @@
 import { addCalendarDays, parseDateOnlyToDate, shipBySla, worstSla } from '@buildflow/shared';
 import {
+  buildDispatchInvoiceMatchRows,
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
 } from '../../services/inbound-mailroom.service';
@@ -24,6 +25,49 @@ describe('mailroom board SLA buckets', () => {
       shipBySla(today, today),
     ];
     expect(worstSla(lines)).toBe('due_soon');
+  });
+
+  it('dispatch invoice rows select only matched packaging lines by default', () => {
+    const open = [
+      {
+        salesOrderId: 'so1',
+        salesOrderLineId: 'ln-tmt',
+        itemName: 'TMT Bar Fe500 10mm',
+        remainingQty: 2000,
+        unit: 'kg',
+        customerId: null,
+        customerName: 'A',
+        soNumber: 'SO1',
+        soStatus: 'CONFIRMED',
+        resourceId: 'r1',
+        reservedQty: 0,
+        deliveredQty: 0,
+        rate: 1,
+      },
+      {
+        salesOrderId: 'so1',
+        salesOrderLineId: 'ln-erw',
+        itemName: 'MS ERW Pipe 50mm NB',
+        remainingQty: 120,
+        unit: 'rmt',
+        customerId: null,
+        customerName: 'A',
+        soNumber: 'SO1',
+        soStatus: 'CONFIRMED',
+        resourceId: 'r2',
+        reservedQty: 0,
+        deliveredQty: 0,
+        rate: 1,
+      },
+    ] as const;
+    const rows = buildDispatchInvoiceMatchRows([...open], [
+      { description: 'TMT Bar Fe500 10mm (TMT-10MM)', quantity: 2000, unit: 'kg' },
+    ]);
+    expect(rows).toHaveLength(2);
+    const tmt = rows.find((r) => r.salesOrderLineId === 'ln-tmt');
+    const erw = rows.find((r) => r.salesOrderLineId === 'ln-erw');
+    expect(tmt?.invoiceMatched).toBe(true);
+    expect(erw?.invoiceMatched).toBe(false);
   });
 
   it('invoice line match prefers packaging SKU tokens in description', () => {

@@ -28,14 +28,10 @@ import {
 } from './delivery-run.service';
 import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
 import {
-  collectVisionImages,
-  isImageAttachment,
-  isPdfAttachment,
-} from './inbound-po-routing';
-import {
-  callLlmForExtraction as textLlm,
-  callLlmForVisionExtraction,
-} from './tender-extract.service';
+  parseLlmJsonPayload,
+  prepareInboundUploadForLlm,
+  runInboundDocumentLlm,
+} from './inbound-document-llm.util';
 
 const VEHICLE_CODE = 'V1';
 
@@ -436,44 +432,125 @@ export async function patchMailroomShipBy(
 
 type InvoiceExtractLine = { description: string; quantity: number; unit?: string | null };
 
+const DISPATCH_INVOICE_LLM_PROMPT =
+  'Extract line items from this tax invoice or dispatch proof (items leaving the warehouse). ' +
+  'Use the same care as for customer PO documents. Return STRICT JSON only: ' +
+  '{"lines":[{"description":string,"quantity":number,"unit":string|null}]}. Quantities must be > 0.';
+
+type PackagingOpenLine = Awaited<ReturnType<typeof listOpenShipments>>[number];
+
+export type DispatchInvoiceMatchRow = {
+  salesOrderLineId: string;
+  itemName: string;
+  suggestedQty: number;
+  maxQty: number;
+  confidence: number;
+  invoiceDescription: string;
+  invoiceMatched: boolean;
+};
+
 async function extractExternalInvoiceLines(
   companyId: string,
   fileContent: string,
   filename: string,
   contentType: string,
-): Promise<InvoiceExtractLine[]> {
-  const buf = Buffer.from(fileContent, 'base64');
-  const prompt =
-    'Extract line items from this sales invoice or dispatch proof document. Return STRICT JSON: ' +
-    '{"lines":[{"description":string,"quantity":number,"unit":string|null}]}. Quantities must be > 0.';
+): Promise<{
+  lines: InvoiceExtractLine[];
+  method: 'text' | 'vision' | 'vision+text' | 'none';
+  warning?: string;
+}> {
+  const prep = await prepareInboundUploadForLlm(fileContent, filename, contentType);
+  if (prep.visionImages.length === 0 && !prep.text.trim()) {
+    return {
+      lines: [],
+      method: 'none',
+      warning: 'Could not read text or images from this file — select lines manually to dispatch.',
+    };
+  }
 
-  let raw: string | null = null;
-  if (isImageAttachment({ filename, contentType })) {
-    raw = await callLlmForVisionExtraction(companyId, {
-      prompt,
-      images: [{ mime: contentType.startsWith('image/') ? contentType : 'image/jpeg', base64: fileContent }],
-    });
-  } else if (isPdfAttachment({ filename, contentType })) {
-    const visionImages = collectVisionImages([{ filename, contentType, base64: fileContent }]);
-    if (visionImages.length > 0) {
-      raw = await callLlmForVisionExtraction(companyId, { prompt, images: visionImages });
-    }
-  }
+  const { raw, method } = await runInboundDocumentLlm(companyId, DISPATCH_INVOICE_LLM_PROMPT, prep);
   if (!raw) {
-    const text = buf.length < 500_000 ? buf.toString('utf8').slice(0, 20_000) : '';
-    raw = await textLlm(companyId, `${prompt}\n\n--- DOCUMENT TEXT ---\n${text}`);
+    return {
+      lines: [],
+      method: 'none',
+      warning:
+        'AI is not configured (Settings → Integrations). Proof is saved — tick lines manually to dispatch.',
+    };
   }
-  if (!raw) throw ApiError.badRequest('AI extraction is not configured for dispatch documents');
 
   let parsed: { lines?: InvoiceExtractLine[] };
   try {
-    parsed = JSON.parse(raw) as { lines?: InvoiceExtractLine[] };
+    parsed = parseLlmJsonPayload(raw) as { lines?: InvoiceExtractLine[] };
   } catch {
-    throw ApiError.badRequest('Could not parse document extract — try a clearer PDF or image');
+    return {
+      lines: [],
+      method,
+      warning: 'AI could not parse this invoice — select lines manually to dispatch.',
+    };
   }
+
   const lines = (parsed.lines ?? []).filter((l) => l.description?.trim() && l.quantity > 0);
-  if (lines.length === 0) throw ApiError.badRequest('No line items found in this document');
-  return lines;
+  if (lines.length === 0) {
+    return {
+      lines: [],
+      method,
+      warning: 'No line items found on the invoice — select PO lines manually to dispatch.',
+    };
+  }
+  return { lines, method };
+}
+
+/** Match invoice extract to Yet-to-dispatch lines; unmatched PO lines stay available for manual opt-in. */
+export function buildDispatchInvoiceMatchRows(
+  openForOrder: PackagingOpenLine[],
+  extracted: InvoiceExtractLine[],
+): DispatchInvoiceMatchRow[] {
+  const matchedByLineId = new Map<string, DispatchInvoiceMatchRow>();
+
+  for (const inv of extracted) {
+    let best: PackagingOpenLine | null = null;
+    let bestScore = 0;
+    for (const line of openForOrder) {
+      const score = invoiceLineMatchScore(inv.description, line.itemName);
+      if (score > bestScore) {
+        bestScore = score;
+        best = line;
+      }
+    }
+    if (!best || bestScore < 0.4) continue;
+    const qty = Math.min(Number(inv.quantity), best.remainingQty);
+    if (qty <= 0) continue;
+    const prev = matchedByLineId.get(best.salesOrderLineId);
+    if (prev && prev.confidence >= bestScore) continue;
+    matchedByLineId.set(best.salesOrderLineId, {
+      salesOrderLineId: best.salesOrderLineId,
+      itemName: best.itemName,
+      suggestedQty: qty,
+      maxQty: best.remainingQty,
+      confidence: bestScore,
+      invoiceDescription: inv.description,
+      invoiceMatched: true,
+    });
+  }
+
+  const rows: DispatchInvoiceMatchRow[] = [];
+  for (const line of openForOrder) {
+    const hit = matchedByLineId.get(line.salesOrderLineId);
+    if (hit) {
+      rows.push(hit);
+      continue;
+    }
+    rows.push({
+      salesOrderLineId: line.salesOrderLineId,
+      itemName: line.itemName,
+      suggestedQty: line.remainingQty,
+      maxQty: line.remainingQty,
+      confidence: 0,
+      invoiceDescription: 'Not on this invoice — stays in Yet to dispatch unless you select it',
+      invoiceMatched: false,
+    });
+  }
+  return rows;
 }
 
 function normalizeDesc(s: string): string {
@@ -518,64 +595,15 @@ export async function uploadExternalInvoice(
     throw ApiError.badRequest('Move lines to Yet to dispatch before uploading dispatch proof');
   }
 
-  const extracted = await extractExternalInvoiceLines(
+  const extractResult = await extractExternalInvoiceLines(
     companyId,
     input.fileContent,
     input.filename,
     input.contentType,
   );
+  const { lines: extracted, method: extractionMethod, warning: extractWarning } = extractResult;
 
-  const matches: Array<{
-    salesOrderLineId: string;
-    itemName: string;
-    suggestedQty: number;
-    maxQty: number;
-    confidence: number;
-    invoiceDescription: string;
-  }> = [];
-
-  for (const inv of extracted) {
-    let best: (typeof openForOrder)[0] | null = null;
-    let bestScore = 0;
-    for (const line of openForOrder) {
-      const score = invoiceLineMatchScore(inv.description, line.itemName);
-      if (score > bestScore) {
-        bestScore = score;
-        best = line;
-      }
-    }
-    if (!best || bestScore < 0.4) continue;
-    const qty = Math.min(Number(inv.quantity), best.remainingQty);
-    if (qty <= 0) continue;
-    matches.push({
-      salesOrderLineId: best.salesOrderLineId,
-      itemName: best.itemName,
-      suggestedQty: qty,
-      maxQty: best.remainingQty,
-      confidence: bestScore,
-      invoiceDescription: inv.description,
-    });
-  }
-
-  if (matches.length === 0) {
-    for (const line of openForOrder) {
-      const inv = extracted.length === 1 ? extracted[0]! : extracted.find((row) => invoiceLineMatchScore(row.description, line.itemName) >= 0.35);
-      const qty = inv ? Math.min(Number(inv.quantity), line.remainingQty) : line.remainingQty;
-      if (qty <= 0) continue;
-      matches.push({
-        salesOrderLineId: line.salesOrderLineId,
-        itemName: line.itemName,
-        suggestedQty: qty,
-        maxQty: line.remainingQty,
-        confidence: inv ? 0.35 : 0.2,
-        invoiceDescription: inv?.description ?? 'See uploaded document',
-      });
-    }
-  }
-
-  if (matches.length === 0) {
-    throw ApiError.badRequest('Could not match document lines to PO lines — check the PO is in Yet to dispatch');
-  }
+  const matches = buildDispatchInvoiceMatchRows(openForOrder, extracted);
 
   const doc = await prisma.externalDispatchDocument.create({
     data: {
@@ -586,13 +614,23 @@ export async function uploadExternalInvoice(
       filename: input.filename,
       contentType: input.contentType,
       status: 'REVIEW',
-      extractJson: { lines: extracted } as Prisma.InputJsonValue,
+      extractJson: {
+        lines: extracted,
+        extractionMethod,
+        extractWarning,
+      } as Prisma.InputJsonValue,
       matchJson: { matches } as Prisma.InputJsonValue,
       createdBy: userId,
     },
   });
 
-  return { documentId: doc.id, matches, extractedLines: extracted };
+  return {
+    documentId: doc.id,
+    matches,
+    extractedLines: extracted,
+    extractionMethod,
+    extractWarning,
+  };
 }
 
 async function runVehicleDispatch(
@@ -679,11 +717,23 @@ export async function confirmMailroomDispatch(
   });
 
   const dispatchedAt = new Date();
+  const afterLines = await prisma.salesOrderLine.findMany({
+    where: { id: { in: lineIds } },
+    select: { id: true, quantity: true, deliveredQty: true },
+  });
+  const fullyShippedLineIds = afterLines
+    .filter((l) => Number(l.quantity) - Number(l.deliveredQty) <= 0.0001)
+    .map((l) => l.id);
+
   await prisma.$transaction([
-    prisma.salesOrderLine.updateMany({
-      where: { id: { in: lineIds } },
-      data: { mailroomLane: 'DISPATCHED' },
-    }),
+    ...(fullyShippedLineIds.length > 0
+      ? [
+          prisma.salesOrderLine.updateMany({
+            where: { id: { in: fullyShippedLineIds } },
+            data: { mailroomLane: 'DISPATCHED' },
+          }),
+        ]
+      : []),
     prisma.externalDispatchDocument.update({
       where: { id: doc.id },
       data: {
