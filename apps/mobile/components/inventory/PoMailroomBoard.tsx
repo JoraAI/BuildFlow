@@ -41,6 +41,12 @@ import {
   MailroomDispatchConfirmModal,
   type MailroomDispatchPreset,
 } from '@/components/inventory/MailroomDispatchConfirmModal';
+import {
+  MailroomPartialReasonModal,
+  type PartialReasonRow,
+} from '@/components/inventory/MailroomPartialReasonModal';
+import { MailroomPoDetailDrawer } from '@/components/inventory/MailroomPoDetailDrawer.web';
+import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { confirmThenRun } from '@/utils/confirm';
 
@@ -60,19 +66,19 @@ function SummaryCard({ label, value, tone }: { label: string; value: number; ton
 function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | undefined }) {
   if (!summary) return null;
   return (
-    <View className="pt-4 pb-2 border-t border-border/80 mt-2">
-      <Text className="text-sm font-bold text-text mb-2">Mailroom summary</Text>
+    <View className="pt-2 pb-2">
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ gap: 8, paddingRight: 16 }}
       >
-        <SummaryCard label="Incoming" value={summary.incomingPoCount ?? 0} />
-        <SummaryCard label="Open POs" value={summary.openPoCount} />
-        <SummaryCard label="Yet to dispatch" value={summary.packagingPoCount} />
+        <SummaryCard label="Total Active POs" value={summary.totalActivePoCount ?? 0} />
+        <SummaryCard label="PO" value={summary.poCount ?? summary.incomingPoCount ?? 0} />
+        <SummaryCard label="To be Dispatched" value={summary.toBeDispatchedCount ?? summary.openPoCount} />
+        <SummaryCard label="Packing" value={summary.packingCount ?? summary.packagingPoCount} />
         <SummaryCard label="Dispatched" value={summary.dispatchedPoCount} />
-        <SummaryCard label="Overdue lines" value={summary.overdueLineCount} tone="danger" />
-        <SummaryCard label="Due ≤24h" value={summary.dueSoonCount} tone="warning" />
+        <SummaryCard label="Partial Dispatched" value={summary.partialDispatchedCount ?? 0} />
+        <SummaryCard label="Overdue Items" value={summary.overduePartialItems ?? 0} tone="danger" />
       </ScrollView>
     </View>
   );
@@ -87,6 +93,11 @@ export function PoMailroomBoard() {
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
   const [dispatchPreset, setDispatchPreset] = useState<MailroomDispatchPreset | null>(null);
+  const [partialPreset, setPartialPreset] = useState<{
+    card: MailroomPoCard;
+    lineIds: string[];
+  } | null>(null);
+  const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
   const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
   const deleteInbound = useDeleteInboundOrder();
   const reviewDetail = useInboundOrder(reviewInboundId);
@@ -95,12 +106,18 @@ export function PoMailroomBoard() {
   const needsReview: MailroomIncomingRow[] = boardData?.needsReview ?? [];
   const summary = boardData?.summary;
 
-  const emptyBoard: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'dispatched'> = {
+  const emptyBoard: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'> = {
     openPos: [],
     yetToDispatch: [],
+    partialDispatched: [],
     dispatched: [],
   };
-  const columns = boardData ?? { ...emptyBoard, needsReview: [], summary: undefined };
+  const columns = boardData
+    ? {
+        ...boardData,
+        partialDispatched: boardData.partialDispatched ?? [],
+      }
+    : { ...emptyBoard, needsReview: [], summary: undefined };
 
   useEffect(() => {
     const first = columns.openPos[0]?.salesOrderId ?? columns.yetToDispatch[0]?.salesOrderId;
@@ -160,8 +177,13 @@ export function PoMailroomBoard() {
       const dnd = require('./PoMailroomBoardDnd.web') as typeof import('./PoMailroomBoardDnd.web');
       const { baseId } = dnd.parseCompositeDraggableId(result.draggableId);
 
-      if (srcCol.column === 'incoming') {
-        if (destCol.column !== 'open') return;
+      if (!mailroomDragTransitionAllowed(srcCol.column, destCol.column)) {
+        toast.error('That stage change is not allowed');
+        return;
+      }
+
+      if (srcCol.column === 'po') {
+        if (destCol.column !== 'to_be_dispatched') return;
         const inboundId = parseInboundDraggableId(baseId);
         if (inboundId) openIncomingReview(inboundId);
         return;
@@ -171,16 +193,32 @@ export function PoMailroomBoard() {
       if (!payload) return;
 
       if (destCol.column === 'dispatched') {
-        if (srcCol.column !== 'packaging') return;
-        setDispatchPreset({ card: payload.card, lineIds: payload.lineIds });
+        if (srcCol.column !== 'packing' && srcCol.column !== 'partial_dispatched') return;
+        const hasOutstanding = payload.card.lines.some(
+          (l) => payload.lineIds.includes(l.salesOrderLineId) && l.remainingQty > 0.0001,
+        );
+        if (srcCol.column === 'partial_dispatched' && hasOutstanding) {
+          setDispatchPreset({ card: payload.card, lineIds: payload.lineIds });
+          return;
+        }
+        if (srcCol.column === 'packing') {
+          setDispatchPreset({ card: payload.card, lineIds: payload.lineIds });
+          return;
+        }
+        toast.error('All outstanding quantities must be dispatched first');
         return;
       }
 
-      if (destCol.laneApi === 'OPEN' || destCol.laneApi === 'PACKAGING') {
+      if (destCol.column === 'partial_dispatched') {
+        setPartialPreset({ card: payload.card, lineIds: payload.lineIds });
+        return;
+      }
+
+      if (destCol.laneApi) {
         void patchLane.mutateAsync({
           salesOrderLineIds: payload.lineIds,
           lane: destCol.laneApi,
-        });
+        }).catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
       }
     },
     [boardData, patchLane, resolveDragPayload, openIncomingReview],
@@ -195,9 +233,36 @@ export function PoMailroomBoard() {
   const useWebDnD = Platform.OS === 'web' && WebDnD;
   const dndLayout = isDesktop && !isPhone ? 'row' : 'column';
 
+  const submitPartialReasons = useCallback(
+    (rows: PartialReasonRow[]) => {
+      if (!partialPreset) return;
+      void patchLane
+        .mutateAsync({
+          salesOrderLineIds: partialPreset.lineIds,
+          lane: 'PARTIAL_DISPATCHED',
+          partialReasons: rows.map((r) => ({
+            salesOrderLineId: r.salesOrderLineId,
+            reasonCategory: r.reasonCategory,
+            explanation: r.explanation.trim(),
+            expectedResolutionAt: r.expectedResolutionAt.trim() || null,
+          })),
+        })
+        .then(() => {
+          setPartialPreset(null);
+          toast.success('Moved to Partial Dispatched');
+        })
+        .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not save reasons')));
+    },
+    [partialPreset, patchLane],
+  );
+
   const beginNativeDispatch = useCallback((card: MailroomPoCard, line?: MailroomBoardLine) => {
-    if (line && line.mailroomLane !== 'PACKAGING') return;
-    if (!line && !card.lines.some((l) => l.mailroomLane === 'PACKAGING')) return;
+    if (line && line.mailroomLane !== 'PACKAGING' && line.mailroomLane !== 'PARTIAL_DISPATCHED') return;
+    if (
+      !line &&
+      !card.lines.some((l) => l.mailroomLane === 'PACKAGING' || l.mailroomLane === 'PARTIAL_DISPATCHED')
+    )
+      return;
     setDispatchPreset({
       card,
       lineIds: line ? [line.salesOrderLineId] : card.lines.filter((l) => l.mailroomLane === 'PACKAGING').map((l) => l.salesOrderLineId),
@@ -240,7 +305,6 @@ export function PoMailroomBoard() {
               <PoMailroomIncomingCard
                 key={row.id}
                 row={row}
-                showConfirmButton
                 onOpenReview={() => openIncomingReview(row.id)}
               />
             ))
@@ -251,7 +315,7 @@ export function PoMailroomBoard() {
   };
 
   const renderColumn = (columnId: MailroomColumnId, meta: (typeof MAILROOM_COLUMNS)[number]) => {
-    if (columnId === 'incoming') return renderIncomingColumn(meta);
+    if (columnId === 'po') return renderIncomingColumn(meta);
     const cards = cardsForColumn(columnId, columns);
     const allowDrag = columnId !== 'dispatched';
     return (
@@ -281,7 +345,7 @@ export function PoMailroomBoard() {
                     <PoMailroomDragGrip
                       label={`Move PO ${poLabelFromCard(card)}`}
                       onLongPress={() => {
-                        if (columnId === 'packaging') beginNativeDispatch(card);
+                        if (columnId === 'packing' || columnId === 'partial_dispatched') beginNativeDispatch(card);
                       }}
                     />
                   ) : undefined
@@ -312,7 +376,10 @@ export function PoMailroomBoard() {
   };
 
   const hasConfirmedPo =
-    columns.openPos.length > 0 || columns.yetToDispatch.length > 0 || columns.dispatched.length > 0;
+    columns.openPos.length > 0 ||
+    columns.yetToDispatch.length > 0 ||
+    (columns.partialDispatched?.length ?? 0) > 0 ||
+    columns.dispatched.length > 0;
 
   const reviewStubRow = reviewInboundId
     ? needsReview.find((r) => r.id === reviewInboundId)
@@ -399,6 +466,25 @@ export function PoMailroomBoard() {
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }}
       />
+
+      <MailroomPartialReasonModal
+        visible={partialPreset != null}
+        lines={
+          partialPreset
+            ? partialPreset.card.lines.filter((l) => partialPreset.lineIds.includes(l.salesOrderLineId))
+            : []
+        }
+        busy={patchLane.isPending}
+        onClose={() => setPartialPreset(null)}
+        onSubmit={submitPartialReasons}
+      />
+
+      {Platform.OS === 'web' ? (
+        <MailroomPoDetailDrawer
+          salesOrderId={detailSalesOrderId}
+          onClose={() => setDetailSalesOrderId(null)}
+        />
+      ) : null}
 
       <InboundOrderReviewModal
         message={reviewInboundId ? reviewMessage : null}

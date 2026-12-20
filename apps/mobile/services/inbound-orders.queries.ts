@@ -133,7 +133,17 @@ export type WhatsAppBridgeStatus = {
 
 export type ShipBySla = 'ok' | 'due_soon' | 'overdue';
 
-export type MailroomLane = 'OPEN' | 'PACKAGING' | 'DISPATCHED';
+export type MailroomLane = 'OPEN' | 'PACKAGING' | 'DISPATCHED' | 'PARTIAL_DISPATCHED';
+
+export type MailroomPartialHoldView = {
+  reasonCategory: string;
+  explanation: string;
+  partialSinceAt: string;
+  outstandingDays: number;
+  delayed: boolean;
+  expectedResolutionAt: string | null;
+  assignedTo: string | null;
+};
 
 export type MailroomBoardLine = {
   salesOrderLineId: string;
@@ -145,6 +155,8 @@ export type MailroomBoardLine = {
   sla: ShipBySla;
   mailroomLane: MailroomLane;
   deliveredQty: number;
+  orderedQty: number;
+  partialHold?: MailroomPartialHoldView;
 };
 
 export type MailroomPoCard = {
@@ -158,6 +170,11 @@ export type MailroomPoCard = {
   shipBy: string;
   sla: ShipBySla;
   lines: MailroomBoardLine[];
+  lineCount: number;
+  dispatchedLineQty: number;
+  remainingLineQty: number;
+  fulfillmentPercent: number;
+  hasDelayedLine: boolean;
 };
 
 export type MailroomIncomingRow = {
@@ -176,21 +193,47 @@ export type MailroomIncomingRow = {
 
 export type MailroomBoard = {
   summary: {
+    totalActivePoCount: number;
     incomingPoCount: number;
+    poCount: number;
     openPoCount: number;
+    toBeDispatchedCount: number;
     packagingPoCount: number;
+    packingCount: number;
+    partialDispatchedCount: number;
     dispatchedPoCount: number;
     openLineCount: number;
     packagingLineCount: number;
+    partialLineCount: number;
     dispatchedLineCount: number;
+    overduePartialItems: number;
     overdueLineCount: number;
     dueSoonCount: number;
   };
   needsReview: MailroomIncomingRow[];
   openPos: MailroomPoCard[];
   yetToDispatch: MailroomPoCard[];
+  partialDispatched: MailroomPoCard[];
   dispatched: MailroomPoCard[];
 };
+
+export type MailroomBoardFilters = {
+  q?: string;
+  receivedFrom?: string;
+  receivedTo?: string;
+  customers?: string[];
+  channel?: 'EMAIL' | 'WHATSAPP' | 'ALL';
+  reasonCategory?: string;
+  delayedOnly?: boolean;
+  stage?: MailroomColumnId;
+};
+
+export type MailroomColumnId =
+  | 'po'
+  | 'to_be_dispatched'
+  | 'packing'
+  | 'dispatched'
+  | 'partial_dispatched';
 
 export type ExternalInvoiceMatchRow = {
   salesOrderLineId: string;
@@ -203,11 +246,25 @@ export type ExternalInvoiceMatchRow = {
   invoiceMatched?: boolean;
 };
 
-export function useMailroomBoard(enabled = true) {
+export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters) {
   return useQuery({
-    queryKey: MAILROOM_KEY,
+    queryKey: [...MAILROOM_KEY, filters ?? {}],
     enabled,
-    queryFn: () => apiFetch<MailroomBoard>('/inventory/inbound-orders/mailroom-board'),
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (filters?.q) params.set('q', filters.q);
+      if (filters?.receivedFrom) params.set('receivedFrom', filters.receivedFrom);
+      if (filters?.receivedTo) params.set('receivedTo', filters.receivedTo);
+      if (filters?.channel) params.set('channel', filters.channel);
+      if (filters?.reasonCategory) params.set('reasonCategory', filters.reasonCategory);
+      if (filters?.delayedOnly) params.set('delayedOnly', 'true');
+      if (filters?.stage) params.set('stage', filters.stage);
+      if (filters?.customers?.length) params.set('customers', filters.customers.join(','));
+      const qs = params.toString();
+      return apiFetch<MailroomBoard>(
+        `/inventory/inbound-orders/mailroom-board${qs ? `?${qs}` : ''}`,
+      );
+    },
     ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
 }
@@ -227,7 +284,17 @@ export function usePatchPoShipBy() {
 export function usePatchMailroomLane() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { salesOrderLineIds: string[]; lane: 'OPEN' | 'PACKAGING' }) =>
+    mutationFn: (body: {
+      salesOrderLineIds: string[];
+      lane: MailroomLane;
+      partialReasons?: Array<{
+        salesOrderLineId: string;
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+        assignedTo?: string | null;
+      }>;
+    }) =>
       apiFetch<{ updated: number; lane: string }>('/inventory/inbound-orders/mailroom-board/lane', {
         method: 'PATCH',
         body: JSON.stringify(body),
@@ -268,6 +335,12 @@ export function useConfirmMailroomDispatch() {
       transportMode?: 'OWN' | 'THIRD_PARTY';
       transporterName?: string | null;
       matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
+      partialReasons?: Array<{
+        salesOrderLineId: string;
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+      }>;
     }) =>
       apiFetch(`/inventory/inbound-orders/mailroom-board/mailroom-dispatch/${input.documentId}/confirm`, {
         method: 'POST',
@@ -277,6 +350,7 @@ export function useConfirmMailroomDispatch() {
           transportMode: input.transportMode,
           transporterName: input.transporterName,
           matches: input.matches,
+          partialReasons: input.partialReasons,
         }),
       }),
     onSuccess: () => invalidateMailroom(qc),

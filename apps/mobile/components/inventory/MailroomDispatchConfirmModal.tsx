@@ -187,6 +187,14 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         }
       }
       try {
+        const partialReasons = selected
+          .filter((r) => Number(r.quantity) < r.maxQty - 0.0001)
+          .map((r) => ({
+            salesOrderLineId: r.salesOrderLineId,
+            reasonCategory: 'STOCK_UNAVAILABLE' as const,
+            explanation: `Balance ${r.maxQty - Number(r.quantity)} ${preset?.card.lines.find((l) => l.salesOrderLineId === r.salesOrderLineId)?.unit ?? ''} outstanding after dispatch`,
+          }));
+
         await confirm.mutateAsync({
           documentId,
           fleetVehicleId,
@@ -196,6 +204,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             quantity: Number(r.quantity),
             selected: true,
           })),
+          partialReasons: partialReasons.length > 0 ? partialReasons : undefined,
         });
         toast.success('Dispatched — stock updated');
         onSuccess();

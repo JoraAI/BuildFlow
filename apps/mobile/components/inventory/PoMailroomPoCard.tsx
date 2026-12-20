@@ -100,6 +100,8 @@ export function PoMailroomPoCardHeader({
         ? itemPreview.join(', ')
         : `${itemPreview.slice(0, 3).join(', ')} +${itemPreview.length - 3} more`
       : null;
+  const fulfillment = card.fulfillmentPercent ?? 0;
+  const delayed = card.hasDelayedLine === true;
 
   return (
     <View className="flex-row items-stretch flex-1 min-w-0">
@@ -122,6 +124,20 @@ export function PoMailroomPoCardHeader({
             <Text className="text-sm text-muted mt-0.5" numberOfLines={1}>
               {card.customerName}
             </Text>
+            {fulfillment > 0 || (card.remainingLineQty ?? 0) > 0 ? (
+              <View className="mt-2 mb-1">
+                <View className="h-1.5 rounded-full bg-surface overflow-hidden">
+                  <View
+                    className={`h-full rounded-full ${delayed ? 'bg-danger' : 'bg-primary'}`}
+                    style={{ width: `${Math.min(100, fulfillment)}%` }}
+                  />
+                </View>
+                <Text className="text-[10px] text-muted mt-0.5">
+                  {fulfillment}% fulfilled
+                  {(card.remainingLineQty ?? 0) > 0 ? ` · ${card.remainingLineQty} remaining` : ''}
+                </Text>
+              </View>
+            ) : null}
             <Text className="text-xs text-muted mt-1">
               {card.lines.length} item{card.lines.length === 1 ? '' : 's'} · Ship by {card.shipBy}
             </Text>

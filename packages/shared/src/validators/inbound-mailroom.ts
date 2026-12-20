@@ -1,7 +1,24 @@
 import { z } from 'zod';
+import { MAILROOM_PARTIAL_REASON_CATEGORIES } from '../mailroom/partial-dispatch';
 
-export const mailroomLaneSchema = z.enum(['OPEN', 'PACKAGING', 'DISPATCHED']);
+export const mailroomLaneSchema = z.enum(['OPEN', 'PACKAGING', 'DISPATCHED', 'PARTIAL_DISPATCHED']);
 export type MailroomLane = z.infer<typeof mailroomLaneSchema>;
+
+export const mailroomPartialReasonSchema = z.enum(MAILROOM_PARTIAL_REASON_CATEGORIES);
+
+export const mailroomLinePartialReasonInputSchema = z.object({
+  salesOrderLineId: z.string().uuid(),
+  reasonCategory: mailroomPartialReasonSchema,
+  explanation: z.string().trim().min(1).max(4000),
+  expectedResolutionAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  assignedTo: z.string().max(120).optional().nullable(),
+});
+
+export type MailroomLinePartialReasonInput = z.infer<typeof mailroomLinePartialReasonInputSchema>;
 
 export const patchMailroomShipBySchema = z
   .object({
@@ -17,10 +34,26 @@ export type PatchMailroomShipByInput = z.infer<typeof patchMailroomShipBySchema>
 
 export const patchMailroomLaneSchema = z.object({
   salesOrderLineIds: z.array(z.string().uuid()).min(1),
-  lane: z.enum(['OPEN', 'PACKAGING']),
+  lane: mailroomLaneSchema,
+  /** Required when moving to PARTIAL_DISPATCHED — one reason per line in the payload. */
+  partialReasons: z.array(mailroomLinePartialReasonInputSchema).optional(),
 });
 
 export type PatchMailroomLaneInput = z.infer<typeof patchMailroomLaneSchema>;
+
+export const patchMailroomPartialReasonSchema = z.object({
+  salesOrderLineId: z.string().uuid(),
+  reasonCategory: mailroomPartialReasonSchema,
+  explanation: z.string().trim().min(1).max(4000),
+  expectedResolutionAt: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .nullable(),
+  assignedTo: z.string().max(120).optional().nullable(),
+});
+
+export type PatchMailroomPartialReasonInput = z.infer<typeof patchMailroomPartialReasonSchema>;
 
 export const externalInvoiceUploadSchema = z.object({
   salesOrderId: z.string().uuid(),
@@ -47,6 +80,8 @@ export const confirmMailroomDispatchSchema = z.object({
   transportMode: z.enum(['OWN', 'THIRD_PARTY']).optional(),
   transporterName: z.string().max(120).optional().nullable(),
   matches: z.array(dispatchMatchLineSchema).min(1),
+  /** Required for lines that remain outstanding after this dispatch. */
+  partialReasons: z.array(mailroomLinePartialReasonInputSchema).optional(),
 });
 
 export type ConfirmMailroomDispatchInput = z.infer<typeof confirmMailroomDispatchSchema>;
@@ -65,3 +100,18 @@ export type ApplyExternalInvoiceInput = z.infer<typeof applyExternalInvoiceSchem
 export const externalInvoiceDocumentIdParamsSchema = z.object({
   documentId: z.string().uuid(),
 });
+
+export const mailroomBoardFilterSchema = z.object({
+  q: z.string().max(200).optional(),
+  receivedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  receivedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  customers: z.array(z.string()).optional(),
+  channel: z.enum(['EMAIL', 'WHATSAPP', 'ALL']).optional(),
+  reasonCategory: mailroomPartialReasonSchema.optional(),
+  delayedOnly: z.coerce.boolean().optional(),
+  stage: z
+    .enum(['po', 'to_be_dispatched', 'packing', 'dispatched', 'partial_dispatched'])
+    .optional(),
+});
+
+export type MailroomBoardFilterInput = z.infer<typeof mailroomBoardFilterSchema>;

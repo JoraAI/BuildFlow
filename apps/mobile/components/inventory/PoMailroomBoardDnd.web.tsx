@@ -204,8 +204,8 @@ function PoColumn({
               <Text className="text-[11px] text-muted text-center py-6 px-2">
                 {columnId === 'dispatched'
                   ? 'Approved dispatches appear here'
-                  : columnId === 'open'
-                    ? 'Drop incoming POs here to map catalog and confirm'
+                  : columnId === 'to_be_dispatched'
+                    ? 'Drop POs here to confirm catalog'
                     : 'Drop POs here'}
               </Text>
             ) : null}
@@ -350,7 +350,7 @@ export function PoMailroomBoardWebDnD({
   layout,
   onRefresh,
 }: {
-  board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'dispatched'>;
+  board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'>;
   needsReview: MailroomBoard['needsReview'];
   onReviewPo: (inboundId: string) => void;
   onDragEnd: (result: DropResult) => void;
@@ -360,7 +360,10 @@ export function PoMailroomBoardWebDnD({
 }) {
   const row = layout === 'row';
   const hasConfirmedPo =
-    board.openPos.length > 0 || board.yetToDispatch.length > 0 || board.dispatched.length > 0;
+    board.openPos.length > 0 ||
+    board.yetToDispatch.length > 0 ||
+    (board.partialDispatched?.length ?? 0) > 0 ||
+    board.dispatched.length > 0;
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
     const first = board.openPos[0]?.salesOrderId ?? board.yetToDispatch[0]?.salesOrderId;
@@ -414,7 +417,7 @@ export function PoMailroomBoardWebDnD({
 
         <View className={`gap-3 ${row ? 'flex-row items-start' : 'flex-col'}`}>
           {MAILROOM_COLUMNS.map((col) =>
-            col.column === 'incoming' ? (
+            col.column === 'po' ? (
               <IncomingColumn
                 key={col.column}
                 title={col.title}

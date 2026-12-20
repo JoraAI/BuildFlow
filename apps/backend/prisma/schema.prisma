@@ -493,6 +493,7 @@ model Company {
   companyUnits        CompanyUnit[]
   inboundOrderMessages      InboundOrderMessage[]
   externalDispatchDocuments ExternalDispatchDocument[]
+  salesOrderLinePartialHolds SalesOrderLinePartialHold[]
   inboundCatalogAliases InboundCatalogAlias[]
   fleetVehicles         FleetVehicle[]
 
@@ -1344,6 +1345,60 @@ enum MailroomLane {
   OPEN
   PACKAGING
   DISPATCHED
+  PARTIAL_DISPATCHED
+}
+
+enum MailroomPartialReasonCategory {
+  STOCK_UNAVAILABLE
+  SUPPLIER_DELAY
+  QUALITY_INSPECTION
+  CUSTOMER_HOLD
+  TRANSPORT_UNAVAILABLE
+  DOCUMENTATION_PENDING
+  PRICING_CLARIFICATION
+  OTHER
+}
+
+/// Active or historical partial-dispatch hold on a sales order line (delay clock + reasons).
+model SalesOrderLinePartialHold {
+  id                   String                        @id @default(uuid()) @db.Uuid
+  companyId            String                        @map("company_id") @db.Uuid
+  salesOrderLineId     String                        @map("sales_order_line_id") @db.Uuid
+  active               Boolean                       @default(true)
+  partialSinceAt       DateTime                      @map("partial_since_at") @db.Timestamptz
+  clearedAt            DateTime?                     @map("cleared_at") @db.Timestamptz
+  reasonCategory       MailroomPartialReasonCategory @map("reason_category")
+  explanation          String
+  expectedResolutionAt DateTime?                     @map("expected_resolution_at") @db.Date
+  assignedTo           String?                       @map("assigned_to")
+  createdAt            DateTime                      @default(now()) @map("created_at")
+  updatedAt            DateTime                      @updatedAt @map("updated_at")
+
+  company  Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  line     SalesOrderLine @relation(fields: [salesOrderLineId], references: [id], onDelete: Cascade)
+  audits   MailroomPartialReasonAudit[]
+
+  @@index([companyId, salesOrderLineId])
+  @@index([companyId, active])
+  @@map("sales_order_line_partial_holds")
+}
+
+model MailroomPartialReasonAudit {
+  id                  String                         @id @default(uuid()) @db.Uuid
+  partialHoldId       String                         @map("partial_hold_id") @db.Uuid
+  salesOrderLineId    String                         @map("sales_order_line_id") @db.Uuid
+  previousReason      MailroomPartialReasonCategory? @map("previous_reason")
+  newReason           MailroomPartialReasonCategory  @map("new_reason")
+  previousExplanation String?                        @map("previous_explanation")
+  newExplanation      String                         @map("new_explanation")
+  updatedBy           String?                        @map("updated_by") @db.Uuid
+  createdAt           DateTime                       @default(now()) @map("created_at")
+
+  partialHold SalesOrderLinePartialHold @relation(fields: [partialHoldId], references: [id], onDelete: Cascade)
+  line        SalesOrderLine            @relation(fields: [salesOrderLineId], references: [id], onDelete: Cascade)
+
+  @@index([salesOrderLineId])
+  @@map("mailroom_partial_reason_audits")
 }
 
 /// Dispatch proof (invoice / document) → LLM match → vehicle dispatch (enterprise mailroom).
@@ -1413,6 +1468,8 @@ model SalesOrderLine {
 
   salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   invoiceLineItems InvoiceLineItem[]
+  partialHolds       SalesOrderLinePartialHold[]
+  partialReasonAudits MailroomPartialReasonAudit[]
   @@index([salesOrderId])
   @@map("sales_order_lines")
 }

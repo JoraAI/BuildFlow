@@ -24,6 +24,8 @@ import {
   confirmMailroomDispatch as confirmMailroomDispatchService,
   directVehicleDispatch as directVehicleDispatchService,
   getMailroomBoard,
+  patchMailroomPartialReason as patchMailroomPartialReasonService,
+  getMailroomPoDetail,
   patchMailroomLane as patchMailroomLaneService,
   patchMailroomShipBy as patchMailroomShipByService,
   rejectMailroomDispatch as rejectMailroomDispatchService,
@@ -201,7 +203,26 @@ export async function waDisconnect(req: Request, res: Response, next: NextFuncti
 export async function mailroomBoard(req: Request, res: Response, next: NextFunction) {
   try {
     const { companyId, id: userId, role } = req.user!;
-    ok(res, await getMailroomBoard(companyId, userId, role));
+    ok(res, await getMailroomBoard(companyId, userId, role, req.query as never));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function mailroomPoDetail(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const salesOrderId = req.params.salesOrderId as string;
+    ok(res, await getMailroomPoDetail(companyId, userId, role, salesOrderId));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function patchMailroomPartialReason(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await patchMailroomPartialReasonService(companyId, userId, role, req.body));
   } catch (err) {
     next(err);
   }

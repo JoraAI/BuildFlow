@@ -15,6 +15,8 @@ import {
   emailInboxSettingsSchema,
   patchMailroomShipBySchema,
   patchMailroomLaneSchema,
+  patchMailroomPartialReasonSchema,
+  mailroomBoardFilterSchema,
   externalInvoiceUploadSchema,
   applyExternalInvoiceSchema,
   confirmMailroomDispatchSchema,
@@ -46,7 +48,19 @@ inboundOrderRouter.post('/whatsapp/qr', ownerOnly, ctrl.waQr);
 inboundOrderRouter.post('/whatsapp/disconnect', ownerOnly, ctrl.waDisconnect);
 
 inboundOrderRouter.post('/upload', canManage, validate({ body: inboundOrderUploadSchema }), ctrl.upload);
-inboundOrderRouter.get('/mailroom-board', canManage, ctrl.mailroomBoard);
+inboundOrderRouter.get(
+  '/mailroom-board',
+  canManage,
+  validate({ query: mailroomBoardFilterSchema.partial() }),
+  ctrl.mailroomBoard,
+);
+inboundOrderRouter.get('/mailroom-board/po/:salesOrderId', canManage, ctrl.mailroomPoDetail);
+inboundOrderRouter.patch(
+  '/mailroom-board/partial-reason',
+  canManage,
+  validate({ body: patchMailroomPartialReasonSchema }),
+  ctrl.patchMailroomPartialReason,
+);
 inboundOrderRouter.patch(
   '/mailroom-board/ship-by',
   canManage,
