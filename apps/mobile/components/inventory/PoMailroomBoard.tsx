@@ -42,12 +42,6 @@ import {
 } from '@/components/inventory/MailroomDispatchConfirmModal';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { confirmThenRun } from '@/utils/confirm';
-import { handleInboundOrderAccepted } from '@/utils/inbound-po-accept';
-
-type BoardProps = {
-  /** @deprecated use inline review modal; kept for optional parent hooks */
-  onReviewPo?: (inboundId: string) => void;
-};
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone?: 'danger' | 'warning' }) {
   return (
@@ -91,7 +85,7 @@ function findCardInBoard(board: MailroomBoard, salesOrderId: string): MailroomPo
   return undefined;
 }
 
-export function PoMailroomBoard({ onReviewPo }: BoardProps) {
+export function PoMailroomBoard() {
   const router = useRouter();
   const { isPhone, isDesktop } = useViewport();
   const board = useMailroomBoard();
@@ -158,13 +152,9 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     [boardData],
   );
 
-  const openIncomingReview = useCallback(
-    (inboundId: string) => {
-      setReviewInboundId(inboundId);
-      onReviewPo?.(inboundId);
-    },
-    [onReviewPo],
-  );
+  const openIncomingReview = useCallback((inboundId: string) => {
+    setReviewInboundId(inboundId);
+  }, []);
 
   const handleDragEnd = useCallback(
     (result: DropResult) => {
@@ -419,9 +409,9 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
       <InboundOrderReviewModal
         message={reviewInboundId ? reviewMessage : null}
         onClose={() => setReviewInboundId(null)}
-        onAccepted={(salesOrderId, soNumber) => {
+        onAccepted={(_salesOrderId, soNumber) => {
           setReviewInboundId(null);
-          handleInboundOrderAccepted(router, salesOrderId, soNumber);
+          toast.success(soNumber ? `Sales order ${soNumber} confirmed` : 'Sales order confirmed');
         }}
         onRejected={() => {
           setReviewInboundId(null);

@@ -22,6 +22,7 @@ import {
   mailroomPoSlaBorder,
   poLabelFromCard,
 } from '@/components/inventory/PoMailroomPoCard';
+import { combineMailroomDragStyle } from '@/components/inventory/mailroom-dnd-drag-style';
 
 export function poDraggableId(salesOrderId: string): string {
   return `po-${salesOrderId}`;
@@ -95,16 +96,20 @@ function IncomingColumn({
                     <div
                       ref={dragProvided.innerRef}
                       {...dragProvided.draggableProps}
-                      className="mb-0"
+                      {...dragProvided.dragHandleProps}
+                      className="mb-0 cursor-grab active:cursor-grabbing"
                       style={{
-                        ...(dragProvided.draggableProps.style as React.CSSProperties),
+                        ...combineMailroomDragStyle(
+                          dragProvided.draggableProps.style as React.CSSProperties,
+                          dragSnapshot,
+                        ),
                         opacity: dragSnapshot.isDragging ? 0.95 : 1,
+                        touchAction: 'none',
                       }}
                     >
                       <PoMailroomIncomingCard
                         row={row}
                         onOpenReview={() => onOpenReview(row.id)}
-                        dragHandleProps={dragProvided.dragHandleProps ?? undefined}
                       />
                     </div>
                   )}
@@ -208,17 +213,19 @@ function PoColumn({
                       <div
                         ref={dragProvided.innerRef}
                         {...dragProvided.draggableProps}
-                        className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}
+                        {...dragProvided.dragHandleProps}
+                        className={`rounded-xl border bg-card overflow-hidden mb-2 cursor-grab active:cursor-grabbing ${sla}`}
                         style={{
-                          ...(dragProvided.draggableProps.style as React.CSSProperties),
+                          ...combineMailroomDragStyle(
+                            dragProvided.draggableProps.style as React.CSSProperties,
+                            dragSnapshot,
+                          ),
                           opacity: dragSnapshot.isDragging ? 0.95 : 1,
+                          touchAction: 'none',
                         }}
                       >
                         <View className="flex-row items-stretch">
-                          <PoMailroomDragGrip
-                            dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                            label={`Drag PO ${poLabelFromCard(card)}`}
-                          />
+                          <PoMailroomDragGrip label={`Drag PO ${poLabelFromCard(card)}`} />
                           <View className="flex-1 min-w-0">
                             <PoMailroomPoCardHeader
                               card={card}
@@ -252,10 +259,15 @@ function PoColumn({
                     <div
                       ref={dragProvided.innerRef}
                       {...dragProvided.draggableProps}
-                      className="mb-0"
+                      {...dragProvided.dragHandleProps}
+                      className="mb-0 cursor-grab active:cursor-grabbing"
                       style={{
-                        ...(dragProvided.draggableProps.style as React.CSSProperties),
+                        ...combineMailroomDragStyle(
+                          dragProvided.draggableProps.style as React.CSSProperties,
+                          dragSnapshot,
+                        ),
                         opacity: dragSnapshot.isDragging ? 0.92 : 1,
+                        touchAction: 'none',
                       }}
                     >
                       <View className={`border-x border-b bg-card overflow-hidden ${sla}`}>
@@ -263,11 +275,7 @@ function PoColumn({
                           line={line}
                           nested
                           dragHandle={
-                            <PoMailroomDragGrip
-                              compact
-                              dragHandleProps={dragProvided.dragHandleProps ?? undefined}
-                              label={`Drag line ${line.itemName}`}
-                            />
+                            <PoMailroomDragGrip compact label={`Drag line ${line.itemName}`} />
                           }
                         />
                       </View>
