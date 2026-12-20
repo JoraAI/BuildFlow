@@ -558,7 +558,23 @@ export async function uploadExternalInvoice(
   }
 
   if (matches.length === 0) {
-    throw ApiError.badRequest('Could not match document lines to PO lines — adjust quantities manually');
+    for (const line of openForOrder) {
+      const inv = extracted.length === 1 ? extracted[0]! : extracted.find((row) => invoiceLineMatchScore(row.description, line.itemName) >= 0.35);
+      const qty = inv ? Math.min(Number(inv.quantity), line.remainingQty) : line.remainingQty;
+      if (qty <= 0) continue;
+      matches.push({
+        salesOrderLineId: line.salesOrderLineId,
+        itemName: line.itemName,
+        suggestedQty: qty,
+        maxQty: line.remainingQty,
+        confidence: inv ? 0.35 : 0.2,
+        invoiceDescription: inv?.description ?? 'See uploaded document',
+      });
+    }
+  }
+
+  if (matches.length === 0) {
+    throw ApiError.badRequest('Could not match document lines to PO lines — check the PO is in Yet to dispatch');
   }
 
   const doc = await prisma.externalDispatchDocument.create({

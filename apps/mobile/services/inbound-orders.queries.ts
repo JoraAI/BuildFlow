@@ -246,7 +246,7 @@ export function useUploadExternalInvoice() {
       apiFetch<{
         documentId: string;
         matches: ExternalInvoiceMatchRow[];
-        extractedLines: Array<{ description: string; quantity: number }>;
+        extractedLines: Array<{ description: string; quantity: number; unit?: string | null }>;
       }>('/inventory/inbound-orders/mailroom-board/external-invoice', {
         method: 'POST',
         body: JSON.stringify(body),

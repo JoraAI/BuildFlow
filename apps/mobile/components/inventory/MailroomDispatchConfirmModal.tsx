@@ -11,10 +11,12 @@ import {
   TextInput,
   Platform,
   KeyboardAvoidingView,
+  ActivityIndicator,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { Ionicons } from '@expo/vector-icons';
-import { Button, BusyOverlay, useBusy, toast, Card } from '@/components/ui';
+import { Button, toast, Card } from '@/components/ui';
+import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useConfirmMailroomDispatch,
@@ -47,10 +49,13 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const confirm = useConfirmMailroomDispatch();
   const reject = useRejectMailroomDispatch();
   const fleetQ = useFleetVehicles(visible);
-  const { busy, run } = useBusy();
+  const confirmBusy = confirm.isPending || reject.isPending;
 
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [proofFilename, setProofFilename] = useState<string | null>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [extractedPreview, setExtractedPreview] = useState<string[]>([]);
   const [matches, setMatches] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('');
@@ -58,6 +63,9 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const reset = useCallback(() => {
     setDocumentId(null);
     setProofFilename(null);
+    setUploadBusy(false);
+    setUploadError(null);
+    setExtractedPreview([]);
     setMatches([]);
     setFleetVehicleId(null);
     setDriverName('');
@@ -70,7 +78,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
       byLine.set(m.salesOrderLineId, {
         ...m,
         quantity: existing?.quantity ?? String(m.suggestedQty),
-        selected: m.confidence >= 0.5 || existing?.selected === true,
+        selected: m.confidence >= 0.35 || existing?.selected === true,
       });
     }
     return [...byLine.values()];
@@ -81,7 +89,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
       reset();
       return;
     }
-    if (!preset) return;
+    if (!preset || documentId) return;
     const preselect = new Set(preset.lineIds);
     const seeded: RowState[] = preset.card.lines
       .filter((l) => preselect.has(l.salesOrderLineId))
@@ -96,40 +104,60 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         selected: true,
       }));
     setMatches(seeded);
-  }, [visible, preset, reset]);
+  }, [visible, preset, reset, documentId]);
 
-  const pickProof = () =>
-    void run(async () => {
-      if (!preset) return;
-      const pick = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'image/*'],
-        copyToCacheDirectory: true,
-      });
-      if (pick.canceled || !pick.assets?.[0]) return;
-      const asset = pick.assets[0];
-      const file = await readInboundPoFileAsBase64({
-        uri: asset.uri,
-        name: asset.name,
-        mimeType: asset.mimeType ?? undefined,
-      });
-      const res = await upload.mutateAsync({
-        salesOrderId: preset.card.salesOrderId,
-        inboundOrderMessageId: preset.card.inboundId,
-        ...file,
-      });
-      setDocumentId(res.documentId);
-      setProofFilename(file.filename);
-      setMatches((prev) => mergeUploadMatches(prev, res.matches));
-      toast.success('Document uploaded — verify quantities below');
-    });
+  const pickProof = () => {
+    void (async () => {
+      if (!preset || uploadBusy) return;
+      setUploadError(null);
+      try {
+        const pick = await DocumentPicker.getDocumentAsync({
+          type: ['application/pdf', 'image/*'],
+          copyToCacheDirectory: true,
+        });
+        if (pick.canceled || !pick.assets?.[0]) return;
+        const asset = pick.assets[0];
+        setProofFilename(asset.name || 'dispatch-proof.pdf');
+        setUploadBusy(true);
+        const file = await readInboundPoFileAsBase64({
+          uri: asset.uri,
+          name: asset.name,
+          mimeType: asset.mimeType ?? undefined,
+          file: asset.file,
+        });
+        const res = await upload.mutateAsync({
+          salesOrderId: preset.card.salesOrderId,
+          inboundOrderMessageId: preset.card.inboundId,
+          ...file,
+        });
+        setDocumentId(res.documentId);
+        setProofFilename(file.filename);
+        setExtractedPreview(
+          (res.extractedLines ?? []).map((l) =>
+            l.unit ? `${l.description} · ${l.quantity} ${l.unit}` : `${l.description} · ${l.quantity}`,
+          ),
+        );
+        setMatches((prev) => mergeUploadMatches(prev, res.matches));
+        toast.success('Dispatch proof attached — verify quantities below');
+      } catch (e) {
+        const msg = errorMessageFromUnknown(e, 'Could not upload dispatch proof');
+        setUploadError(msg);
+        if (!documentId) setProofFilename(null);
+        toast.error(msg);
+      } finally {
+        setUploadBusy(false);
+      }
+    })();
+  };
 
   const applyFleet = (f: FleetVehicle) => {
     setFleetVehicleId(f.id);
     setDriverName(f.defaultDriverName ?? '');
   };
 
-  const approve = () =>
-    void run(async () => {
+  const approve = () => {
+    void (async () => {
+      if (confirmBusy || uploadBusy) return;
       if (!documentId) {
         toast.error('Upload a dispatch proof (invoice or packing list) first');
         return;
@@ -150,31 +178,42 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
           return;
         }
       }
-      await confirm.mutateAsync({
-        documentId,
-        fleetVehicleId,
-        driverName: driverName.trim() || null,
-        matches: selected.map((r) => ({
-          salesOrderLineId: r.salesOrderLineId,
-          quantity: Number(r.quantity),
-          selected: true,
-        })),
-      });
-      toast.success('Dispatched — stock updated');
-      onSuccess();
-      onClose();
-    });
+      try {
+        await confirm.mutateAsync({
+          documentId,
+          fleetVehicleId,
+          driverName: driverName.trim() || null,
+          matches: selected.map((r) => ({
+            salesOrderLineId: r.salesOrderLineId,
+            quantity: Number(r.quantity),
+            selected: true,
+          })),
+        });
+        toast.success('Dispatched — stock updated');
+        onSuccess();
+        onClose();
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not confirm dispatch'));
+      }
+    })();
+  };
 
-  const rejectDoc = () =>
-    void run(async () => {
+  const rejectDoc = () => {
+    void (async () => {
+      if (confirmBusy || uploadBusy) return;
       if (!documentId) {
         onClose();
         return;
       }
-      await reject.mutateAsync(documentId);
-      toast.info('Proof rejected — lines stay in Yet to dispatch');
-      onClose();
-    });
+      try {
+        await reject.mutateAsync(documentId);
+        toast.info('Proof rejected — lines stay in Yet to dispatch');
+        onClose();
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not reject proof'));
+      }
+    })();
+  };
 
   const poLabel = preset ? poLabelFromCard(preset.card) : 'PO';
 
@@ -194,7 +233,16 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             className={`bg-card rounded-t-2xl max-h-[92%] ${isPhone ? '' : 'mx-auto w-full max-w-lg'}`}
             onPress={(e) => e.stopPropagation()}
           >
-            <BusyOverlay visible={busy} />
+            {(uploadBusy || confirmBusy) ? (
+              <View className="absolute inset-0 z-20 bg-black/25 items-center justify-center rounded-t-2xl">
+                <View className="bg-card rounded-xl px-5 py-4 items-center border border-border">
+                  <ActivityIndicator size="large" />
+                  <Text className="text-sm font-semibold text-text mt-3">
+                    {uploadBusy ? 'Reading invoice…' : 'Confirming dispatch…'}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
             <View className="px-4 pt-4 pb-2 border-b border-border flex-row items-center justify-between">
               <View className="flex-1 min-w-0 pr-2">
                 <Text className="text-base font-bold text-text">Confirm dispatch</Text>
@@ -208,18 +256,47 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             </View>
             <ScrollView className="px-4 py-3" keyboardShouldPersistTaps="handled">
               <Button
-                label={documentId ? 'Re-upload proof' : 'Upload dispatch proof'}
+                label={
+                  uploadBusy
+                    ? 'Uploading…'
+                    : documentId
+                      ? 'Replace dispatch proof'
+                      : 'Upload dispatch proof'
+                }
                 variant="secondary"
                 size="sm"
                 onPress={pickProof}
+                disabled={uploadBusy || confirmBusy}
               />
-              {proofFilename ? (
-                <View className="flex-row items-center gap-2 mt-2 mb-1">
-                  <Ionicons name="document-text" size={16} color="#059669" />
-                  <Text className="text-xs text-emerald-700 flex-1" numberOfLines={2}>
-                    {proofFilename}
+              {documentId && proofFilename ? (
+                <View className="mt-3 mb-2 rounded-xl border-2 border-emerald-600/50 bg-emerald-500/10 px-3 py-3">
+                  <View className="flex-row items-center gap-2">
+                    <Ionicons name="checkmark-circle" size={22} color="#059669" />
+                    <View className="flex-1 min-w-0">
+                      <Text className="text-xs font-bold text-text uppercase tracking-wide">
+                        Proof on file
+                      </Text>
+                      <Text className="text-sm font-semibold text-text mt-0.5" numberOfLines={2}>
+                        {proofFilename}
+                      </Text>
+                    </View>
+                  </View>
+                  {extractedPreview.length > 0 ? (
+                    <Text className="text-[11px] text-muted mt-2">
+                      Read from document: {extractedPreview.join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : proofFilename && uploadBusy ? (
+                <View className="mt-3 mb-2 flex-row items-center gap-2">
+                  <ActivityIndicator size="small" />
+                  <Text className="text-sm text-text flex-1" numberOfLines={2}>
+                    Uploading {proofFilename}…
                   </Text>
                 </View>
+              ) : null}
+              {uploadError ? (
+                <Text className="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2 mt-2 mb-2">{uploadError}</Text>
               ) : null}
               <Text className="text-[11px] text-muted mt-2 mb-3">
                 Invoice or packing list — we match lines before stock leaves the warehouse.
@@ -273,8 +350,17 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         )
                       }
                       >
-                        <Text className="text-sm font-medium text-text">{r.itemName}</Text>
-                        <Text className="text-[10px] text-muted mt-0.5">{r.invoiceDescription}</Text>
+                        <View className="flex-row items-center gap-2">
+                          <Ionicons
+                            name={r.selected ? 'checkbox' : 'square-outline'}
+                            size={18}
+                            color={r.selected ? '#059669' : '#94a3b8'}
+                          />
+                          <Text className="text-sm font-medium text-text flex-1">{r.itemName}</Text>
+                        </View>
+                        {documentId && r.invoiceDescription !== r.itemName ? (
+                          <Text className="text-[10px] text-muted mt-1 ml-6">Invoice: {r.invoiceDescription}</Text>
+                        ) : null}
                       </Pressable>
                       <TextInput
                         className="border border-border rounded-lg px-2 py-1.5 mt-2 text-sm"
@@ -296,8 +382,20 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
               ) : null}
             </ScrollView>
             <View className="px-4 pb-4 pt-2 flex-row gap-2 border-t border-border">
-              <Button label="Reject proof" variant="secondary" className="flex-1" onPress={rejectDoc} />
-              <Button label="Approve dispatch" variant="accent" className="flex-1" onPress={approve} />
+              <Button
+                label="Reject proof"
+                variant="secondary"
+                className="flex-1"
+                onPress={rejectDoc}
+                disabled={uploadBusy || confirmBusy}
+              />
+              <Button
+                label="Approve dispatch"
+                variant="accent"
+                className="flex-1"
+                onPress={approve}
+                disabled={!documentId || uploadBusy || confirmBusy}
+              />
             </View>
           </Pressable>
         </Pressable>

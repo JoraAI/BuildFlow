@@ -4,28 +4,53 @@
 import { useUploadInboundOrder, type InboundOrderMessage } from '@/services/inbound-orders.queries';
 import { useBusy, toast } from '@/components/ui';
 
-export function readInboundPoFileAsBase64(asset: { uri: string; name?: string; mimeType?: string }) {
+type InboundPoFileAsset = {
+  uri: string;
+  name?: string | null;
+  mimeType?: string | null;
+  /** Present on web document picker — prefer over fetch(uri). */
+  file?: File;
+};
+
+function base64FromDataUrl(dataUrl: string): string {
+  const comma = dataUrl.indexOf(',');
+  return comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+}
+
+export function readInboundPoFileAsBase64(asset: InboundPoFileAsset) {
   return new Promise<{ fileContent: string; filename: string; contentType: string }>((resolve, reject) => {
+    const filename = asset.name || 'po-upload.bin';
+    const contentType = asset.mimeType || guessMimeFromFilename(filename);
+
+    if (asset.uri.startsWith('data:')) {
+      resolve({ fileContent: base64FromDataUrl(asset.uri), filename, contentType });
+      return;
+    }
+
+    const readBlob = (blob: Blob) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        resolve({
+          fileContent: base64FromDataUrl(String(reader.result ?? '')),
+          filename,
+          contentType: blob.type || contentType,
+        });
+      };
+      reader.onerror = () => reject(reader.error ?? new Error('Could not read file'));
+      reader.readAsDataURL(blob);
+    };
+
+    if (asset.file instanceof File) {
+      readBlob(asset.file);
+      return;
+    }
+
     void (async () => {
       try {
         const res = await fetch(asset.uri);
-        const blob = await res.blob();
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const str = reader.result as string;
-          const comma = str.indexOf(',');
-          const filename = asset.name || 'po-upload.bin';
-          const mime = asset.mimeType || guessMimeFromFilename(filename);
-          resolve({
-            fileContent: comma >= 0 ? str.slice(comma + 1) : str,
-            filename,
-            contentType: mime,
-          });
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
+        readBlob(await res.blob());
       } catch (e) {
-        reject(e);
+        reject(e instanceof Error ? e : new Error('Could not read file'));
       }
     })();
   });
