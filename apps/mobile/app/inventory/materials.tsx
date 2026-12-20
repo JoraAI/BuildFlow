@@ -242,6 +242,7 @@ export default function InventoryMaterialsScreen() {
           [
             row.name,
             row.category,
+            row.resource.genericName,
             row.resource.sku,
             row.resource.itemCode,
             row.resource.barcode,
@@ -328,7 +329,10 @@ export default function InventoryMaterialsScreen() {
           }
           filters.setStatus(next);
         }}
-        resultCount={{ shown: rows.length, total: allRows.length }}
+        resultCount={{
+          shown: rows.length,
+          total: data?.meta?.total ?? allRows.length,
+        }}
         isFiltered={
           filters.isFiltered || (isManufacturer && kindFilter !== 'ALL')
         }
@@ -470,6 +474,11 @@ export default function InventoryMaterialsScreen() {
                     />
                   </View>
                   <View style={MAT_COL.item} className="min-w-0">
+                    {row.resource.genericName ? (
+                      <Text className="text-[11px] text-muted" numberOfLines={1}>
+                        {row.resource.genericName}
+                      </Text>
+                    ) : null}
                     <View className="flex-row items-center gap-1.5 min-w-0">
                       <Text className="text-sm font-semibold text-text flex-shrink" numberOfLines={1}>
                         {row.name}
@@ -571,6 +580,11 @@ export default function InventoryMaterialsScreen() {
                   <MaterialThumbnail material={row.resource} size={56} />
                 </View>
                 <View className="flex-1 mr-2">
+                  {row.resource.genericName ? (
+                    <Text className="text-[11px] text-muted" numberOfLines={2}>
+                      {row.resource.genericName}
+                    </Text>
+                  ) : null}
                   <View className="flex-row items-center flex-wrap gap-1.5">
                     <Text className="text-sm font-semibold text-text">{row.name}</Text>
                     {isManufacturer ? (
@@ -872,6 +886,7 @@ function MaterialFormModal({
     gstRate?: number;
     hsnSacCode?: string;
     brandOrSpec?: string;
+    genericName?: string;
     category?: string;
     imageUrl?: string | null;
     // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.2): optional item master fields.
@@ -915,6 +930,7 @@ function MaterialFormModal({
   const [gstRate, setGstRate] = useState('18');
   const [hsnSacCode, setHsnSacCode] = useState('');
   const [brandOrSpec, setBrandOrSpec] = useState('');
+  const [genericName, setGenericName] = useState('');
   const [category, setCategory] = useState('');
   const [localImageUri, setLocalImageUri] = useState<string | null>(null);
   const [removeImage, setRemoveImage] = useState(false);
@@ -987,6 +1003,7 @@ function MaterialFormModal({
       setGstRate(initial.gstRate !== undefined ? String(initial.gstRate) : '18');
       setHsnSacCode(initial.hsnSacCode ?? '');
       setBrandOrSpec(initial.brandOrSpec ?? '');
+      setGenericName(initial.genericName ?? '');
       setCategory(initial.category ?? '');
       setItemCode(initial.itemCode ?? '');
       setSku(initial.sku ?? '');
@@ -1253,9 +1270,16 @@ function MaterialFormModal({
               placeholder="e.g. 1905"
             />
             <Input
+              label="Generic product name (optional)"
+              value={genericName}
+              onChangeText={setGenericName}
+              placeholder="e.g. Pipe SDR-11 (3m length)"
+            />
+            <Input
               label="Brand / spec (optional)"
               value={brandOrSpec}
               onChangeText={setBrandOrSpec}
+              placeholder="Size, std pkg, etc."
             />
             <Input label="Category (optional)" value={category} onChangeText={setCategory} />
             {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 1.2): item master fields */}
@@ -1633,6 +1657,7 @@ function MaterialFormModal({
                       gstRate: Number(gstRate) || 0,
                       hsnSacCode: hsnSacCode.trim() || undefined,
                       brandOrSpec: brandOrSpec.trim() || undefined,
+                      genericName: genericName.trim() || undefined,
                       category: category.trim() || undefined,
                       ...imagePatch,
                       // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.6): item code field.

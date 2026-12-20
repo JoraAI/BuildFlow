@@ -221,6 +221,7 @@ export interface Resource {
   gstRate: number;
   hsnSacCode: string | null;
   brandOrSpec: string | null;
+  genericName: string | null;
   category: string | null;
   /** Manufacturer vertical only; null for other verticals. */
   manufactureItemKind?: 'FINISHED' | 'MATERIAL' | null;

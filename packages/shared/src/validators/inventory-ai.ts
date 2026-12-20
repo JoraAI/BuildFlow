@@ -96,6 +96,7 @@ export const importMappingSchema = z.object({
   barcode: z.string().max(40).nullable().optional(),
   category: z.string().max(40).nullable().optional(),
   brandOrSpec: z.string().max(40).nullable().optional(),
+  genericName: z.string().max(40).nullable().optional(),
   reorderPoint: z.string().max(40).nullable().optional(),
   secondaryUnit: z.string().max(40).nullable().optional(),
   conversionFactor: z.string().max(40).nullable().optional(),

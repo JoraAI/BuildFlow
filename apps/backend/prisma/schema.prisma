@@ -914,6 +914,8 @@ model Resource {
   gstRate          Decimal  @default(0) @map("gst_rate") @db.Decimal(5, 2)
   hsnSacCode       String?  @map("hsn_sac_code")
   brandOrSpec      String?  @map("brand_or_spec")
+  /// Optional product family / generic label (several SKUs share one name on price lists).
+  genericName      String?  @map("generic_name")
   category         String?
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.2): item master fields - all optional
   // so construction resource/estimate flows are unaffected.

@@ -30,7 +30,7 @@ Long-lived branch: `enterprise/im-sreevijayasales`.
 cd apps/backend && pnpm db:seed-sreevijaya
 ```
 
-Re-run is safe: if the owner already exists, the seed still creates **Main Store / godowns** (if missing), upserts the **24-SKU catalog**, and applies **opening stock** wherever on-hand is still zero.
+Re-run is safe: if the owner already exists, the seed still creates **Main Store / godowns** (if missing), upserts the **catalog JSON** (`prisma/data/sree-vijaya-catalog.json`, ~1129 SKUs from the Astral price list), and applies **opening stock** wherever on-hand is still zero. To wipe transactions and replace the item master: `pnpm db:reset-sreevijaya-inventory --name "Sree Vijaya Sales" --yes`.
 
 | Field | Value |
 |-------|--------|

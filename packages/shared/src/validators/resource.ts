@@ -37,6 +37,8 @@ export const createResourceSchema = z.object({
   gstRate: z.number().min(0).max(100).optional(),
   hsnSacCode: z.string().max(20).optional(),
   brandOrSpec: z.string().max(200).optional(),
+  /** Product family label shared by multiple SKUs (e.g. pipe SDR + length). */
+  genericName: z.string().max(200).optional(),
   category: z.string().max(100).optional(),
   imageUrl: resourceImageUrlSchema.optional(),
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.2): item master fields - all optional

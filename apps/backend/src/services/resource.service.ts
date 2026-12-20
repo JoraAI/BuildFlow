@@ -222,6 +222,7 @@ export async function listResources(companyId: string, query: ResourceQueryInput
       { name: { contains: search, mode: 'insensitive' } },
       { category: { contains: search, mode: 'insensitive' } },
       { brandOrSpec: { contains: search, mode: 'insensitive' } },
+      { genericName: { contains: search, mode: 'insensitive' } },
       // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.1): search by SKU / item
       // code / barcode - e.g. KIR-* template keys and printed barcodes.
       { sku: { contains: search, mode: 'insensitive' } },
@@ -337,6 +338,7 @@ export async function createResource(
       gstRate: input.gstRate ?? 0,
       hsnSacCode: input.hsnSacCode ?? null,
       brandOrSpec: input.brandOrSpec ?? null,
+      genericName: input.genericName ?? null,
       category: input.category ?? null,
       imageUrl: input.imageUrl ?? null,
       // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.2): optional item master fields.
@@ -472,6 +474,7 @@ export async function updateResource(
       ...(input.gstRate !== undefined && { gstRate: input.gstRate }),
       ...(input.hsnSacCode !== undefined && { hsnSacCode: input.hsnSacCode }),
       ...(input.brandOrSpec !== undefined && { brandOrSpec: input.brandOrSpec }),
+      ...(input.genericName !== undefined && { genericName: input.genericName }),
       ...(input.category !== undefined && { category: input.category }),
       ...(input.imageUrl !== undefined && { imageUrl: input.imageUrl }),
       ...(input.sku !== undefined && { sku: input.sku }),

@@ -29,6 +29,7 @@ export interface Resource {
   gstRate: string;
   hsnSacCode: string | null;
   brandOrSpec?: string | null;
+  genericName?: string | null;
   category: string | null;
   imageUrl: string | null;
   lastRateUpdatedAt: string | null;
@@ -298,13 +299,31 @@ export function useMaterials(opts?: {
   const search = opts?.search?.trim() ?? '';
   const type = opts?.type ?? 'MATERIAL';
 
+  const singlePage = opts?.page != null;
+
   return useQuery({
     queryKey: materialKeys.list({ search, page, limit, type }),
     queryFn: async () => {
-      const { data, meta } = await apiFetchList<Resource>(
-        buildMaterialsPath({ search, page, limit, type }),
-      );
-      return { data, meta };
+      const pageSize = Math.min(limit, 500);
+      if (singlePage) {
+        const { data, meta } = await apiFetchList<Resource>(
+          buildMaterialsPath({ search, page, limit: pageSize, type }),
+        );
+        return { data, meta };
+      }
+      let pageNum = 1;
+      const combined: Resource[] = [];
+      let meta: ApiListMeta = { total: 0, page: 1, limit: pageSize, totalPages: 1 };
+      for (;;) {
+        const { data, meta: pageMeta } = await apiFetchList<Resource>(
+          buildMaterialsPath({ search, page: pageNum, limit: pageSize, type }),
+        );
+        combined.push(...data);
+        meta = pageMeta;
+        if (pageNum >= pageMeta.totalPages || data.length === 0) break;
+        pageNum += 1;
+      }
+      return { data: combined, meta };
     },
     staleTime: 5 * 60 * 1000,
     enabled: opts?.enabled !== false,

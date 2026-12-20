@@ -27,6 +27,7 @@ const FIELDS: Array<{ key: keyof ImportMappingPreview['mapping']; label: string;
   { key: 'hsn', label: 'HSN code', hint: 'e.g. 2105' },
   { key: 'category', label: 'Category', hint: 'e.g. Kulfi, Cups' },
   { key: 'brandOrSpec', label: 'Brand / flavour', hint: 'Optional' },
+  { key: 'genericName', label: 'Generic product name', hint: 'e.g. Pipe SDR-11 (3m length)' },
   { key: 'sku', label: 'SKU', hint: 'Optional identifier' },
   { key: 'itemCode', label: 'Item code', hint: 'Optional' },
   { key: 'barcode', label: 'Barcode', hint: 'Optional' },
@@ -40,7 +41,7 @@ const FIELDS: Array<{ key: keyof ImportMappingPreview['mapping']; label: string;
 
 /** Headers match the server synonym map so mapping is automatic. */
 const ITEMS_TEMPLATE_CSV =
-  'Item name,SKU,Item code,Barcode,Unit,Sell,MRP,Cost,Distributor rate,Customer rate,GST %,HSN,Category,Brand / flavour,Reorder point,Secondary unit,Conversion factor,Expiry tracking,Reorder qty,Lead time days,Opening qty';
+  'Item name,Generic product name,SKU,Item code,Barcode,Unit,Sell,MRP,Cost,Distributor rate,Customer rate,GST %,HSN,Category,Brand / flavour,Reorder point,Secondary unit,Conversion factor,Expiry tracking,Reorder qty,Lead time days,Opening qty';
 
 function readFileAsBase64(asset: { uri: string; name?: string; mimeType?: string }) {
   return new Promise<{ fileContent: string; filename: string; contentType: string }>(async (resolve, reject) => {

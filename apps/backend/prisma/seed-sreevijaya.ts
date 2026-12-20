@@ -24,6 +24,8 @@ import {
 } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 const PASSWORD = 'Test@1234';
 const OWNER_EMAIL = 'owner@sreevijayasales.com';
@@ -42,6 +44,18 @@ const PROTECTED_NAMES = [
 ];
 
 /** Neon from WSL often needs hostaddr; set before any PrismaClient is constructed. */
+async function flushResourceListCache(companyId: string): Promise<void> {
+  try {
+    const { invalidatePattern } = await import('../src/utils/cache');
+    await invalidatePattern(`cache:${companyId}:resources:*`);
+    // eslint-disable-next-line no-console
+    console.log('  Flushed Redis resource list cache');
+  } catch {
+    // eslint-disable-next-line no-console
+    console.log('  (Redis not available — resource list cache will expire via TTL)');
+  }
+}
+
 async function ensureReachableDatabaseUrl(): Promise<void> {
   const raw = process.env.DATABASE_URL;
   if (!raw) throw new Error('DATABASE_URL is required');
@@ -227,6 +241,7 @@ async function syncCatalogAndOpeningStock(companyId: string, locations: SeedLoca
           distributorRate,
           customerRate: item.rate,
           brandOrSpec: item.brandOrSpec,
+          genericName: item.genericName ?? null,
           hsnSacCode: item.hsn,
           gstRate: item.gstRate,
           category: item.category,
@@ -238,6 +253,27 @@ async function syncCatalogAndOpeningStock(companyId: string, locations: SeedLoca
         },
       });
       synced += 1;
+    } else {
+      await prisma.resource.update({
+        where: { id: resource.id },
+        data: {
+          name: item.name,
+          unit: item.unit,
+          rate: item.rate,
+          costPrice: item.costPrice,
+          mrp: item.mrp,
+          distributorRate,
+          customerRate: item.rate,
+          brandOrSpec: item.brandOrSpec,
+          genericName: item.genericName ?? null,
+          hsnSacCode: item.hsn,
+          gstRate: item.gstRate,
+          category: item.category,
+          itemCode: item.sku,
+          reorderPoint: item.reorderPoint,
+          lastRateUpdatedAt: new Date(),
+        },
+      });
     }
 
     if (yardCategories.has(item.category)) {
@@ -261,8 +297,8 @@ async function syncCatalogAndOpeningStock(companyId: string, locations: SeedLoca
   return synced;
 }
 
-/** Steel + hardware wholesaler catalog with GST HSN codes. */
-const CATALOG: Array<{
+/** Astral price list 26.06.2026 — prisma/data/sree-vijaya-catalog.json (scripts/import-sreevijaya-price-list-pdf.py). */
+type CatalogItem = {
   name: string;
   unit: string;
   rate: number;
@@ -273,351 +309,19 @@ const CATALOG: Array<{
   category: string;
   sku: string;
   brandOrSpec: string;
+  genericName?: string;
   qty: number;
   reorderPoint: number;
-}> = [
-  // TMT & reinforcement (HSN 7213 / 7217)
-  {
-    name: 'TMT Bar Fe500 8mm',
-    unit: 'kg',
-    rate: 68,
-    costPrice: 58,
-    mrp: 75,
-    hsn: '7213',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'TMT-8MM',
-    brandOrSpec: 'JSW / SAIL Fe500',
-    qty: 8500,
-    reorderPoint: 1500,
-  },
-  {
-    name: 'TMT Bar Fe500 10mm',
-    unit: 'kg',
-    rate: 67,
-    costPrice: 57,
-    mrp: 74,
-    hsn: '7213',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'TMT-10MM',
-    brandOrSpec: 'JSW / SAIL Fe500',
-    qty: 12000,
-    reorderPoint: 2000,
-  },
-  {
-    name: 'TMT Bar Fe500 12mm',
-    unit: 'kg',
-    rate: 66,
-    costPrice: 56,
-    mrp: 73,
-    hsn: '7213',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'TMT-12MM',
-    brandOrSpec: 'JSW / SAIL Fe500',
-    qty: 15000,
-    reorderPoint: 2500,
-  },
-  {
-    name: 'TMT Bar Fe500 16mm',
-    unit: 'kg',
-    rate: 65,
-    costPrice: 55,
-    mrp: 72,
-    hsn: '7213',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'TMT-16MM',
-    brandOrSpec: 'JSW / SAIL Fe500',
-    qty: 10000,
-    reorderPoint: 2000,
-  },
-  {
-    name: 'TMT Bar Fe500 20mm',
-    unit: 'kg',
-    rate: 65,
-    costPrice: 55,
-    mrp: 72,
-    hsn: '7213',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'TMT-20MM',
-    brandOrSpec: 'JSW / SAIL Fe500',
-    qty: 8000,
-    reorderPoint: 1500,
-  },
-  {
-    name: 'Binding Wire 18 Gauge',
-    unit: 'kg',
-    rate: 72,
-    costPrice: 60,
-    mrp: 85,
-    hsn: '7217',
-    gstRate: 18,
-    category: 'TMT & reinforcement',
-    sku: 'BW-18G',
-    brandOrSpec: 'Soft annealed 18G',
-    qty: 2200,
-    reorderPoint: 400,
-  },
-  // MS sections (HSN 7216 / 7208)
-  {
-    name: 'MS Angle 50x50x6mm',
-    unit: 'kg',
-    rate: 62,
-    costPrice: 52,
-    mrp: 70,
-    hsn: '7216',
-    gstRate: 18,
-    category: 'MS sections',
-    sku: 'ANG-50-6',
-    brandOrSpec: 'IS 2062',
-    qty: 4500,
-    reorderPoint: 800,
-  },
-  {
-    name: 'MS Angle 75x75x8mm',
-    unit: 'kg',
-    rate: 63,
-    costPrice: 53,
-    mrp: 72,
-    hsn: '7216',
-    gstRate: 18,
-    category: 'MS sections',
-    sku: 'ANG-75-8',
-    brandOrSpec: 'IS 2062',
-    qty: 3200,
-    reorderPoint: 600,
-  },
-  {
-    name: 'MS Channel 100x50mm',
-    unit: 'kg',
-    rate: 64,
-    costPrice: 54,
-    mrp: 73,
-    hsn: '7216',
-    gstRate: 18,
-    category: 'MS sections',
-    sku: 'CHN-100',
-    brandOrSpec: 'ISMC 100',
-    qty: 2800,
-    reorderPoint: 500,
-  },
-  {
-    name: 'MS Flat 40x6mm',
-    unit: 'kg',
-    rate: 61,
-    costPrice: 51,
-    mrp: 68,
-    hsn: '7216',
-    gstRate: 18,
-    category: 'MS sections',
-    sku: 'FLT-40-6',
-    brandOrSpec: 'Mild steel flat',
-    qty: 1800,
-    reorderPoint: 300,
-  },
-  {
-    name: 'MS Plate 6mm',
-    unit: 'kg',
-    rate: 66,
-    costPrice: 56,
-    mrp: 75,
-    hsn: '7208',
-    gstRate: 18,
-    category: 'MS plates & sheets',
-    sku: 'PLT-6MM',
-    brandOrSpec: 'HR plate',
-    qty: 3500,
-    reorderPoint: 600,
-  },
-  {
-    name: 'MS Plate 10mm',
-    unit: 'kg',
-    rate: 66,
-    costPrice: 56,
-    mrp: 75,
-    hsn: '7208',
-    gstRate: 18,
-    category: 'MS plates & sheets',
-    sku: 'PLT-10MM',
-    brandOrSpec: 'HR plate',
-    qty: 2400,
-    reorderPoint: 500,
-  },
-  {
-    name: 'GI Sheet 0.50mm (8x4 ft)',
-    unit: 'sheet',
-    rate: 820,
-    costPrice: 680,
-    mrp: 950,
-    hsn: '7210',
-    gstRate: 18,
-    category: 'MS plates & sheets',
-    sku: 'GI-050-84',
-    brandOrSpec: 'Galvanised corrugated / plain',
-    qty: 420,
-    reorderPoint: 80,
-  },
-  // Pipes & fittings (HSN 7306 / 7307)
-  {
-    name: 'GI Pipe 1/2 inch Medium',
-    unit: 'rmt',
-    rate: 95,
-    costPrice: 78,
-    mrp: 115,
-    hsn: '7306',
-    gstRate: 18,
-    category: 'Pipes & fittings',
-    sku: 'GIP-05-M',
-    brandOrSpec: 'IS 1239 Medium class',
-    qty: 1600,
-    reorderPoint: 300,
-  },
-  {
-    name: 'GI Pipe 1 inch Medium',
-    unit: 'rmt',
-    rate: 185,
-    costPrice: 155,
-    mrp: 220,
-    hsn: '7306',
-    gstRate: 18,
-    category: 'Pipes & fittings',
-    sku: 'GIP-1-M',
-    brandOrSpec: 'IS 1239 Medium class',
-    qty: 1200,
-    reorderPoint: 250,
-  },
-  {
-    name: 'MS ERW Pipe 50mm NB',
-    unit: 'rmt',
-    rate: 310,
-    costPrice: 260,
-    mrp: 360,
-    hsn: '7306',
-    gstRate: 18,
-    category: 'Pipes & fittings',
-    sku: 'ERW-50',
-    brandOrSpec: 'Black ERW pipe',
-    qty: 900,
-    reorderPoint: 150,
-  },
-  // Fasteners & general hardware (HSN 7318 / 8302)
-  {
-    name: 'Hex Bolt M12x50 with Nut (box of 50)',
-    unit: 'box',
-    rate: 480,
-    costPrice: 360,
-    mrp: 560,
-    hsn: '7318',
-    gstRate: 18,
-    category: 'Fasteners',
-    sku: 'BOLT-M12-50',
-    brandOrSpec: 'Grade 4.6 zinc plated',
-    qty: 180,
-    reorderPoint: 40,
-  },
-  {
-    name: 'Self-Tapping Screw 1.5 inch (box of 100)',
-    unit: 'box',
-    rate: 160,
-    costPrice: 110,
-    mrp: 190,
-    hsn: '7318',
-    gstRate: 18,
-    category: 'Fasteners',
-    sku: 'SCR-15-100',
-    brandOrSpec: 'Phillips CSK',
-    qty: 260,
-    reorderPoint: 50,
-  },
-  {
-    name: 'Hinge 4 inch MS (pair)',
-    unit: 'pair',
-    rate: 45,
-    costPrice: 28,
-    mrp: 55,
-    hsn: '8302',
-    gstRate: 18,
-    category: 'General hardware',
-    sku: 'HNG-4IN',
-    brandOrSpec: 'Butt hinge',
-    qty: 500,
-    reorderPoint: 100,
-  },
-  {
-    name: 'Tower Bolt 6 inch',
-    unit: 'nos',
-    rate: 55,
-    costPrice: 35,
-    mrp: 70,
-    hsn: '8302',
-    gstRate: 18,
-    category: 'General hardware',
-    sku: 'TB-6IN',
-    brandOrSpec: 'MS aldrop / tower bolt',
-    qty: 350,
-    reorderPoint: 60,
-  },
-  {
-    name: 'Padlock 50mm Brass',
-    unit: 'nos',
-    rate: 180,
-    costPrice: 120,
-    mrp: 220,
-    hsn: '8301',
-    gstRate: 18,
-    category: 'General hardware',
-    sku: 'PAD-50',
-    brandOrSpec: '3 keys',
-    qty: 140,
-    reorderPoint: 30,
-  },
-  // Cement-adjacent general store (HSN 2523 / 3816)
-  {
-    name: 'OPC 53 Grade Cement 50 kg',
-    unit: 'bag',
-    rate: 420,
-    costPrice: 380,
-    mrp: 450,
-    hsn: '2523',
-    gstRate: 28,
-    category: 'Cement & binders',
-    sku: 'CEM-OPC53',
-    brandOrSpec: 'UltraTech / ACC equivalent',
-    qty: 600,
-    reorderPoint: 120,
-  },
-  {
-    name: 'White Cement 1 kg',
-    unit: 'pack',
-    rate: 85,
-    costPrice: 65,
-    mrp: 99,
-    hsn: '2523',
-    gstRate: 28,
-    category: 'Cement & binders',
-    sku: 'CEM-WHT-1',
-    brandOrSpec: 'Birla White pack',
-    qty: 220,
-    reorderPoint: 40,
-  },
-  {
-    name: 'Tile Adhesive 20 kg',
-    unit: 'bag',
-    rate: 380,
-    costPrice: 290,
-    mrp: 450,
-    hsn: '3816',
-    gstRate: 18,
-    category: 'Cement & binders',
-    sku: 'ADH-TILE-20',
-    brandOrSpec: 'Polymer modified',
-    qty: 160,
-    reorderPoint: 30,
-  },
-];
+};
+
+function loadCatalog(): CatalogItem[] {
+  const catalogPath = join(__dirname, 'data/sree-vijaya-catalog.json');
+  const items = JSON.parse(readFileSync(catalogPath, 'utf8')) as CatalogItem[];
+  if (!items.length) throw new Error(`Empty catalog at ${catalogPath}`);
+  return items;
+}
+
+const CATALOG: CatalogItem[] = loadCatalog();
 
 async function ensureDemoFleet(companyId: string): Promise<void> {
   const demos = [
@@ -719,6 +423,7 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
       `  Catalog sync: ${created} new SKU(s); ${itemCount} material line(s) on company. Opening stock applied where on-hand was zero.`,
     );
     await ensureDemoFleet(user.companyId);
+    await flushResourceListCache(user.companyId);
     return;
   }
 
@@ -884,6 +589,7 @@ async function seedSreeVijaya(passwordHash: string): Promise<void> {
   console.log(`  Owner:   ${OWNER_EMAIL} / ${OWNER_PHONE}`);
   // eslint-disable-next-line no-console
   console.log(`  Manager: ${MANAGER_EMAIL} / ${MANAGER_PHONE}`);
+  await flushResourceListCache(company.id);
   // eslint-disable-next-line no-console
   console.log(`  Items:   ${CATALOG.length} SKUs with HSN · 2 warehouses · 2 vendors · 2 customers`);
   // eslint-disable-next-line no-console
