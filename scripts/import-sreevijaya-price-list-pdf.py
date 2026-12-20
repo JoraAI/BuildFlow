@@ -28,6 +28,38 @@ ROW_RE = re.compile(
 FALLBACK_ROW_RE = re.compile(
     r"\b(?P<code>M\d{9,10})\^?\s+(?P<pkg>\d{1,3})\s+(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})\b"
 )
+# Astral Advanced PP SWR (page stamp "MCGM APPROVED" is not a product name)
+SWR_PIPE_M_ROW_RE = re.compile(
+    r"(?P<cm>\d+(?:\.\d+)?)\s+"
+    r"(?:(?P<len>\d+)\s*)?M\s+"
+    r"(?P<socket>S/S|D/S)\s+"
+    r"(?:NEW\s+)?"
+    r"(?P<code>M481\d{6})\^?\s+"
+    r"(?P<pkg>\d{1,3})\s+"
+    r"(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})",
+    re.I,
+)
+SWR_PIPE_RFT_ROW_RE = re.compile(
+    r"(?P<cm>\d+(?:\.\d+)?)\s+"
+    r"(?P<len>\d+)\s+RFT\s+"
+    r"(?P<socket>S/S|D/S)\s+"
+    r"(?:NEW\s+)?"
+    r"(?P<code>M481\d{6})\^?\s+"
+    r"(?P<pkg>\d{1,3})\s+"
+    r"(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})",
+    re.I,
+)
+SWR_FIT_ROW_RE = re.compile(
+    r"(?P<cm>\d+(?:\.\d+)?)\s+"
+    r"(?P<code>M482\d{6})\*?\^?\s+"
+    r"(?P<pkg>\d{1,3})\s+"
+    r"(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})",
+    re.I,
+)
+_SECTION_NOISE_RE = re.compile(
+    r"^(?:APPROVED|MCGM|THE ADVANCED|PIPES|FITTINGS|PIPES\s+PIPES)$",
+    re.I,
+)
 HSN_RE = re.compile(r"HSN\s*CODE:\s*(\d{4,8})", re.I)
 GENERIC_HDR_RE = re.compile(
     r"(PIPE\s+(?:SDR[- ]?[\d.]+|CTS[^\(]*|CPVC[^\)]*|SCHEDULE\s*\d+)[^\n]{0,40}"
@@ -36,15 +68,55 @@ GENERIC_HDR_RE = re.compile(
 )
 BRAND = "Astral · Price list 26.06.2026"
 SKIP_HEADER = re.compile(r"^(Size|Product|Std\.|Price|PIPES|FITTINGS|WATER|Page)\b", re.I)
-_NOISE_EXACT = frozenset({"note:", "note", "notes:", "notes"})
+_NOISE_EXACT = frozenset(
+    {"note:", "note", "notes:", "notes", "approved", "mcgm", "pipes", "fittings"}
+)
+_KNOWN_JUNK_RE = re.compile(
+    r"gnicudortn|introducing|above\s+marks|laes\s*retaw|retaw\s*laes|yltrohs|"
+    r"quantity\s+as\s+per|\.redro\b",
+    re.I,
+)
+_FAMILY_ALIASES: dict[str, str] = {
+    "pipes ringfit": "Pipe Ringfit",
+    "pipe ringfit": "Pipe Ringfit",
+    "fittings": "Fitting",
+    "fitting": "Fitting",
+    "ancillary products": "Ancillary product",
+    "ancillary product": "Ancillary product",
+    "lead-free portable": "Lead-free portable",
+    "ring fit drainage system": "Ringfit drainage fitting",
+    "drainage system": "Drainage fitting",
+    "pp swr pipe": "PP SWR pipe",
+    "pp swr fitting": "PP SWR fitting",
+    "pp swr system": "PP SWR system",
+    "the advanced pp swr system": "PP SWR system",
+    "catalog item": "Catalog item",
+}
+
+
+def _strip_label_punctuation(text: str) -> str:
+    return re.sub(r"^[\^,#*;]+\s*", "", text).strip()
+
+
+def is_reversed_marketing(text: str) -> bool:
+    """Sidebar / footer text (e.g. ',gnicudortnI' → 'Introducing')."""
+    core = _strip_label_punctuation(text).replace(" ", "")
+    if len(core) < 4:
+        return False
+    rev = core[::-1].lower()
+    if rev.startswith(("introducing", "introduc", "water sales", "short")):
+        return True
+    return bool(_KNOWN_JUNK_RE.search(text))
 
 
 def clean_pdf_label(raw: str | None) -> str | None:
     """Fix reversed Astral PDF fragments (e.g. ':etoN' → discard as 'Note:')."""
     if not raw:
         return None
-    text = " ".join(raw.split()).strip()
+    text = _strip_label_punctuation(" ".join(raw.split()).strip())
     if not text:
+        return None
+    if is_reversed_marketing(text):
         return None
     if text.lower() in _NOISE_EXACT:
         return None
@@ -78,12 +150,14 @@ def normalise_generic(raw: str) -> str:
 def is_garbage_label(text: str) -> bool:
     if not text:
         return True
-    low = text.lower().strip()
+    low = _strip_label_punctuation(text.lower().strip())
+    if is_reversed_marketing(text):
+        return True
     if low in _NOISE_EXACT:
         return True
     if re.match(r"^:[a-z]+$", low):
         return True
-    if "yltrohs" in low or (low.endswith("#") and len(low) <= 12):
+    if _KNOWN_JUNK_RE.search(low) or "yltrohs" in low or (low.endswith("#") and len(low) <= 12):
         return True
     # Mostly symbols / no vowels → extracted noise, not a product title
     letters = [ch for ch in low if ch.isalpha()]
@@ -92,14 +166,152 @@ def is_garbage_label(text: str) -> bool:
     return False
 
 
+def normalize_family(label: str) -> str:
+    key = _strip_label_punctuation(label).lower()
+    if key in _FAMILY_ALIASES:
+        return _FAMILY_ALIASES[key]
+    s = " ".join(label.split())
+    s = re.sub(r"\((\d+)m\s*length\)", r"(\1 m length)", s, flags=re.I)
+    if s.isupper() and len(s) > 3:
+        s = s.title()
+        s = s.replace("Sdr-", "SDR-").replace("Cts ", "CTS ").replace("Pp ", "PP ")
+    return s[:200]
+
+
+def canonical_family_name(raw: str | None, code: str) -> str:
+    inferred = infer_generic_from_code(code) or infer_family_from_code(code)
+    cleaned = clean_pdf_label(raw) if raw else None
+    if cleaned and not is_garbage_label(cleaned):
+        key = _strip_label_punctuation(cleaned).lower()
+        if key in _FAMILY_ALIASES:
+            return _FAMILY_ALIASES[key]
+        if cleaned.upper() == cleaned and len(cleaned) > 10 and inferred:
+            return normalize_family(inferred)
+        return normalize_family(cleaned)
+    return normalize_family(inferred or "Catalog item")
+
+
+def category_from_family(family: str) -> str:
+    f = family.lower()
+    if "pp swr pipe" in f:
+        return "PP SWR system"
+    if "pp swr fitting" in f:
+        return "PP SWR system"
+    if "pipe" in f and "fitting" not in f:
+        return "Pipes"
+    if "fitting" in f or "valve" in f:
+        return "Fittings"
+    if "ancillary" in f:
+        return "Ancillary products"
+    if "portable" in f:
+        return "Lead-free portable"
+    return "Pipes & fittings"
+
+
+def format_inch_display(frac: str) -> str:
+    frac = frac.strip()
+    if not frac:
+        return frac
+    if frac.endswith("inch"):
+        return frac.replace("inch", "in").strip()
+    if frac.isdigit() or frac in "½¼¾" or "½" in frac:
+        return f"{frac} in"
+    return frac
+
+
+def build_display_name(
+    *,
+    family: str,
+    code: str,
+    cm: str | None,
+    inch_s: str | None,
+    swr_length: str | None,
+) -> str:
+    parts = [family]
+    if cm and inch_s:
+        parts.append(f"{cm} cm ({format_inch_display(inch_s)})")
+    elif cm:
+        if swr_length:
+            parts.append(f"{cm} cm · {swr_length}")
+        else:
+            parts.append(f"{cm} cm")
+    return " · ".join(parts + [code])
+
+
+def detect_page_section(text: str) -> str | None:
+    if re.search(r"RING\s+FIT\s+DRAINAGE", text, re.I):
+        return "Ringfit drainage system"
+    if re.search(r"LEAD[- ]FREE\s+PORTABLE", text, re.I):
+        return "Lead-free portable"
+    if re.search(r"ANCILLARY\s+PRODUCTS", text, re.I):
+        return "Ancillary products"
+    if re.search(r"(THE\s+ADVANCED\s+)?PP\s+SWR\s+SYSTEM", text, re.I):
+        return "PP SWR system"
+    if re.search(r"CONCEALED\s+VALVE", text, re.I):
+        return "Concealed valves"
+    return None
+
+
 def infer_family_from_code(code: str) -> str | None:
     if code.startswith("M003606"):
-        return "Pipes Ringfit"
+        return "Pipe Ringfit"
     if code.startswith("M004901"):
-        return "Fittings"
+        return "Fitting"
+    if code.startswith("M0065"):
+        return "Ringfit fitting"
     if code.startswith("M192"):
-        return "Ancillary products"
+        return "Ancillary product"
+    if code.startswith(("M212", "M252", "M341", "M342", "M351")):
+        return "Ringfit drainage fitting"
+    if code.startswith(("M441", "M451")):
+        return "Lead-free portable"
+    if code.startswith("M481"):
+        return "PP SWR pipe"
+    if code.startswith("M482"):
+        return "Ringfit drainage fitting"
+    if code.startswith("M512"):
+        return "Concealed valve"
     return None
+
+
+def socket_label(socket: str) -> str:
+    return "double socket (D/S)" if socket.upper() == "D/S" else "single socket (S/S)"
+
+
+def pick_section_from_hsn_context(lines: list[str], hsn_line_index: int) -> str | None:
+    """Prefer PP SWR system title; skip MCGM approval watermark lines."""
+    raw: list[str] = []
+    for k in range(hsn_line_index - 1, max(hsn_line_index - 12, -1), -1):
+        prev = lines[k]
+        if (
+            len(prev) < 4
+            or len(prev) > 80
+            or SKIP_HEADER.match(prev)
+            or ROW_RE.search(prev)
+            or FALLBACK_ROW_RE.search(prev)
+            or SWR_PIPE_M_ROW_RE.search(prev)
+            or SWR_PIPE_RFT_ROW_RE.search(prev)
+            or SWR_FIT_ROW_RE.search(prev)
+        ):
+            continue
+        cleaned = clean_pdf_label(prev)
+        if not cleaned or _SECTION_NOISE_RE.match(cleaned.strip()):
+            continue
+        raw.append(cleaned)
+    if not raw:
+        return None
+    joined = " ".join(reversed(raw))
+    if re.search(r"PP\s+SWR", joined, re.I):
+        m = re.search(
+            r"(THE\s+ADVANCED\s+)?PP\s+SWR\s+SYSTEM", joined, re.I
+        )
+        if m:
+            title = " ".join(m.group(0).split())
+            return title[0].upper() + title[1:] if title else "PP SWR system"
+    for c in raw:
+        if re.search(r"PP|SWR|SYSTEM|ANCILLARY|VALVE|TANK", c, re.I):
+            return c[:60]
+    return raw[0][:60]
 
 
 def infer_generic_from_code(code: str) -> str | None:
@@ -118,7 +330,7 @@ def infer_generic_from_code(code: str) -> str | None:
             "80": "CTS SDR",
         }
         sdr = sdr_map.get(sdr_code, f"SDR-{sdr_code}")
-        length_map = {"03": "3m", "05": "5m"}
+        length_map = {"03": "3 m", "05": "5 m"}
         length = length_map.get(length_code, f"{length_code}")
         return f"Pipe {sdr} ({length} length)"
     return None
@@ -139,31 +351,29 @@ def build_item(
     generic_name: str | None,
     cm: str | None,
     inch: str | None,
+    swr_socket: str | None = None,
+    swr_length: str | None = None,
 ) -> dict:
     inch_s = format_inch(inch) if inch else None
     size_spec = " · ".join(
         p
         for p in [
             f"{cm} cm" if cm else None,
+            swr_length,
+            socket_label(swr_socket) if swr_socket else None,
             f"{inch_s} inch" if inch_s and inch_s.isdigit() else (inch_s if inch_s else None),
             f"Std pkg {pkg}" if pkg else None,
         ]
         if p
     )
-    family = (
-        clean_pdf_label(generic_name)
-        or infer_generic_from_code(code)
-        or clean_pdf_label(section)
-        or infer_family_from_code(code)
-        or "Catalog item"
+    family = canonical_family_name(generic_name or section, code)
+    desc = build_display_name(
+        family=family,
+        code=code,
+        cm=cm,
+        inch_s=inch_s,
+        swr_length=swr_length,
     )
-    section_clean = clean_pdf_label(section) or "Pipes & fittings"
-    if cm and inch_s:
-        desc = f"{family} · {cm} cm ({inch_s}) · {code}"
-    elif generic_name:
-        desc = f"{family} · {code}"
-    else:
-        desc = f"{section_clean} · {code}" if section_clean else code
     return {
         "sku": code,
         "itemCode": code,
@@ -175,7 +385,7 @@ def build_item(
         "mrp": round(price * 1.05, 2),
         "hsn": hsn[:8],
         "gstRate": 18,
-        "category": section_clean[:60],
+        "category": category_from_family(family)[:60],
         "brandOrSpec": size_spec[:200] if size_spec else BRAND,
         "qty": 50,
         "reorderPoint": 10,
@@ -202,21 +412,15 @@ def parse_pdf(path: Path) -> list[dict]:
             hm = HSN_RE.search(text)
             if hm:
                 hsn = hm.group(1)
+            page_section = detect_page_section(text)
+            if page_section:
+                section = page_section
             lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
             for j, ln in enumerate(lines):
                 if HSN_RE.search(ln):
-                    for k in range(j - 1, max(j - 8, -1), -1):
-                        prev = lines[k]
-                        if (
-                            4 <= len(prev) <= 80
-                            and not SKIP_HEADER.match(prev)
-                            and not ROW_RE.search(prev)
-                            and not FALLBACK_ROW_RE.search(prev)
-                        ):
-                            cleaned = clean_pdf_label(prev)
-                            if cleaned:
-                                section = cleaned[:60]
-                            break
+                    picked = pick_section_from_hsn_context(lines, j)
+                    if picked and clean_pdf_label(picked):
+                        section = normalize_family(picked)
                     break
 
             page_generics = generics_on_page(text)
@@ -238,6 +442,42 @@ def parse_pdf(path: Path) -> list[dict]:
                     generic_name=generic,
                     cm=m.group("cm"),
                     inch=m.group("inch"),
+                )
+
+            for rx in (SWR_PIPE_M_ROW_RE, SWR_PIPE_RFT_ROW_RE):
+                for m in rx.finditer(text):
+                    code = m.group("code")
+                    price = float(m.group("price").replace(",", ""))
+                    length = m.group("len")
+                    unit = "m" if rx is SWR_PIPE_M_ROW_RE else "RFT"
+                    swr_length = f"{length} {unit}" if length else None
+                    items[code] = build_item(
+                        code=code,
+                        price=price,
+                        pkg=m.group("pkg"),
+                        hsn=hsn,
+                        section=section,
+                        generic_name="PP SWR pipe",  # canonical_family_name normalises
+                        cm=m.group("cm"),
+                        inch=None,
+                        swr_socket=m.group("socket"),
+                        swr_length=swr_length,
+                    )
+
+            for m in SWR_FIT_ROW_RE.finditer(text):
+                code = m.group("code")
+                if code in items:
+                    continue
+                price = float(m.group("price").replace(",", ""))
+                items[code] = build_item(
+                    code=code,
+                    price=price,
+                    pkg=m.group("pkg"),
+                    hsn=hsn,
+                    section=section,
+                    generic_name="PP SWR fitting",
+                    cm=m.group("cm"),
+                    inch=None,
                 )
 
             for m in FALLBACK_ROW_RE.finditer(text):

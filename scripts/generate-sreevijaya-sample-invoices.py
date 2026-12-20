@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """
-One tax invoice PDF per Sree Vijaya Sales catalog SKU (prisma/data/sree-vijaya-catalog.json).
-Output: Windows Downloads when on WSL (if detectable), else ~/Downloads/sree-vijaya-sales-sample-invoices/
+One tax invoice PDF per SKU listed in the sree-vijaya-sales item master CSV
+(Downloads/sree-vijaya-sales on WSL, else repo downloads copy).
+
+Output folder: <sree-vijaya-sales>/sample-invoices/ (one PDF per row on the QA item master).
 """
 from __future__ import annotations
 
-import os
+import csv
 import re
 import sys
 from datetime import date
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CATALOG_JSON = REPO / "apps/backend/prisma/data/sree-vijaya-catalog.json"
+MASTER_CSV_NAME = "sree-vijaya-sales-item-master.csv"
 
 SUPPLIER = "Sree Vijaya Sales"
 SUPPLIER_GSTIN = "36AABCS9999S1Z9"
@@ -20,73 +22,74 @@ SUPPLIER_ADDR = "Hyderabad, Telangana 500001"
 BUYER = "Hyderabad Metro Rail Project"
 BUYER_GSTIN = "36AABCH1234M1Z5"
 
-# PO mailroom board fixtures — SKUs must exist on master (Sri Lakshmi / SLC-PO-4481)
-def mailroom_po_invoices(catalog: list[dict]) -> list[dict]:
-    skus = [c["sku"] for c in catalog]
-    pick = lambda pref: next((s for s in skus if s.startswith(pref) or pref in s), skus[0] if skus else pref)
-    a, b = pick("M511110301"), pick("M511110302")
-    return [
-        {
-            "sku": a,
-            "qty": 120,
-            "unit": "nos",
-            "po": "SLC-PO-4481",
-            "buyer": "Sri Lakshmi Contractors",
-            "buyer_gstin": "36AABCL4481M1Z5",
-            "ship_by": "2026-12-23",
-            "file_tag": f"{a}-120nos",
-        },
-        {
-            "sku": b,
-            "qty": 60,
-            "unit": "nos",
-            "po": "SLC-PO-4481",
-            "buyer": "Sri Lakshmi Contractors",
-            "buyer_gstin": "36AABCL4481M1Z5",
-            "ship_by": "2026-12-23",
-            "file_tag": f"{b}-60nos",
-        },
-    ]
-
 _SKIP_WIN_USERS = frozenset(
     {"All Users", "Default", "Default User", "Public", "WsiAccount"}
 )
 
 
-def default_out_dir() -> Path:
-    """Prefer File Explorer Downloads on WSL (/mnt/c/Users/.../Downloads)."""
-    subdir = "sree-vijaya-sales-sample-invoices"
+def _windows_downloads_roots() -> list[Path]:
     win_users = Path("/mnt/c/Users")
-    downloads_roots: list[Path] = []
+    roots: list[Path] = []
     if win_users.is_dir():
         for user_dir in win_users.iterdir():
             if not user_dir.is_dir() or user_dir.name in _SKIP_WIN_USERS:
                 continue
             downloads = user_dir / "Downloads"
             if downloads.is_dir():
-                downloads_roots.append(downloads)
-    if len(downloads_roots) == 1:
-        return downloads_roots[0] / subdir
-    return Path.home() / "Downloads" / subdir
+                roots.append(downloads)
+    return roots
 
 
-def load_catalog() -> list[dict]:
-    import json
+def default_qa_pack_dir() -> Path:
+    """Folder that contains sree-vijaya-sales-item-master.csv (same layout as generate_assets)."""
+    import os
 
-    raw = json.loads(CATALOG_JSON.read_text(encoding="utf-8"))
-    return [
-        {
-            "name": i["name"],
-            "unit": i["unit"],
-            "rate": float(i["rate"]),
-            "hsn": str(i["hsn"]),
-            "gstRate": float(i["gstRate"]),
-            "sku": i["sku"],
-            "brandOrSpec": i.get("brandOrSpec", ""),
-        }
-        for i in raw
-        if i.get("sku")
-    ]
+    env = os.environ.get("SREE_VIJAYA_QA_PACK")
+    if env:
+        return Path(env)
+    roots = _windows_downloads_roots()
+    if len(roots) == 1:
+        return roots[0] / "sree-vijaya-sales"
+    return REPO / "downloads/sree-vijaya-sales"
+
+
+def default_out_dir() -> Path:
+    return default_qa_pack_dir() / "sample-invoices"
+
+
+def resolve_master_csv() -> Path:
+    pack = default_qa_pack_dir()
+    path = pack / MASTER_CSV_NAME
+    if path.is_file():
+        return path
+    repo_copy = REPO / "downloads/sree-vijaya-sales" / MASTER_CSV_NAME
+    if repo_copy.is_file():
+        return repo_copy
+    raise FileNotFoundError(
+        f"Item master not found at {path} — run downloads/sree-vijaya-sales/generate_assets.py first"
+    )
+
+
+def load_catalog_from_master_csv(master_csv: Path) -> list[dict]:
+    """Invoice lines only for SKUs present on the sree-vijaya-sales item master."""
+    items: list[dict] = []
+    with master_csv.open(encoding="utf-8", newline="") as fh:
+        for row in csv.DictReader(fh):
+            sku = (row.get("sku") or row.get("item_code") or "").strip()
+            if not sku:
+                continue
+            items.append(
+                {
+                    "name": row.get("item_name") or sku,
+                    "unit": row.get("unit") or "nos",
+                    "rate": float(row.get("sale_rate_inr") or 0),
+                    "hsn": str(row.get("hsn_sac_code") or ""),
+                    "gstRate": float(row.get("gst_rate_percent") or 18),
+                    "sku": sku,
+                    "brandOrSpec": row.get("brand_or_spec") or "",
+                }
+            )
+    return items
 
 
 def qty_for_unit(unit: str) -> float:
@@ -108,10 +111,6 @@ def qty_for_unit(unit: str) -> float:
     if u == "pack":
         return 30.0
     return 10.0
-
-
-def catalog_by_sku(catalog: list[dict]) -> dict[str, dict]:
-    return {i["sku"]: i for i in catalog}
 
 
 def build_pdf(
@@ -225,9 +224,15 @@ def main() -> int:
         print("Install reportlab: python3 -m pip install reportlab", file=sys.stderr)
         return 1
 
-    catalog = load_catalog()
+    try:
+        master_csv = resolve_master_csv()
+    except FileNotFoundError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+
+    catalog = load_catalog_from_master_csv(master_csv)
     if not catalog:
-        print(f"Empty catalog at {CATALOG_JSON}", file=sys.stderr)
+        print(f"No SKUs in item master: {master_csv}", file=sys.stderr)
         return 1
 
     out_dir = default_out_dir()
@@ -236,14 +241,7 @@ def main() -> int:
     expected_names: set[str] = set()
     for idx, item in enumerate(catalog, start=1):
         safe = re.sub(r"[^A-Za-z0-9_-]+", "-", item["sku"]).strip("-")
-        expected_names.add(f"invoice-{idx:02d}-{safe}.pdf")
-
-    by_sku = catalog_by_sku(catalog)
-    for idx, spec in enumerate(mailroom_po_invoices(catalog), start=1):
-        if spec["sku"] not in by_sku:
-            continue
-        po_safe = re.sub(r"[^A-Za-z0-9_-]+", "-", spec["po"]).strip("-")
-        expected_names.add(f"invoice-po-{po_safe}-{idx:02d}-{spec['file_tag']}.pdf")
+        expected_names.add(f"invoice-{idx:04d}-{safe}.pdf")
 
     removed = 0
     for old in out_dir.glob("*.pdf"):
@@ -253,38 +251,25 @@ def main() -> int:
     if removed:
         print(f"Removed {removed} stale invoice PDF(s)")
 
+    def sample_invoice_qty(item: dict, index: int) -> float | None:
+        """QA fixture quantities (override generic qty_for_unit)."""
+        if index == 1 or item["sku"] == "M003606005":
+            return 1.0
+        return None
+
     for idx, item in enumerate(catalog, start=1):
         safe = re.sub(r"[^A-Za-z0-9_-]+", "-", item["sku"]).strip("-")
-        inv_no = f"SVS-TEST-{idx:02d}-{item['sku']}"
-        filename = f"invoice-{idx:02d}-{safe}.pdf"
-        build_pdf(item, out_dir / filename, inv_no)
-        print(out_dir / filename)
-
-    mailroom_count = 0
-    for idx, spec in enumerate(mailroom_po_invoices(catalog), start=1):
-        item = by_sku.get(spec["sku"])
-        if not item:
-            print(f"Skip mailroom invoice — SKU {spec['sku']} not in catalog", file=sys.stderr)
-            continue
-        po_safe = re.sub(r"[^A-Za-z0-9_-]+", "-", spec["po"]).strip("-")
-        filename = f"invoice-po-{po_safe}-{idx:02d}-{spec['file_tag']}.pdf"
-        inv_no = f"SVS-{spec['po']}-{spec['sku']}"
-        build_pdf(
-            item,
-            out_dir / filename,
-            inv_no,
-            qty=float(spec["qty"]),
-            buyer=spec["buyer"],
-            buyer_gstin=spec["buyer_gstin"],
-            customer_po=spec["po"],
-            ship_by=spec["ship_by"],
-        )
-        print(out_dir / filename)
-        mailroom_count += 1
+        inv_no = f"SVS-TEST-{idx:04d}-{item['sku']}"
+        filename = f"invoice-{idx:04d}-{safe}.pdf"
+        build_pdf(item, out_dir / filename, inv_no, qty=sample_invoice_qty(item, idx))
+        if idx <= 3 or idx == len(catalog):
+            print(out_dir / filename)
+        elif idx == 4:
+            print("  …")
 
     print(
-        f"\nCreated {len(catalog)} catalog invoice PDFs"
-        f" + {mailroom_count} mailroom PO PDFs in {out_dir}"
+        f"\nCreated {len(catalog)} invoice PDF(s) from {master_csv}"
+        f"\nOutput: {out_dir}"
     )
     return 0
 

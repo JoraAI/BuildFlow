@@ -90,6 +90,18 @@ def build_po_fixtures(catalog: list[dict]) -> tuple[dict, dict]:
     return po_master_only, po_mixed
 
 
+def qa_master_catalog(full_catalog: list[dict]) -> list[dict]:
+    """Small item master for inbound QA — SKUs on PO-01 and PO-02 master lines only."""
+    po1, po2 = build_po_fixtures(full_catalog)
+    by_sku = {item["sku"]: item for item in full_catalog if item.get("sku")}
+    ordered_skus: list[str] = []
+    for line in po1["lines"] + [ln for ln in po2["lines"] if ln.get("in_master")]:
+        sku = (line.get("sku") or "").strip()
+        if sku and sku not in ordered_skus:
+            ordered_skus.append(sku)
+    return [by_sku[sku] for sku in ordered_skus if sku in by_sku]
+
+
 MASTER_HEADERS = [
     "company_name",
     "gstin",
@@ -161,7 +173,10 @@ def write_master_xlsx(path: Path):
     meta["A2"] = "GSTIN"
     meta["B2"] = GSTIN
     meta["A3"] = "Source"
-    meta["B3"] = "prisma/data/sree-vijaya-catalog.json (All Product Price List 26.06.2026)"
+    meta["B3"] = (
+        "QA fixture: PO-01 / PO-02 master SKUs only "
+        "(full Astral list in prisma/data/sree-vijaya-catalog.json)"
+    )
     ws.freeze_panes = "A2"
     wb.save(path)
 
@@ -329,7 +344,7 @@ def _windows_downloads_out() -> Path | None:
 def generate_into(out: Path, catalog: list[dict]) -> None:
     global OUT, CATALOG
     OUT = out
-    CATALOG = catalog
+    CATALOG = qa_master_catalog(catalog)
     out.mkdir(parents=True, exist_ok=True)
     po_master_only, po_mixed = build_po_fixtures(catalog)
 

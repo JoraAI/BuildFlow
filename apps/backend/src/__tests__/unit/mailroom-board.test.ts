@@ -3,6 +3,8 @@ import {
   buildDispatchInvoiceMatchRows,
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
+  mergeInvoiceExtractLines,
+  parseDispatchInvoiceLinesFromText,
 } from '../../services/inbound-mailroom.service';
 
 /**
@@ -25,6 +27,60 @@ describe('mailroom board SLA buckets', () => {
       shipBySla(today, today),
     ];
     expect(worstSla(lines)).toBe('due_soon');
+  });
+
+  it('parses tax invoice table qty from PDF text (not PO remaining)', () => {
+    const text = [
+      '# Description HSN Qty Unit Rate Taxable',
+      '1 Pipe Ringfit · M003606005 (M003606005) 39174000 1 nos ₹70 ₹70.00',
+    ].join('\n');
+    const textLines = parseDispatchInvoiceLinesFromText(text);
+    expect(textLines).toHaveLength(1);
+    expect(textLines[0]!.quantity).toBe(1);
+    const merged = mergeInvoiceExtractLines(
+      [{ description: 'Pipe Ringfit · M003606005', quantity: 10, unit: 'nos' }],
+      textLines,
+    );
+    expect(merged[0]!.quantity).toBe(1);
+    const open = [
+      {
+        salesOrderId: 'so1',
+        salesOrderLineId: 'ln-1',
+        itemName: 'Pipe Ringfit · M003606005',
+        remainingQty: 10,
+        unit: 'nos',
+        customerId: null,
+        customerName: 'A',
+        soNumber: 'SO1',
+        soStatus: 'CONFIRMED',
+        resourceId: 'r1',
+        reservedQty: 0,
+        deliveredQty: 0,
+        rate: 70,
+      },
+    ] as const;
+    const rows = buildDispatchInvoiceMatchRows([...open], merged);
+    expect(rows.find((r) => r.salesOrderLineId === 'ln-1')?.suggestedQty).toBe(1);
+  });
+
+  it('parses qty when pdf-parse splits the invoice table row across lines', () => {
+    const text = [
+      '# Description HSN Qty Unit Rate Taxable',
+      '1 Pipe Ringfit · M003606005',
+      '(M003606005)',
+      'Std pkg 48',
+      '3917',
+      '4000',
+      '1 nos n70 n70.00',
+    ].join('\n');
+    const textLines = parseDispatchInvoiceLinesFromText(text);
+    expect(textLines).toHaveLength(1);
+    expect(textLines[0]!.quantity).toBe(1);
+    const merged = mergeInvoiceExtractLines(
+      [{ description: 'Pipe Ringfit', quantity: 10, unit: 'nos' }],
+      textLines,
+    );
+    expect(merged[0]!.quantity).toBe(1);
   });
 
   it('dispatch invoice rows select only matched packaging lines by default', () => {

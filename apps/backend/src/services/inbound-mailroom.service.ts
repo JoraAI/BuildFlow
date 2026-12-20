@@ -437,6 +437,85 @@ const DISPATCH_INVOICE_LLM_PROMPT =
   'Use the same care as for customer PO documents. Return STRICT JSON only: ' +
   '{"lines":[{"description":string,"quantity":number,"unit":string|null}]}. Quantities must be > 0.';
 
+const INVOICE_SKU_RE = /\b(M\d{9,10})\b/;
+const INVOICE_QTY_UNIT_RE =
+  /(\d+(?:\.\d+)?)\s+(nos|kg|rmt|sheets?|bags?|boxes?|pairs?|packs?)\b/i;
+
+/** Prefer table text from BuildFlow QA tax invoices (Qty column beats LLM PO qty). */
+export function parseDispatchInvoiceLinesFromText(text: string): InvoiceExtractLine[] {
+  const lines = text
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const bySku = new Map<string, InvoiceExtractLine>();
+
+  for (let i = 0; i < lines.length; i++) {
+    const sku = lines[i]!.match(INVOICE_SKU_RE)?.[1];
+    if (!sku || bySku.has(sku)) continue;
+
+    for (let j = i; j < Math.min(i + 10, lines.length); j++) {
+      const qtyUnit = lines[j]!.match(INVOICE_QTY_UNIT_RE);
+      if (!qtyUnit) continue;
+      const quantity = Number(qtyUnit[1]);
+      if (!(quantity > 0)) continue;
+      const description = lines
+        .slice(i, j + 1)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 240);
+      bySku.set(sku, {
+        description,
+        quantity,
+        unit: qtyUnit[2]!.toLowerCase(),
+      });
+      break;
+    }
+  }
+  return [...bySku.values()];
+}
+
+function skuFromInvoiceExtractLine(line: InvoiceExtractLine): string | null {
+  return line.description.match(INVOICE_SKU_RE)?.[1] ?? null;
+}
+
+export function mergeInvoiceExtractLines(
+  llmLines: InvoiceExtractLine[],
+  textLines: InvoiceExtractLine[],
+): InvoiceExtractLine[] {
+  const textBySku = new Map<string, InvoiceExtractLine>();
+  for (const t of textLines) {
+    const sku = skuFromInvoiceExtractLine(t);
+    if (sku) textBySku.set(sku, t);
+  }
+  const usedText = new Set<string>();
+  const merged: InvoiceExtractLine[] = [];
+  for (const l of llmLines) {
+    const sku = skuFromInvoiceExtractLine(l);
+    let fromText = sku ? textBySku.get(sku) : undefined;
+    if (!fromText && textBySku.size === 1 && llmLines.length === 1) {
+      fromText = [...textBySku.values()][0];
+    }
+    if (fromText) {
+      const textSku = skuFromInvoiceExtractLine(fromText);
+      merged.push({
+        ...l,
+        quantity: fromText.quantity,
+        unit: fromText.unit ?? l.unit,
+        description: fromText.description || l.description,
+      });
+      if (textSku) usedText.add(textSku);
+    } else {
+      merged.push(l);
+    }
+  }
+  for (const [sku, t] of textBySku) {
+    if (!usedText.has(sku)) merged.push(t);
+  }
+  if (merged.length > 0) return merged;
+  return textLines.length > 0 ? textLines : llmLines;
+}
+
 type PackagingOpenLine = Awaited<ReturnType<typeof listOpenShipments>>[number];
 
 export type DispatchInvoiceMatchRow = {
@@ -468,36 +547,38 @@ async function extractExternalInvoiceLines(
     };
   }
 
+  const textLines = parseDispatchInvoiceLinesFromText(prep.text);
+
   const { raw, method } = await runInboundDocumentLlm(companyId, DISPATCH_INVOICE_LLM_PROMPT, prep);
-  if (!raw) {
-    return {
-      lines: [],
-      method: 'none',
-      warning:
-        'AI is not configured (Settings → Integrations). Proof is saved — tick lines manually to dispatch.',
-    };
+  let llmLines: InvoiceExtractLine[] = [];
+  if (raw) {
+    try {
+      const parsed = parseLlmJsonPayload(raw) as { lines?: InvoiceExtractLine[] };
+      llmLines = (parsed.lines ?? []).filter((l) => l.description?.trim() && l.quantity > 0);
+    } catch {
+      /* fall back to text parse */
+    }
   }
 
-  let parsed: { lines?: InvoiceExtractLine[] };
-  try {
-    parsed = parseLlmJsonPayload(raw) as { lines?: InvoiceExtractLine[] };
-  } catch {
-    return {
-      lines: [],
-      method,
-      warning: 'AI could not parse this invoice — select lines manually to dispatch.',
-    };
-  }
-
-  const lines = (parsed.lines ?? []).filter((l) => l.description?.trim() && l.quantity > 0);
+  const lines = mergeInvoiceExtractLines(llmLines, textLines);
   if (lines.length === 0) {
+    if (!raw && textLines.length === 0) {
+      return {
+        lines: [],
+        method: 'none',
+        warning:
+          'AI is not configured (Settings → Integrations). Proof is saved — tick lines manually to dispatch.',
+      };
+    }
     return {
       lines: [],
-      method,
+      method: textLines.length > 0 ? 'text' : method,
       warning: 'No line items found on the invoice — select PO lines manually to dispatch.',
     };
   }
-  return { lines, method };
+  const outMethod =
+    textLines.length > 0 && llmLines.length > 0 ? method : textLines.length > 0 ? 'text' : method;
+  return { lines, method: outMethod };
 }
 
 /** Match invoice extract to Yet-to-dispatch lines; unmatched PO lines stay available for manual opt-in. */
@@ -508,8 +589,13 @@ export function buildDispatchInvoiceMatchRows(
   const matchedByLineId = new Map<string, DispatchInvoiceMatchRow>();
 
   for (const inv of extracted) {
+    const invSku = skuFromInvoiceExtractLine(inv);
     let best: PackagingOpenLine | null = null;
     let bestScore = 0;
+    if (invSku) {
+      best = openForOrder.find((line) => line.itemName.includes(invSku)) ?? null;
+      if (best) bestScore = 0.95;
+    }
     for (const line of openForOrder) {
       const score = invoiceLineMatchScore(inv.description, line.itemName);
       if (score > bestScore) {

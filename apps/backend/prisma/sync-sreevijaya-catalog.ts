@@ -102,7 +102,13 @@ async function main(): Promise<void> {
       where: {
         companyId: company.id,
         type: ResourceType.MATERIAL,
-        OR: [{ genericName: { contains: ':etoN' } }, { genericName: { contains: 'yltrohS' } }],
+        OR: [
+          { genericName: { contains: ':etoN' } },
+          { genericName: { contains: 'yltrohS' } },
+          { genericName: { contains: 'gnicudortnI' } },
+          { genericName: { contains: 'gnicudortn' } },
+          { genericName: { equals: 'APPROVED' } },
+        ],
       },
     });
 

@@ -1,14 +1,15 @@
 # Sree Vijaya Sales — test data for inbound customer POs
 
 Company: **Sree Vijaya Sales** · GSTIN `36AABCS9999S1Z9` · Telangana  
-Item master matches `apps/backend/prisma/data/sree-vijaya-catalog.json` (seed: `pnpm db:seed-sreevijaya`).
+The **item master files in this folder list only the small QA SKU set** (lines on PO-01 and PO-02 that exist on master). The full Astral catalog (~1,100+ SKUs) lives in `apps/backend/prisma/data/sree-vijaya-catalog.json` (seed: `pnpm db:seed-sreevijaya`).
 
 ## Item master (import / reference)
 
 | File | Use |
 |------|-----|
-| `sree-vijaya-sales-item-master.xlsx` | Full catalog with HSN, GST%, rates, SKU, opening qty |
+| `sree-vijaya-sales-item-master.xlsx` | **5 fixture SKUs** with HSN, GST%, rates (PO master lines) |
 | `sree-vijaya-sales-item-master.csv` | Same data for CSV import tools |
+| `sample-invoices/` | One tax invoice PDF per fixture SKU (after running the invoice script) |
 
 Refresh from the Astral price list PDF:
 
@@ -35,7 +36,11 @@ Refresh from the Astral price list PDF:
 
 On WSL with a single Windows user profile, output also syncs under `~/Downloads/sree-vijaya-sales` via `/mnt/c/Users/...`.
 
-Sample tax invoices (one PDF per SKU): `scripts/generate-sreevijaya-sample-invoices.py`
+Sample tax invoices (one PDF per fixture SKU, written under **`sample-invoices/`** in this folder):
+
+```bash
+~/.grok/venvs/office/bin/python scripts/generate-sreevijaya-sample-invoices.py
+```
 
 Full DB reset (transactions + old SKUs + re-seed):  
 `cd apps/backend && pnpm db:reset-sreevijaya-inventory --name "Sree Vijaya Sales" --yes`
