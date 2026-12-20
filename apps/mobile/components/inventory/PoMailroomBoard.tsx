@@ -24,6 +24,7 @@ import {
 import {
   MAILROOM_COLUMNS,
   cardsForColumn,
+  findMailroomPoCard,
   mailroomColumnForDroppable,
   parseInboundDraggableId,
   type MailroomColumnId,
@@ -77,14 +78,6 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
   );
 }
 
-function findCardInBoard(board: MailroomBoard, salesOrderId: string): MailroomPoCard | undefined {
-  for (const col of MAILROOM_COLUMNS) {
-    const hit = cardsForColumn(col.column, board).find((c) => c.salesOrderId === salesOrderId);
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
 export function PoMailroomBoard() {
   const router = useRouter();
   const { isPhone, isDesktop } = useViewport();
@@ -133,7 +126,7 @@ export function PoMailroomBoard() {
       if (!boardData) return null;
       if (baseId.startsWith('po-')) {
         const salesOrderId = baseId.slice(3);
-        const card = findCardInBoard(boardData, salesOrderId);
+        const card = findMailroomPoCard(boardData, salesOrderId, sourceColumn);
         if (!card) return null;
         return { card, lineIds: card.lines.map((l) => l.salesOrderLineId) };
       }

@@ -480,6 +480,20 @@ function normalizeDesc(s: string): string {
   return s.toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+export function invoiceLineMatchScore(invoiceDescription: string, itemName: string): number {
+  const invNorm = normalizeDesc(invoiceDescription);
+  const nameNorm = normalizeDesc(itemName);
+  if (nameNorm === invNorm) return 1;
+  if (nameNorm.includes(invNorm) || invNorm.includes(nameNorm)) return 0.75;
+  const skuInParens = invNorm.match(/\(([a-z0-9][a-z0-9_-]{1,})\)/);
+  if (skuInParens && nameNorm.includes(skuInParens[1]!.toLowerCase())) return 0.82;
+  const invWords = invNorm.split(' ').filter((w) => w.length > 2);
+  const hits = invWords.filter((w) => nameNorm.includes(w)).length;
+  if (hits >= 2) return 0.55;
+  if (invWords.some((w) => w.length > 3 && nameNorm.includes(w))) return 0.45;
+  return 0;
+}
+
 export async function uploadExternalInvoice(
   companyId: string,
   userId: string,
@@ -521,15 +535,10 @@ export async function uploadExternalInvoice(
   }> = [];
 
   for (const inv of extracted) {
-    const invNorm = normalizeDesc(inv.description);
     let best: (typeof openForOrder)[0] | null = null;
     let bestScore = 0;
     for (const line of openForOrder) {
-      const nameNorm = normalizeDesc(line.itemName);
-      let score = 0;
-      if (nameNorm === invNorm) score = 1;
-      else if (nameNorm.includes(invNorm) || invNorm.includes(nameNorm)) score = 0.75;
-      else if (invNorm.split(' ').some((w) => w.length > 3 && nameNorm.includes(w))) score = 0.45;
+      const score = invoiceLineMatchScore(inv.description, line.itemName);
       if (score > bestScore) {
         bestScore = score;
         best = line;

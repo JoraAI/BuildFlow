@@ -50,15 +50,30 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const { busy, run } = useBusy();
 
   const [documentId, setDocumentId] = useState<string | null>(null);
+  const [proofFilename, setProofFilename] = useState<string | null>(null);
   const [matches, setMatches] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('');
 
   const reset = useCallback(() => {
     setDocumentId(null);
+    setProofFilename(null);
     setMatches([]);
     setFleetVehicleId(null);
     setDriverName('');
+  }, []);
+
+  const mergeUploadMatches = useCallback((prev: RowState[], uploaded: ExternalInvoiceMatchRow[]) => {
+    const byLine = new Map(prev.map((r) => [r.salesOrderLineId, r]));
+    for (const m of uploaded) {
+      const existing = byLine.get(m.salesOrderLineId);
+      byLine.set(m.salesOrderLineId, {
+        ...m,
+        quantity: existing?.quantity ?? String(m.suggestedQty),
+        selected: m.confidence >= 0.5 || existing?.selected === true,
+      });
+    }
+    return [...byLine.values()];
   }, []);
 
   useEffect(() => {
@@ -69,7 +84,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     if (!preset) return;
     const preselect = new Set(preset.lineIds);
     const seeded: RowState[] = preset.card.lines
-      .filter((l) => preselect.has(l.salesOrderLineId) && l.mailroomLane === 'PACKAGING')
+      .filter((l) => preselect.has(l.salesOrderLineId))
       .map((l) => ({
         salesOrderLineId: l.salesOrderLineId,
         itemName: l.itemName,
@@ -103,13 +118,8 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         ...file,
       });
       setDocumentId(res.documentId);
-      setMatches(
-        res.matches.map((m) => ({
-          ...m,
-          quantity: String(m.suggestedQty),
-          selected: m.confidence >= 0.5,
-        })),
-      );
+      setProofFilename(file.filename);
+      setMatches((prev) => mergeUploadMatches(prev, res.matches));
       toast.success('Document uploaded — verify quantities below');
     });
 
@@ -203,9 +213,23 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 size="sm"
                 onPress={pickProof}
               />
+              {proofFilename ? (
+                <View className="flex-row items-center gap-2 mt-2 mb-1">
+                  <Ionicons name="document-text" size={16} color="#059669" />
+                  <Text className="text-xs text-emerald-700 flex-1" numberOfLines={2}>
+                    {proofFilename}
+                  </Text>
+                </View>
+              ) : null}
               <Text className="text-[11px] text-muted mt-2 mb-3">
                 Invoice or packing list — we match lines before stock leaves the warehouse.
               </Text>
+              {preset && matches.length === 0 ? (
+                <Text className="text-xs text-amber-700 bg-amber-500/10 rounded-lg px-3 py-2 mb-3">
+                  No lines ready to dispatch for this PO. Close and drag the item from Yet to dispatch onto
+                  Dispatched again.
+                </Text>
+              ) : null}
 
               <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">Vehicle</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">

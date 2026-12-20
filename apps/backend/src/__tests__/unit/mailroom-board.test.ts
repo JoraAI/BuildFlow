@@ -1,5 +1,8 @@
 import { addCalendarDays, parseDateOnlyToDate, shipBySla, worstSla } from '@buildflow/shared';
-import { mailroomIncomingPreviewFromExtract } from '../../services/inbound-mailroom.service';
+import {
+  invoiceLineMatchScore,
+  mailroomIncomingPreviewFromExtract,
+} from '../../services/inbound-mailroom.service';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
@@ -21,6 +24,15 @@ describe('mailroom board SLA buckets', () => {
       shipBySla(today, today),
     ];
     expect(worstSla(lines)).toBe('due_soon');
+  });
+
+  it('invoice line match prefers packaging SKU tokens in description', () => {
+    expect(
+      invoiceLineMatchScore('MS ERW Pipe 50mm NB (ERW-50)', 'MS ERW Pipe 50mm NB'),
+    ).toBeGreaterThanOrEqual(0.75);
+    expect(invoiceLineMatchScore('TMT Bar Fe500 10mm (TMT-10MM)', 'TMT Bar Fe500 10mm')).toBeGreaterThanOrEqual(
+      0.75,
+    );
   });
 
   it('incoming preview parses extract lines for mailroom cards', () => {

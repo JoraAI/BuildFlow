@@ -85,3 +85,25 @@ export function cardsForColumn(
   if (column === 'packaging') return board.yetToDispatch;
   return board.dispatched;
 }
+
+/** Same sales order can appear in Open and Yet to dispatch with different lines — search source column first. */
+export function findMailroomPoCard(
+  board: {
+    openPos: MailroomPoCard[];
+    yetToDispatch: MailroomPoCard[];
+    dispatched: MailroomPoCard[];
+  },
+  salesOrderId: string,
+  preferColumn?: MailroomColumnId,
+): MailroomPoCard | undefined {
+  if (preferColumn && preferColumn !== 'incoming') {
+    const preferred = cardsForColumn(preferColumn, board).find((c) => c.salesOrderId === salesOrderId);
+    if (preferred) return preferred;
+  }
+  for (const col of MAILROOM_COLUMNS) {
+    if (col.column === 'incoming') continue;
+    const hit = cardsForColumn(col.column, board).find((c) => c.salesOrderId === salesOrderId);
+    if (hit) return hit;
+  }
+  return undefined;
+}
