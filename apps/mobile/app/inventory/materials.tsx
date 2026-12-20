@@ -11,7 +11,8 @@ import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOv
 import { pickImage } from '@/utils/pick-image';
 import { ApiError } from '@/lib/api-client';
 import {
-  useMaterials,
+  useMaterialsInfinite,
+  MATERIALS_PAGE_SIZE,
   useCreateResource,
   useUpdateResource,
   useDeleteResource,
@@ -127,7 +128,25 @@ export default function InventoryMaterialsScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const taxCode = getGstTaxCodeLabels(user?.inventoryVertical, user?.inventoryProfile);
-  const { data, isLoading, refetch } = useMaterials({ limit: 500, type: 'MATERIAL' });
+  const filters = useInventoryListFilters();
+  const {
+    data: materialsInfinite,
+    isLoading,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useMaterialsInfinite({
+    limit: MATERIALS_PAGE_SIZE,
+    type: 'MATERIAL',
+    search: filters.debouncedQuery,
+  });
+  const catalogTotal = materialsInfinite?.pages[0]?.meta.total ?? 0;
+  const loadedCount = useMemo(
+    () => materialsInfinite?.pages.reduce((n, p) => n + p.data.length, 0) ?? 0,
+    [materialsInfinite],
+  );
+  const hasLoadedPages = (materialsInfinite?.pages.length ?? 0) > 0;
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
@@ -139,7 +158,6 @@ export default function InventoryMaterialsScreen() {
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [skuLibraryOpen, setSkuLibraryOpen] = useState(false);
-  const filters = useInventoryListFilters();
   const [kindFilter, setKindFilter] = useState<MaterialKindFilter>('ALL');
   const [editing, setEditing] = useState<Resource | null>(null);
   const [receiving, setReceiving] = useState<Resource | null>(null);
@@ -211,7 +229,10 @@ export default function InventoryMaterialsScreen() {
     });
   };
 
-  const materials = (data?.data ?? []).filter((r: Resource) => r.type === 'MATERIAL' || !r.type);
+  const materials = useMemo(() => {
+    const flat = materialsInfinite?.pages.flatMap((p) => p.data) ?? [];
+    return flat.filter((r: Resource) => r.type === 'MATERIAL' || !r.type);
+  }, [materialsInfinite]);
 
   const allRows = useMemo<MaterialRow[]>(() => {
     const stockByResource = new Map<string, StockSummaryRow>(
@@ -238,20 +259,22 @@ export default function InventoryMaterialsScreen() {
   const rows = useMemo<MaterialRow[]>(
     () =>
       allRows.filter((row) => {
-        const textOk = matchesText(
-          [
-            row.name,
-            row.category,
-            row.resource.genericName,
-            row.resource.sku,
-            row.resource.itemCode,
-            row.resource.barcode,
-            row.resource.brandOrSpec,
-            row.resource.hsnSacCode,
-            row.key,
-          ],
-          filters.debouncedQuery,
-        );
+        const textOk =
+          !filters.debouncedQuery.trim() ||
+          matchesText(
+            [
+              row.name,
+              row.category,
+              row.resource.genericName,
+              row.resource.sku,
+              row.resource.itemCode,
+              row.resource.barcode,
+              row.resource.brandOrSpec,
+              row.resource.hsnSacCode,
+              row.key,
+            ],
+            filters.debouncedQuery,
+          );
         const statusOk = matchesStatus(row.stockState, filters.status);
         const kindOk =
           !isManufacturer ||
@@ -331,7 +354,7 @@ export default function InventoryMaterialsScreen() {
         }}
         resultCount={{
           shown: rows.length,
-          total: data?.meta?.total ?? allRows.length,
+          total: filters.isFiltered ? rows.length : catalogTotal,
         }}
         isFiltered={
           filters.isFiltered || (isManufacturer && kindFilter !== 'ALL')
@@ -355,8 +378,12 @@ export default function InventoryMaterialsScreen() {
         className="flex-1"
         hasScreenFab={isPhone}
         chrome={pageChrome}
-        data={isLoading ? [] : rows}
+        data={isLoading && !hasLoadedPages ? [] : rows}
         keyExtractor={(row: MaterialRow) => row.key}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.35}
         refreshControl={
           <RefreshControl
             // User pull only — background invalidations after opening stock set
@@ -442,8 +469,23 @@ export default function InventoryMaterialsScreen() {
             </View>
           ) : null
         }
+        ListFooterComponent={
+          isFetchingNextPage ? (
+            <View className="py-4 gap-2">
+              <LoadingSkeleton className="rounded-xl h-14" />
+              <LoadingSkeleton className="rounded-xl h-14" />
+            </View>
+          ) : hasNextPage && loadedCount > 0 ? (
+            <Text className="text-center text-xs text-muted py-3">
+              {translate(
+                'inventory.materials.scrollForMore',
+                `Showing ${loadedCount} of ${catalogTotal} — scroll for more`,
+              )}
+            </Text>
+          ) : null
+        }
         ListEmptyComponent={
-          isLoading ? (
+          isLoading && !hasLoadedPages ? (
             <View className="gap-3">
               {[1, 2, 3].map((i) => (
                 <LoadingSkeleton key={i} className="rounded-xl h-16" />

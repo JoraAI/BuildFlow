@@ -1,7 +1,14 @@
 /**
  * BuildFlow - React Query hooks for Resources, Rate Analysis & Estimates.
  */
-import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { apiFetch, apiDownload, apiFetchList, type ApiListMeta } from '@/lib/api-client';
 import { invalidateConvertToBoqImpact } from '@/lib/project-query-invalidation';
 import type { CreateResourceInput, UpdateResourceInput } from '@buildflow/shared';
@@ -246,10 +253,14 @@ export interface MaterialsListResult {
 /** Resource kinds the catalog picker can fetch. 'ALL' drops the type filter. */
 export type ResourceKindFilter = 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'ALL';
 
+export const MATERIALS_PAGE_SIZE = 50;
+
 export const materialKeys = {
   all: ['materials'] as const,
   list: (params: { search?: string; page?: number; limit?: number; type?: ResourceKindFilter }) =>
     ['materials', params] as const,
+  infinite: (params: { search?: string; limit?: number; type?: ResourceKindFilter }) =>
+    ['materials', 'infinite', params] as const,
 };
 
 function buildMaterialsPath(params: {
@@ -299,31 +310,50 @@ export function useMaterials(opts?: {
   const search = opts?.search?.trim() ?? '';
   const type = opts?.type ?? 'MATERIAL';
 
-  const singlePage = opts?.page != null;
-
   return useQuery({
     queryKey: materialKeys.list({ search, page, limit, type }),
     queryFn: async () => {
       const pageSize = Math.min(limit, 500);
-      if (singlePage) {
-        const { data, meta } = await apiFetchList<Resource>(
-          buildMaterialsPath({ search, page, limit: pageSize, type }),
-        );
-        return { data, meta };
-      }
-      let pageNum = 1;
-      const combined: Resource[] = [];
-      let meta: ApiListMeta = { total: 0, page: 1, limit: pageSize, totalPages: 1 };
-      for (;;) {
-        const { data, meta: pageMeta } = await apiFetchList<Resource>(
-          buildMaterialsPath({ search, page: pageNum, limit: pageSize, type }),
-        );
-        combined.push(...data);
-        meta = pageMeta;
-        if (pageNum >= pageMeta.totalPages || data.length === 0) break;
-        pageNum += 1;
-      }
-      return { data: combined, meta };
+      const { data, meta } = await apiFetchList<Resource>(
+        buildMaterialsPath({ search, page, limit: pageSize, type }),
+      );
+      return { data, meta };
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: opts?.enabled !== false,
+  });
+}
+
+/** Item master on Stock → Items: 50 rows per API page; call `fetchNextPage` at list end. */
+export function useMaterialsInfinite(opts?: {
+  search?: string;
+  limit?: number;
+  enabled?: boolean;
+  type?: ResourceKindFilter;
+}) {
+  const pageSize = Math.min(opts?.limit ?? MATERIALS_PAGE_SIZE, 500);
+  const search = opts?.search?.trim() ?? '';
+  const type = opts?.type ?? 'MATERIAL';
+
+  return useInfiniteQuery<
+    MaterialsListResult,
+    Error,
+    InfiniteData<MaterialsListResult>,
+    ReturnType<typeof materialKeys.infinite>,
+    number
+  >({
+    queryKey: materialKeys.infinite({ search, limit: pageSize, type }),
+    queryFn: async ({ pageParam }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<Resource>(
+        buildMaterialsPath({ search, page, limit: pageSize, type }),
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      const { page, totalPages } = lastPage.meta;
+      return page < totalPages ? page + 1 : undefined;
     },
     staleTime: 5 * 60 * 1000,
     enabled: opts?.enabled !== false,
