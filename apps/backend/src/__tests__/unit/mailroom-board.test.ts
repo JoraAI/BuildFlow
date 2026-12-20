@@ -4,6 +4,7 @@ import {
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
   mergeInvoiceExtractLines,
+  mailroomLineInBoardColumn,
   parseDispatchInvoiceLinesFromText,
 } from '../../services/inbound-mailroom.service';
 
@@ -145,6 +146,16 @@ describe('mailroom board SLA buckets', () => {
     expect(preview.externalPoNumber).toBe('PO-9');
     expect(preview.lineCount).toBe(3);
     expect(preview.itemPreview).toEqual(['Widget A', 'Widget B']);
+  });
+
+  it('dispatched column includes partially shipped packaging lines', () => {
+    const partial = { mailroomLane: 'PACKAGING' as const, deliveredQty: 1 };
+    expect(mailroomLineInBoardColumn('DISPATCHED', partial, 9)).toBe(true);
+    expect(mailroomLineInBoardColumn('PACKAGING', partial, 9)).toBe(true);
+    expect(mailroomLineInBoardColumn('PACKAGING', partial, 0)).toBe(false);
+    const done = { mailroomLane: 'DISPATCHED' as const, deliveredQty: 10 };
+    expect(mailroomLineInBoardColumn('DISPATCHED', done, 0)).toBe(true);
+    expect(mailroomLineInBoardColumn('PACKAGING', done, 0)).toBe(false);
   });
 
   it('auto-packaging idle threshold uses default ship-by window', () => {

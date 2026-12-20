@@ -291,6 +291,7 @@ export function PoMailroomBoard() {
                     key={line.salesOrderLineId}
                     line={line}
                     nested
+                    showDispatchedQty={columnId === 'dispatched'}
                     dragHandle={
                       allowDrag ? (
                         <PoMailroomDragGrip

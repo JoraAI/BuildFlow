@@ -183,6 +183,17 @@ type InboundWithSo = {
   } | null;
 };
 
+/** Dispatched column shows any line with qty shipped; lane stays PACKAGING until fully shipped. */
+export function mailroomLineInBoardColumn(
+  column: MailroomLane,
+  line: { mailroomLane: MailroomLane; deliveredQty: { toString(): string } | number },
+  remainingQty: number,
+): boolean {
+  if (column === 'DISPATCHED') return Number(line.deliveredQty) > 0;
+  if (line.mailroomLane !== column) return false;
+  return remainingQty > 0;
+}
+
 function buildCardsForLane(
   inboundAccepted: InboundWithSo[],
   openByLineId: Map<string, Awaited<ReturnType<typeof listOpenShipments>>[number]>,
@@ -201,16 +212,11 @@ function buildCardsForLane(
     const lines: BoardLine[] = [];
 
     for (const sol of so.lines) {
-      if (sol.mailroomLane !== lane) continue;
       const open = openByLineId.get(sol.id);
-      if (lane !== 'DISPATCHED') {
-        if (!open || open.remainingQty <= 0) continue;
-      } else if (Number(sol.deliveredQty) <= 0) {
-        continue;
-      }
+      const remainingQty = open?.remainingQty ?? 0;
+      if (!mailroomLineInBoardColumn(lane, sol, remainingQty)) continue;
 
       const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
-      const remainingQty = open?.remainingQty ?? 0;
       lines.push({
         salesOrderLineId: sol.id,
         itemName: sol.itemName,

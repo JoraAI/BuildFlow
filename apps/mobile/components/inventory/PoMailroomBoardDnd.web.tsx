@@ -283,7 +283,7 @@ function PoColumn({
               if (!canDrag) {
                 return (
                   <div key={compositeId} className={`rounded-xl border bg-card overflow-hidden mb-2 ${sla}`}>
-                    <PoMailroomLineRow line={line} nested />
+                    <PoMailroomLineRow line={line} nested showDispatchedQty />
                   </div>
                 );
               }
@@ -306,13 +306,14 @@ function PoColumn({
                         }}
                       >
                         <View className={`border-x border-b bg-card overflow-hidden ${sla}`}>
-                          <PoMailroomLineRow
-                            line={line}
-                            nested
-                            dragHandle={
-                              <PoMailroomDragGrip compact label={`Drag line ${line.itemName}`} />
-                            }
-                          />
+                        <PoMailroomLineRow
+                          line={line}
+                          nested
+                          showDispatchedQty={columnId === 'dispatched'}
+                          dragHandle={
+                            <PoMailroomDragGrip compact label={`Drag line ${line.itemName}`} />
+                          }
+                        />
                         </View>
                         {isLastLineOfPo && expanded && canDrag ? (
                           <Text className="text-[10px] text-muted px-3 py-2 border border-t-0 border-border/40 rounded-b-xl bg-card mb-2">

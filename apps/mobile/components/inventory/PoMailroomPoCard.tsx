@@ -36,10 +36,24 @@ type LineRowProps = {
   line: MailroomBoardLine;
   dragHandle?: React.ReactNode;
   nested?: boolean;
+  /** Dispatched column: show shipped qty (and remaining when partial). */
+  showDispatchedQty?: boolean;
 };
 
-export function PoMailroomLineRow({ line, dragHandle, nested }: LineRowProps) {
+function mailroomLineQtyLabel(line: MailroomBoardLine, showDispatchedQty: boolean): string {
+  if (!showDispatchedQty) {
+    return `${line.remainingQty} ${line.unit}${line.reservedQty > 0 ? ` · ${line.reservedQty} staged` : ''}`;
+  }
+  const shipped = line.deliveredQty;
+  if (line.remainingQty > 0.0001) {
+    return `${shipped} ${line.unit} dispatched · ${line.remainingQty} left on PO`;
+  }
+  return `${shipped} ${line.unit} dispatched`;
+}
+
+export function PoMailroomLineRow({ line, dragHandle, nested, showDispatchedQty }: LineRowProps) {
   const lineSla = slaBadge(line.sla);
+  const qtyText = mailroomLineQtyLabel(line, showDispatchedQty === true);
   return (
     <View
       className={`flex-row items-center gap-2 py-2.5 px-3 ${
@@ -55,10 +69,7 @@ export function PoMailroomLineRow({ line, dragHandle, nested }: LineRowProps) {
           {line.itemName}
         </Text>
         <View className="flex-row flex-wrap items-center gap-1 mt-0.5">
-          <Text className="text-[11px] text-muted">
-            {line.remainingQty} {line.unit}
-            {line.reservedQty > 0 ? ` · ${line.reservedQty} staged` : ''}
-          </Text>
+          <Text className="text-[11px] text-muted">{qtyText}</Text>
           {lineSla ? <Badge label={lineSla.label} color={lineSla.color} /> : null}
           <Text className="text-[10px] text-muted">· ship {line.shipBy}</Text>
         </View>
