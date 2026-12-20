@@ -36,17 +36,77 @@ GENERIC_HDR_RE = re.compile(
 )
 BRAND = "Astral · Price list 26.06.2026"
 SKIP_HEADER = re.compile(r"^(Size|Product|Std\.|Price|PIPES|FITTINGS|WATER|Page)\b", re.I)
+_NOISE_EXACT = frozenset({"note:", "note", "notes:", "notes"})
+
+
+def clean_pdf_label(raw: str | None) -> str | None:
+    """Fix reversed Astral PDF fragments (e.g. ':etoN' → discard as 'Note:')."""
+    if not raw:
+        return None
+    text = " ".join(raw.split()).strip()
+    if not text:
+        return None
+    if text.lower() in _NOISE_EXACT:
+        return None
+    # Common reversed footnote prefix on price-list pages
+    if text.startswith(":") and 2 <= len(text) <= 20 and text[1:].replace(" ", "").isalpha():
+        flipped = text[::-1]
+        if flipped.lower().rstrip(":") in ("note", "notes"):
+            return None
+        text = flipped
+    # Reversed heading with trailing junk (#, ^)
+    stripped = text.rstrip("#^ ")
+    if stripped and stripped == stripped[::-1] and not any(ch.isdigit() for ch in stripped):
+        rev = stripped[::-1]
+        if re.search(r"(PIPE|FITTING|VALVE|TANK|ADHESIVE|CABLE|PRODUCT|PORTABLE|ANCILLARY)", rev, re.I):
+            text = rev
+    if text.lower() in _NOISE_EXACT or text.startswith(":"):
+        return None
+    if len(text) < 3 or is_garbage_label(text):
+        return None
+    return text
 
 
 def normalise_generic(raw: str) -> str:
     text = " ".join(raw.split())
     text = re.sub(r"\s*\(\s*(\d+)\s*METRE\s*LENGTH\s*\)", r" (\1m length)", text, flags=re.I)
     text = text.replace("METRE", "m").replace("Metre", "m")
-    return text[:200]
+    cleaned = clean_pdf_label(text)
+    return (cleaned or text)[:200]
+
+
+def is_garbage_label(text: str) -> bool:
+    if not text:
+        return True
+    low = text.lower().strip()
+    if low in _NOISE_EXACT:
+        return True
+    if re.match(r"^:[a-z]+$", low):
+        return True
+    if "yltrohs" in low or (low.endswith("#") and len(low) <= 12):
+        return True
+    # Mostly symbols / no vowels → extracted noise, not a product title
+    letters = [ch for ch in low if ch.isalpha()]
+    if letters and not any(ch in "aeiou" for ch in letters):
+        return True
+    return False
+
+
+def infer_family_from_code(code: str) -> str | None:
+    if code.startswith("M003606"):
+        return "Pipes Ringfit"
+    if code.startswith("M004901"):
+        return "Fittings"
+    if code.startswith("M192"):
+        return "Ancillary products"
+    return None
 
 
 def infer_generic_from_code(code: str) -> str | None:
     """Astral M511xxYYZZ: family 511 + SDR digits + length + size index."""
+    family = infer_family_from_code(code)
+    if family:
+        return family
     m = re.match(r"^M511(\d{2})(\d{2})\d{2}$", code)
     if m:
         sdr_code, length_code = m.groups()
@@ -90,13 +150,20 @@ def build_item(
         ]
         if p
     )
-    family = (generic_name or section or "Catalog item").strip()
+    family = (
+        clean_pdf_label(generic_name)
+        or infer_generic_from_code(code)
+        or clean_pdf_label(section)
+        or infer_family_from_code(code)
+        or "Catalog item"
+    )
+    section_clean = clean_pdf_label(section) or "Pipes & fittings"
     if cm and inch_s:
         desc = f"{family} · {cm} cm ({inch_s}) · {code}"
     elif generic_name:
         desc = f"{family} · {code}"
     else:
-        desc = f"{section} · {code}" if section else code
+        desc = f"{section_clean} · {code}" if section_clean else code
     return {
         "sku": code,
         "itemCode": code,
@@ -108,7 +175,7 @@ def build_item(
         "mrp": round(price * 1.05, 2),
         "hsn": hsn[:8],
         "gstRate": 18,
-        "category": section[:60],
+        "category": section_clean[:60],
         "brandOrSpec": size_spec[:200] if size_spec else BRAND,
         "qty": 50,
         "reorderPoint": 10,
@@ -146,7 +213,9 @@ def parse_pdf(path: Path) -> list[dict]:
                             and not ROW_RE.search(prev)
                             and not FALLBACK_ROW_RE.search(prev)
                         ):
-                            section = prev[:60]
+                            cleaned = clean_pdf_label(prev)
+                            if cleaned:
+                                section = cleaned[:60]
                             break
                     break
 
@@ -156,8 +225,9 @@ def parse_pdf(path: Path) -> list[dict]:
             for m in ROW_RE.finditer(text):
                 code = m.group("code")
                 price = float(m.group("price").replace(",", ""))
-                generic = infer_generic_from_code(code) or (
-                    page_generics[0] if page_generics else None
+                generic = (
+                    infer_generic_from_code(code)
+                    or clean_pdf_label(page_generics[0] if page_generics else None)
                 )
                 items[code] = build_item(
                     code=code,
@@ -175,8 +245,9 @@ def parse_pdf(path: Path) -> list[dict]:
                 if code in items:
                     continue
                 price = float(m.group("price").replace(",", ""))
-                generic = infer_generic_from_code(code) or (
-                    page_generics[0] if page_generics else None
+                generic = (
+                    infer_generic_from_code(code)
+                    or clean_pdf_label(page_generics[0] if page_generics else None)
                 )
                 items[code] = build_item(
                     code=code,
