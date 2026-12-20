@@ -1164,6 +1164,7 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     phone: (s.phone as string) || null,
     lastSyncAt: (s.lastSyncAt as string) || null,
     lastError: (s.lastError as string) || null,
+    connectingSince: (s.connectingSince as string) || null,
     qr,
     disclaimer:
       'Uses an unofficial WhatsApp linked-device session (like WhatsApp Web). Against Meta ToS; sessions can expire; prefer Upload PO if the bridge disconnects.',
@@ -1206,7 +1207,11 @@ export async function requestWhatsAppQr(companyId: string, userId: string, role:
       configuredBy: userId,
     },
   });
-  const { ensureWhatsAppBridgeForCompany } = await import('./whatsapp-bridge.worker');
+  const {
+    ensureWhatsAppBridgeForCompany,
+    clearWhatsAppReconnectTimerExport,
+  } = await import('./whatsapp-bridge.worker');
+  clearWhatsAppReconnectTimerExport(companyId);
   // Force recreate so a stuck RECONNECTING socket cannot block a new QR / restart.
   await ensureWhatsAppBridgeForCompany(companyId, { force: true });
   return getWhatsAppBridgeStatus(companyId, userId, role);

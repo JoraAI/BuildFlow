@@ -16,11 +16,20 @@ export function shouldForceWhatsAppBridgeReconnect(args: {
   staleMs?: number;
 }): boolean {
   if (args.enabled === false) return false;
-  if (args.reconnectPending) return false;
   const staleMs = args.staleMs ?? 45_000;
   const status = args.status;
   if (!['CONNECTING', 'RECONNECTING', 'CONNECTED'].includes(status)) return false;
   if (args.socketOpen) return false;
+
+  const since =
+    args.connectingSinceMs ?? args.bridgeStartedAtMs ?? args.nowMs;
+  const connectingAge = args.nowMs - since;
+
+  if (args.reconnectPending) {
+    // Scheduled 515 reconnects must not fight a second socket, unless we've been stuck too long.
+    if (status === 'RECONNECTING' && connectingAge >= staleMs) return true;
+    return false;
+  }
 
   if (status === 'CONNECTED') {
     if (!args.hasSocket) return true;
@@ -31,13 +40,9 @@ export function shouldForceWhatsAppBridgeReconnect(args: {
     return false;
   }
 
-  const since =
-    args.connectingSinceMs ?? args.bridgeStartedAtMs ?? args.nowMs;
-  const age = args.nowMs - since;
-
   if (!args.hasSocket) {
-    if (args.hasAuth) return age >= staleMs;
-    return age >= staleMs && (status === 'CONNECTING' || status === 'RECONNECTING');
+    if (args.hasAuth) return connectingAge >= staleMs;
+    return connectingAge >= staleMs && (status === 'CONNECTING' || status === 'RECONNECTING');
   }
 
   if (!args.socketOpen) {

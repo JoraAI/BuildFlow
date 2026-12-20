@@ -1354,6 +1354,14 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       waStatus === 'CONNECTING' ||
       (waStatus === 'QR' && showWaQr));
 
+  const waReconnectingLong = (() => {
+    if (waStatus !== 'RECONNECTING' && waStatus !== 'CONNECTING') return false;
+    const since = wa.data?.connectingSince;
+    if (!since) return false;
+    const t = Date.parse(since);
+    return Number.isFinite(t) && Date.now() - t > 60_000;
+  })();
+
   useEffect(() => {
     const s = emailQ.data;
     if (!s) return;
@@ -1391,7 +1399,9 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
       </Text>
       {waStatus === 'RECONNECTING' || waStatus === 'CONNECTING' || (waStatus === 'QR' && !showWaQr) ? (
         <Text className="text-[11px] text-muted mb-2">
-          Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED shortly.
+          {waReconnectingLong
+            ? 'Still reconnecting after a minute — tap Retry connect below. If it keeps failing, Disconnect here and remove the device under WhatsApp → Linked devices, then Connect and scan QR again.'
+            : 'Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED within about a minute.'}
         </Text>
       ) : null}
       {waStatus === 'CONNECTED' ? (

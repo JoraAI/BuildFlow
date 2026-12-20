@@ -50,6 +50,22 @@ describe('whatsapp-bridge-state', () => {
     ).toBe(false);
   });
 
+  it('forces RECONNECTING past stale window even when reconnect timer is pending', () => {
+    expect(
+      shouldForceWhatsAppBridgeReconnect({
+        status: 'RECONNECTING',
+        enabled: true,
+        hasAuth: true,
+        hasSocket: false,
+        socketOpen: false,
+        bridgeStartedAtMs: null,
+        connectingSinceMs: now - 60_000,
+        nowMs: now,
+        reconnectPending: true,
+      }),
+    ).toBe(true);
+  });
+
   it('does not force when socket is open', () => {
     expect(
       shouldForceWhatsAppBridgeReconnect({

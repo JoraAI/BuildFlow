@@ -126,6 +126,7 @@ export type WhatsAppBridgeStatus = {
   phone: string | null;
   lastSyncAt: string | null;
   lastError: string | null;
+  connectingSince?: string | null;
   qr: string | null;
   disclaimer: string;
 };

@@ -102,6 +102,11 @@ function clearReconnectTimer(companyId: string) {
   reconnectTimer.delete(companyId);
 }
 
+/** Clear scheduled reconnect before manual Retry connect / QR request. */
+export function clearWhatsAppReconnectTimerExport(companyId: string): void {
+  clearReconnectTimer(companyId);
+}
+
 function scheduleReconnect(companyId: string, delayMs: number) {
   clearReconnectTimer(companyId);
   reconnectTimer.set(
@@ -486,10 +491,14 @@ export async function ensureWhatsAppBridgeForCompany(
         }
 
         // 515 after QR pair is normal — phone already shows the device as linked.
+        const priorConnecting =
+          typeof live.connectingSince === 'string' ? live.connectingSince : null;
+        const connectingSince =
+          restartRequired && priorConnecting ? priorConnecting : new Date().toISOString();
         await writeSettings(companyId, {
           status: 'RECONNECTING',
           qr: null,
-          connectingSince: new Date().toISOString(),
+          connectingSince,
           lastError: restartRequired
             ? null
             : replaced
