@@ -1,4 +1,5 @@
 import { addCalendarDays, parseDateOnlyToDate, shipBySla, worstSla } from '@buildflow/shared';
+import { mailroomIncomingPreviewFromExtract } from '../../services/inbound-mailroom.service';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
@@ -20,6 +21,18 @@ describe('mailroom board SLA buckets', () => {
       shipBySla(today, today),
     ];
     expect(worstSla(lines)).toBe('due_soon');
+  });
+
+  it('incoming preview parses extract lines for mailroom cards', () => {
+    const preview = mailroomIncomingPreviewFromExtract({
+      customerName: 'Acme',
+      externalPoNumber: 'PO-9',
+      lines: [{ description: 'Widget A' }, { description: 'Widget B' }, { description: '  ' }],
+    });
+    expect(preview.customerName).toBe('Acme');
+    expect(preview.externalPoNumber).toBe('PO-9');
+    expect(preview.lineCount).toBe(3);
+    expect(preview.itemPreview).toEqual(['Widget A', 'Widget B']);
   });
 
   it('auto-packaging idle threshold uses default ship-by window', () => {

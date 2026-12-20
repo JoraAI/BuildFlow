@@ -53,19 +53,24 @@ export function PoMailroomFlowHint({ variant }: { variant: Variant }) {
     <View className="mb-3">
       <Text className="text-sm font-bold text-text">PO mailroom</Text>
       <Text className="text-xs text-muted mt-1 leading-4">
-        New POs land in{' '}
+        WhatsApp, email, and uploads appear in{' '}
+        <Text className="font-semibold text-text">Incoming POs</Text> (same rows as{' '}
         <Text
           className="font-semibold text-primary"
           onPress={() => router.push('/inventory/inbound-orders' as never)}
         >
           PO inbox
-        </Text>{' '}
-        for catalog check. After you confirm, drag cards across:
+        </Text>
+        ). Drag to Open POs to map catalog lines and confirm.
       </Text>
       <View className="mt-2 gap-1.5">
         <Text className="text-xs text-muted leading-4">
+          <Text className="font-semibold text-text">Incoming POs: </Text>
+          catalog check before the PO is confirmed.
+        </Text>
+        <Text className="text-xs text-muted leading-4">
           <Text className="font-semibold text-text">Open POs: </Text>
-          newly confirmed orders; expand a card to see line items.
+          confirmed orders; expand a card to see line items.
         </Text>
         <Text className="text-xs text-muted leading-4">
           <Text className="font-semibold text-text">Yet to dispatch: </Text>

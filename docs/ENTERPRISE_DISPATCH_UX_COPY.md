@@ -8,11 +8,12 @@ Clerk-facing labels for PO mailroom kanban and vehicle dispatch (no ride board).
 
 1. **PO inbox** — map catalog lines and **Confirm as sales order**.
 2. **PO mailroom** (`/inventory/mailroom`) — kanban columns:
-   - **Open POs** — newly confirmed
+   - **Incoming POs** — not yet confirmed (same as PO inbox); drag to **Open POs** (or tap) to open catalog check modal
+   - **Open POs** — confirmed sales orders
    - **Yet to dispatch** — packaging / ready (manual drag or auto after **3 idle days** in Open)
    - **Dispatched** — proof approved; stock OUT on approve
 
-Drag **whole PO** or **line** between Open and Yet to dispatch. Drop on **Dispatched** to open **Confirm dispatch**: upload invoice/packing proof → verify quantities → **select vehicle** → approve (immediate stock OUT). Reject proof → lines stay in Yet to dispatch.
+Confirm in mailroom or inbox keeps both views in sync. Drag **whole PO** or **line** between Open and Yet to dispatch. Drop on **Dispatched** to open **Confirm dispatch**: upload invoice/packing proof → verify quantities → **select vehicle** → approve (immediate stock OUT). Reject proof → lines stay in Yet to dispatch.
 
 ## Sales → Deliveries (enterprise IM)
 

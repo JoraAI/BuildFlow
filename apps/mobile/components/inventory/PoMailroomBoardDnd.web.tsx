@@ -5,14 +5,15 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Text, View, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
-import { Card } from '@/components/ui';
 import type { MailroomBoard, MailroomPoCard } from '@/services/inbound-orders.queries';
 import {
   MAILROOM_COLUMNS,
   cardsForColumn,
-  mailroomColumnForDroppable,
+  inboundDraggableId,
   type MailroomColumnId,
 } from '@/components/inventory/mailroom-queue-lanes';
+import type { MailroomIncomingRow } from '@/services/inbound-orders.queries';
+import { PoMailroomIncomingCard } from '@/components/inventory/PoMailroomIncomingCard';
 import {
   PoMailroomDragGrip,
   PoMailroomLineRow,
@@ -44,6 +45,78 @@ function buildColumnDraggables(cards: MailroomPoCard[], expandedIds: Set<string>
     }
   }
   return items;
+}
+
+function IncomingColumn({
+  title,
+  subtitle,
+  borderClass,
+  headerClass,
+  droppableId,
+  rows,
+  onOpenReview,
+}: {
+  title: string;
+  subtitle: string;
+  borderClass: string;
+  headerClass: string;
+  droppableId: string;
+  rows: MailroomIncomingRow[];
+  onOpenReview: (inboundId: string) => void;
+}) {
+  return (
+    <View
+      className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[220px] ${borderClass}`}
+      style={mailroomCardShadowStyle()}
+    >
+      <View className={`px-3 py-2 border-b border-border/60 ${headerClass}`}>
+        <Text className="text-xs font-bold text-text uppercase tracking-wide">{title}</Text>
+        <Text className="text-[10px] text-muted">{subtitle}</Text>
+        <Text className="text-[10px] font-semibold text-muted mt-0.5">{rows.length} PO(s)</Text>
+      </View>
+      <Droppable droppableId={droppableId} isDropDisabled>
+        {(provided) => (
+          <div
+            ref={provided.innerRef}
+            {...provided.droppableProps}
+            className="p-2 min-h-[120px]"
+            style={{ maxHeight: 'min(58vh, 520px)', overflowY: 'auto' }}
+          >
+            {rows.length === 0 ? (
+              <Text className="text-[11px] text-muted text-center py-6 px-2">
+                New customer POs appear here from WhatsApp, email, and uploads
+              </Text>
+            ) : null}
+            {rows.map((row, index) => {
+              const compositeId = `${droppableId}::${inboundDraggableId(row.id)}`;
+              return (
+                <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                  {(dragProvided, dragSnapshot) => (
+                    <div
+                      ref={dragProvided.innerRef}
+                      {...dragProvided.draggableProps}
+                      className="mb-0"
+                      style={{
+                        ...(dragProvided.draggableProps.style as React.CSSProperties),
+                        opacity: dragSnapshot.isDragging ? 0.95 : 1,
+                      }}
+                    >
+                      <PoMailroomIncomingCard
+                        row={row}
+                        onOpenReview={() => onOpenReview(row.id)}
+                        dragHandleProps={dragProvided.dragHandleProps ?? undefined}
+                      />
+                    </div>
+                  )}
+                </Draggable>
+              );
+            })}
+            {provided.placeholder}
+          </div>
+        )}
+      </Droppable>
+    </View>
+  );
 }
 
 function PoColumn({
@@ -93,7 +166,11 @@ function PoColumn({
           >
             {cards.length === 0 ? (
               <Text className="text-[11px] text-muted text-center py-6 px-2">
-                {columnId === 'dispatched' ? 'Approved dispatches appear here' : 'Drop POs here'}
+                {columnId === 'dispatched'
+                  ? 'Approved dispatches appear here'
+                  : columnId === 'open'
+                    ? 'Drop incoming POs here to map catalog and confirm'
+                    : 'Drop POs here'}
               </Text>
             ) : null}
             {flatDraggables.map((item, index) => {
@@ -236,7 +313,7 @@ export function PoMailroomBoardWebDnD({
   onRefresh?: () => void;
 }) {
   const row = layout === 'row';
-  const hasAnyPo =
+  const hasConfirmedPo =
     board.openPos.length > 0 || board.yetToDispatch.length > 0 || board.dispatched.length > 0;
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
@@ -280,46 +357,38 @@ export function PoMailroomBoardWebDnD({
           ) : null}
         </View>
 
-        {needsReview.length > 0 ? (
-          <View
-            className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/5 p-3 mb-4"
-            style={mailroomCardShadowStyle()}
-          >
-            <Text className="text-xs font-bold text-text mb-2">Awaiting catalog check</Text>
-            <View className="flex-row flex-wrap gap-2">
-              {needsReview.map((r) => (
-                <Pressable key={r.id} onPress={() => onReviewPo(r.id)}>
-                  <Card className="p-3 min-w-[160px] border border-amber-500/40">
-                    <Text className="text-xs font-semibold text-text" numberOfLines={2}>
-                      {r.subject || r.fromPhone || r.fromAddress || 'PO'}
-                    </Text>
-                    <Text className="text-[10px] text-muted mt-1">{r.status}</Text>
-                  </Card>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {!hasAnyPo ? emptyQueue : null}
+        {!hasConfirmedPo && needsReview.length === 0 ? emptyQueue : null}
 
         <View className={`gap-3 ${row ? 'flex-row items-start' : 'flex-col'}`}>
-          {MAILROOM_COLUMNS.map((col) => (
-            <PoColumn
-              key={col.column}
-              columnId={col.column}
-              title={col.title}
-              subtitle={col.subtitle}
-              borderClass={col.borderClass}
-              headerClass={col.headerClass}
-              droppableId={col.droppableId}
-              cards={cardsForColumn(col.column, board)}
-              flatDraggables={columnDraggables[col.column]}
-              expandedIds={expandedIds}
-              onToggleExpand={toggleExpand}
-              allowDrag={col.column !== 'dispatched'}
-            />
-          ))}
+          {MAILROOM_COLUMNS.map((col) =>
+            col.column === 'incoming' ? (
+              <IncomingColumn
+                key={col.column}
+                title={col.title}
+                subtitle={col.subtitle}
+                borderClass={col.borderClass}
+                headerClass={col.headerClass}
+                droppableId={col.droppableId}
+                rows={needsReview}
+                onOpenReview={onReviewPo}
+              />
+            ) : (
+              <PoColumn
+                key={col.column}
+                columnId={col.column}
+                title={col.title}
+                subtitle={col.subtitle}
+                borderClass={col.borderClass}
+                headerClass={col.headerClass}
+                droppableId={col.droppableId}
+                cards={cardsForColumn(col.column, board)}
+                flatDraggables={columnDraggables[col.column]}
+                expandedIds={expandedIds}
+                onToggleExpand={toggleExpand}
+                allowDrag={col.column !== 'dispatched'}
+              />
+            ),
+          )}
         </View>
       </View>
     </DragDropContext>

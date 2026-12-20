@@ -6,7 +6,7 @@ import { View, Text, ScrollView, Pressable, Platform, RefreshControl } from 'rea
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
 import { useRouter } from 'expo-router';
-import { Card, Button, LoadingSkeleton } from '@/components/ui';
+import { Button, LoadingSkeleton, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useMailroomBoard,
@@ -25,8 +25,17 @@ import {
   MAILROOM_COLUMNS,
   cardsForColumn,
   mailroomColumnForDroppable,
+  parseInboundDraggableId,
   type MailroomColumnId,
 } from '@/components/inventory/mailroom-queue-lanes';
+import { PoMailroomIncomingCard } from '@/components/inventory/PoMailroomIncomingCard';
+import { InboundOrderReviewModal } from '@/components/inventory/InboundOrderReviewModal';
+import { mailroomIncomingStubMessage } from '@/components/inventory/mailroom-incoming-stub';
+import {
+  useInboundOrder,
+  useDeleteInboundOrder,
+  type MailroomIncomingRow,
+} from '@/services/inbound-orders.queries';
 import {
   MailroomDispatchConfirmModal,
   type MailroomDispatchPreset,
@@ -34,7 +43,8 @@ import {
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 
 type BoardProps = {
-  onReviewPo: (inboundId: string) => void;
+  /** @deprecated use inline review modal; kept for optional parent hooks */
+  onReviewPo?: (inboundId: string) => void;
 };
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone?: 'danger' | 'warning' }) {
@@ -50,33 +60,6 @@ function SummaryCard({ label, value, tone }: { label: string; value: number; ton
   );
 }
 
-function NeedsReviewCard({
-  needsReview,
-  onReviewPo,
-}: {
-  needsReview: MailroomBoard['needsReview'];
-  onReviewPo: (inboundId: string) => void;
-}) {
-  if (!needsReview?.length) return null;
-  return (
-    <View className="rounded-2xl border-2 border-amber-500/50 bg-amber-500/5 p-3 mb-4">
-      <Text className="text-xs font-bold text-text mb-2">Awaiting catalog check</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {needsReview.map((row) => (
-          <Pressable key={row.id} onPress={() => onReviewPo(row.id)}>
-            <Card className="p-3 min-w-[160px] border border-amber-500/40">
-              <Text className="text-xs font-semibold text-text" numberOfLines={2}>
-                {row.subject || row.fromPhone || row.fromAddress || 'PO'}
-              </Text>
-              <Text className="text-[10px] text-muted mt-1">{row.status}</Text>
-            </Card>
-          </Pressable>
-        ))}
-      </ScrollView>
-    </View>
-  );
-}
-
 function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | undefined }) {
   if (!summary) return null;
   return (
@@ -87,6 +70,7 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={{ gap: 8, paddingRight: 16 }}
       >
+        <SummaryCard label="Incoming" value={summary.incomingPoCount ?? 0} />
         <SummaryCard label="Open POs" value={summary.openPoCount} />
         <SummaryCard label="Yet to dispatch" value={summary.packagingPoCount} />
         <SummaryCard label="Dispatched" value={summary.dispatchedPoCount} />
@@ -114,9 +98,12 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
   const [dispatchPreset, setDispatchPreset] = useState<MailroomDispatchPreset | null>(null);
+  const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
+  const deleteInbound = useDeleteInboundOrder();
+  const reviewDetail = useInboundOrder(reviewInboundId);
 
   const boardData = board.data;
-  const needsReview = boardData?.needsReview ?? [];
+  const needsReview: MailroomIncomingRow[] = boardData?.needsReview ?? [];
   const summary = boardData?.summary;
 
   const emptyBoard: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'dispatched'> = {
@@ -169,6 +156,14 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     [boardData],
   );
 
+  const openIncomingReview = useCallback(
+    (inboundId: string) => {
+      setReviewInboundId(inboundId);
+      onReviewPo?.(inboundId);
+    },
+    [onReviewPo],
+  );
+
   const handleDragEnd = useCallback(
     (result: DropResult) => {
       if (!result.destination || !boardData) return;
@@ -179,6 +174,14 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
 
       const dnd = require('./PoMailroomBoardDnd.web') as typeof import('./PoMailroomBoardDnd.web');
       const { baseId } = dnd.parseCompositeDraggableId(result.draggableId);
+
+      if (srcCol.column === 'incoming') {
+        if (destCol.column !== 'open') return;
+        const inboundId = parseInboundDraggableId(baseId);
+        if (inboundId) openIncomingReview(inboundId);
+        return;
+      }
+
       const payload = resolveDragPayload(baseId, srcCol.column);
       if (!payload) return;
 
@@ -195,7 +198,7 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
         });
       }
     },
-    [boardData, patchLane, resolveDragPayload],
+    [boardData, patchLane, resolveDragPayload, openIncomingReview],
   );
 
   const WebDnD =
@@ -230,7 +233,40 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     </View>
   );
 
+  const renderIncomingColumn = (meta: (typeof MAILROOM_COLUMNS)[number]) => {
+    const rows = needsReview;
+    return (
+      <View
+        key="incoming"
+        className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[220px] ${meta.borderClass}`}
+      >
+        <View className={`px-3 py-2 border-b border-border/60 ${meta.headerClass}`}>
+          <Text className="text-xs font-bold text-text uppercase tracking-wide">{meta.title}</Text>
+          <Text className="text-[10px] text-muted">{meta.subtitle}</Text>
+          <Text className="text-[10px] font-semibold text-muted mt-0.5">{rows.length} PO(s)</Text>
+        </View>
+        <View className="p-2">
+          {rows.length === 0 ? (
+            <Text className="text-[11px] text-muted text-center py-4 px-2">
+              New customer POs appear here from WhatsApp, email, and uploads
+            </Text>
+          ) : (
+            rows.map((row: MailroomIncomingRow) => (
+              <PoMailroomIncomingCard
+                key={row.id}
+                row={row}
+                showConfirmButton
+                onOpenReview={() => openIncomingReview(row.id)}
+              />
+            ))
+          )}
+        </View>
+      </View>
+    );
+  };
+
   const renderColumn = (columnId: MailroomColumnId, meta: (typeof MAILROOM_COLUMNS)[number]) => {
+    if (columnId === 'incoming') return renderIncomingColumn(meta);
     const cards = cardsForColumn(columnId, columns);
     const allowDrag = columnId !== 'dispatched';
     return (
@@ -289,16 +325,23 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
     );
   };
 
+  const hasConfirmedPo =
+    columns.openPos.length > 0 || columns.yetToDispatch.length > 0 || columns.dispatched.length > 0;
+
+  const reviewStubRow = reviewInboundId
+    ? needsReview.find((r) => r.id === reviewInboundId)
+    : undefined;
+  const reviewMessage =
+    reviewDetail.data ?? (reviewStubRow ? mailroomIncomingStubMessage(reviewStubRow) : null);
+
   const nativeQueueSection = (
     <>
-      <NeedsReviewCard needsReview={needsReview} onReviewPo={onReviewPo} />
-      {!columns.openPos.length && !columns.yetToDispatch.length && !columns.dispatched.length ? (
-        emptyQueue
-      ) : (
+      {!hasConfirmedPo && !needsReview.length ? emptyQueue : null}
+      {hasConfirmedPo || needsReview.length > 0 ? (
         <View className={isDesktop && !isPhone ? 'flex-row gap-2 items-start' : ''}>
           {MAILROOM_COLUMNS.map((col) => renderColumn(col.column, col))}
         </View>
-      )}
+      ) : null}
     </>
   );
 
@@ -337,7 +380,7 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
         <WebDnD
           board={columns}
           needsReview={needsReview}
-          onReviewPo={onReviewPo}
+          onReviewPo={openIncomingReview}
           onDragEnd={onDragEnd!}
           emptyQueue={emptyQueue}
           layout={dndLayout}
@@ -369,6 +412,29 @@ export function PoMailroomBoard({ onReviewPo }: BoardProps) {
         onSuccess={() => {
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }}
+      />
+
+      <InboundOrderReviewModal
+        message={reviewInboundId ? reviewMessage : null}
+        onClose={() => setReviewInboundId(null)}
+        onAccepted={() => {
+          setReviewInboundId(null);
+          toast.success('PO confirmed — moved to Open POs');
+        }}
+        onRejected={() => {
+          setReviewInboundId(null);
+          toast.success('PO ignored');
+        }}
+        onDelete={
+          reviewInboundId
+            ? () => {
+                void deleteInbound.mutateAsync(reviewInboundId).then(() => {
+                  setReviewInboundId(null);
+                  toast.success('Customer PO deleted');
+                });
+              }
+            : undefined
+        }
       />
     </View>
   );

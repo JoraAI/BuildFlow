@@ -1,11 +1,13 @@
 import type { MailroomPoCard } from '@/services/inbound-orders.queries';
 
-export type MailroomColumnId = 'open' | 'packaging' | 'dispatched';
+export type MailroomColumnId = 'incoming' | 'open' | 'packaging' | 'dispatched';
+
+export type MailroomLaneApi = 'OPEN' | 'PACKAGING' | 'DISPATCHED';
 
 export const MAILROOM_COLUMNS: Array<{
   column: MailroomColumnId;
   droppableId: string;
-  laneApi: 'OPEN' | 'PACKAGING' | 'DISPATCHED';
+  laneApi?: MailroomLaneApi;
   title: string;
   subtitle: string;
   borderClass: string;
@@ -13,11 +15,20 @@ export const MAILROOM_COLUMNS: Array<{
   acceptsDrop: boolean;
 }> = [
   {
+    column: 'incoming',
+    droppableId: 'mailroom-col-incoming',
+    title: 'Incoming POs',
+    subtitle: 'Awaiting catalog check; drag to Open POs to confirm',
+    borderClass: 'border-sky-500/50',
+    headerClass: 'bg-sky-500/10',
+    acceptsDrop: false,
+  },
+  {
     column: 'open',
     droppableId: 'mailroom-col-open',
     laneApi: 'OPEN',
     title: 'Open POs',
-    subtitle: 'Newly confirmed; expand for line items',
+    subtitle: 'Confirmed; expand for line items',
     borderClass: 'border-border',
     headerClass: 'bg-surface',
     acceptsDrop: true,
@@ -52,6 +63,15 @@ export function isMailroomColumnDroppable(droppableId: string): boolean {
   return MAILROOM_COLUMNS.some((c) => c.droppableId === droppableId);
 }
 
+export function inboundDraggableId(messageId: string): string {
+  return `inbound-${messageId}`;
+}
+
+export function parseInboundDraggableId(baseId: string): string | null {
+  if (!baseId.startsWith('inbound-')) return null;
+  return baseId.slice('inbound-'.length);
+}
+
 export function cardsForColumn(
   column: MailroomColumnId,
   board: {
@@ -60,6 +80,7 @@ export function cardsForColumn(
     dispatched: MailroomPoCard[];
   },
 ): MailroomPoCard[] {
+  if (column === 'incoming') return [];
   if (column === 'open') return board.openPos;
   if (column === 'packaging') return board.yetToDispatch;
   return board.dispatched;

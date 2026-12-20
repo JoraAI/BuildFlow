@@ -159,8 +159,23 @@ export type MailroomPoCard = {
   lines: MailroomBoardLine[];
 };
 
+export type MailroomIncomingRow = {
+  id: string;
+  channel: string;
+  subject: string | null;
+  status: string;
+  receivedAt: string;
+  fromPhone: string | null;
+  fromAddress: string | null;
+  customerName?: string | null;
+  externalPoNumber?: string | null;
+  lineCount?: number;
+  itemPreview?: string[];
+};
+
 export type MailroomBoard = {
   summary: {
+    incomingPoCount: number;
     openPoCount: number;
     packagingPoCount: number;
     dispatchedPoCount: number;
@@ -170,15 +185,7 @@ export type MailroomBoard = {
     overdueLineCount: number;
     dueSoonCount: number;
   };
-  needsReview: Array<{
-    id: string;
-    channel: string;
-    subject: string | null;
-    status: string;
-    receivedAt: string;
-    fromPhone: string | null;
-    fromAddress: string | null;
-  }>;
+  needsReview: MailroomIncomingRow[];
   openPos: MailroomPoCard[];
   yetToDispatch: MailroomPoCard[];
   dispatched: MailroomPoCard[];

@@ -250,6 +250,34 @@ function buildCardsForLane(
   return cards;
 }
 
+type InboundExtractPreview = {
+  customerName?: string | null;
+  externalPoNumber?: string | null;
+  lineCount: number;
+  itemPreview: string[];
+};
+
+export function mailroomIncomingPreviewFromExtract(extractJson: unknown): InboundExtractPreview {
+  const empty: InboundExtractPreview = { customerName: null, externalPoNumber: null, lineCount: 0, itemPreview: [] };
+  if (!extractJson || typeof extractJson !== 'object') return empty;
+  const e = extractJson as Record<string, unknown>;
+  const lines = Array.isArray(e.lines) ? e.lines : [];
+  const descriptions = lines
+    .map((row) => {
+      if (!row || typeof row !== 'object') return null;
+      const d = (row as { description?: string }).description;
+      return typeof d === 'string' && d.trim() ? d.trim() : null;
+    })
+    .filter((d): d is string => Boolean(d))
+    .slice(0, 3);
+  return {
+    customerName: typeof e.customerName === 'string' ? e.customerName : null,
+    externalPoNumber: typeof e.externalPoNumber === 'string' ? e.externalPoNumber : null,
+    lineCount: lines.length,
+    itemPreview: descriptions,
+  };
+}
+
 export async function getMailroomBoard(companyId: string, userId: string, role: string) {
   await resolveProject(companyId, userId, role);
   const today = todayDateOnly();
@@ -276,7 +304,7 @@ export async function getMailroomBoard(companyId: string, userId: string, role: 
     openByOrder.set(l.salesOrderId, arr);
   }
 
-  const needsReview = await prisma.inboundOrderMessage.findMany({
+  const needsReviewRaw = await prisma.inboundOrderMessage.findMany({
     where: { companyId, status: { in: ['NEEDS_REVIEW', 'FAILED', 'EXTRACTING', 'RECEIVED'] } },
     orderBy: { receivedAt: 'desc' },
     take: 50,
@@ -288,7 +316,24 @@ export async function getMailroomBoard(companyId: string, userId: string, role: 
       receivedAt: true,
       fromPhone: true,
       fromAddress: true,
+      extractJson: true,
     },
+  });
+  const needsReview = needsReviewRaw.map((row) => {
+    const preview = mailroomIncomingPreviewFromExtract(row.extractJson);
+    return {
+      id: row.id,
+      channel: row.channel,
+      subject: row.subject,
+      status: row.status,
+      receivedAt: row.receivedAt.toISOString(),
+      fromPhone: row.fromPhone,
+      fromAddress: row.fromAddress,
+      customerName: preview.customerName,
+      externalPoNumber: preview.externalPoNumber,
+      lineCount: preview.lineCount,
+      itemPreview: preview.itemPreview,
+    };
   });
 
   const inboundRows = inboundAccepted as InboundWithSo[];
@@ -316,6 +361,7 @@ export async function getMailroomBoard(companyId: string, userId: string, role: 
 
   return {
     summary: {
+      incomingPoCount: needsReview.length,
       openPoCount: openPos.length,
       packagingPoCount: yetToDispatch.length,
       dispatchedPoCount: dispatched.length,
