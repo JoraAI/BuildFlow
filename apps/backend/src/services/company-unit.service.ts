@@ -183,6 +183,26 @@ export async function loadResourceUnits(resourceId: string) {
   return serializeUnitRows(rows);
 }
 
+/** One query for list endpoints (avoids per-row unit lookups). */
+export async function loadResourceUnitsBatch(resourceIds: string[]) {
+  const map = new Map<string, ReturnType<typeof serializeUnitRows>>();
+  if (resourceIds.length === 0) return map;
+  const rows = await prisma.resourceUnit.findMany({
+    where: { resourceId: { in: resourceIds } },
+    orderBy: [{ isBase: 'desc' }, { unitName: 'asc' }],
+  });
+  const byResource = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const bucket = byResource.get(row.resourceId) ?? [];
+    bucket.push(row);
+    byResource.set(row.resourceId, bucket);
+  }
+  for (const id of resourceIds) {
+    map.set(id, serializeUnitRows(byResource.get(id) ?? []));
+  }
+  return map;
+}
+
 /**
  * Ensure company unit exists (create if needed) and return it.
  */

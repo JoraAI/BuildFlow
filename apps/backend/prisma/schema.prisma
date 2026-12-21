@@ -985,6 +985,7 @@ model Resource {
   @@unique([companyId, name, type])
   @@index([companyId])
   @@index([type])
+  @@index([companyId, type, isDeleted])
   @@index([companyId, manufactureItemKind])
   @@map("resources")
 }

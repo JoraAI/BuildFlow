@@ -1645,56 +1645,69 @@ export async function getStockSummary(
   const locationIds = locations.map((l) => l.id);
   if (locationIds.length === 0) return [];
 
-  const [movements, balances, batches] = await Promise.all([
-    prisma.stockMovement.findMany({
+  const stockSummaryResourceSelect = {
+    id: true,
+    name: true,
+    unit: true,
+    rate: true,
+    mrp: true,
+    costPrice: true,
+    sku: true,
+    itemCode: true,
+    barcode: true,
+    reorderPoint: true,
+    avgCost: true,
+    gstRate: true,
+    trackingMode: true,
+  } as const;
+
+  const [movementAgg, balances, batches] = await Promise.all([
+    prisma.stockMovement.groupBy({
+      by: ['resourceId', 'type'],
       where: { locationId: { in: locationIds } },
-      include: {
-        resource: {
-          select: {
-            id: true,
-            name: true,
-            unit: true,
-            rate: true,
-            mrp: true,
-            costPrice: true,
-            sku: true,
-            itemCode: true,
-            barcode: true,
-            reorderPoint: true,
-            avgCost: true,
-            gstRate: true,
-            trackingMode: true,
-          },
-        },
-      },
+      _sum: { quantity: true },
     }),
     prisma.stockBalance.findMany({
       where: { locationId: { in: locationIds } },
-      include: {
-        resource: {
-          select: {
-            id: true,
-            name: true,
-            unit: true,
-            rate: true,
-            mrp: true,
-            costPrice: true,
-            sku: true,
-            itemCode: true,
-            barcode: true,
-            reorderPoint: true,
-            avgCost: true,
-            gstRate: true,
-            trackingMode: true,
-          },
-        },
-      },
+      include: { resource: { select: stockSummaryResourceSelect } },
     }),
     prisma.stockBatchBalance.findMany({
       where: { locationId: { in: locationIds }, quantity: { gt: 0 } },
       select: { resourceId: true, expiresAt: true },
     }),
   ]);
+
+  const resourceById = new Map<
+    string,
+    {
+      id: string;
+      name: string;
+      unit: string;
+      rate: Prisma.Decimal;
+      mrp: Prisma.Decimal | null;
+      costPrice: Prisma.Decimal | null;
+      sku: string | null;
+      itemCode: string | null;
+      barcode: string | null;
+      reorderPoint: Prisma.Decimal | null;
+      avgCost: Prisma.Decimal;
+      gstRate: Prisma.Decimal;
+      trackingMode: string;
+    }
+  >();
+  for (const b of balances) {
+    resourceById.set(b.resourceId, b.resource);
+  }
+  const movementOnlyIds = movementAgg
+    .map((m) => m.resourceId)
+    .filter((id) => !resourceById.has(id));
+  if (movementOnlyIds.length > 0) {
+    const extras = await prisma.resource.findMany({
+      where: { companyId, id: { in: movementOnlyIds } },
+      select: stockSummaryResourceSelect,
+    });
+    for (const r of extras) resourceById.set(r.id, r);
+  }
 
   const map = new Map<string, StockSummaryRow>();
 
@@ -1741,30 +1754,6 @@ export async function getStockSummary(
     return row;
   };
 
-  for (const m of movements) {
-    const rate = Number(m.resource.rate) || 0;
-    const reorder = Number(m.resource.reorderPoint) || 0;
-    const gst = Number(m.resource.gstRate) || 0;
-    const row = ensure(
-      m.resourceId,
-      m.resource.name,
-      m.resource.unit,
-      rate,
-      m.resource.mrp == null ? null : Number(m.resource.mrp),
-      m.resource.costPrice == null ? null : Number(m.resource.costPrice),
-      m.resource.sku ?? null,
-      m.resource.itemCode ?? null,
-      m.resource.barcode ?? null,
-      reorder,
-      Number(m.resource.avgCost) || 0,
-      gst,
-      m.resource.trackingMode,
-    );
-    const qty = Number(m.quantity);
-    if (m.type === 'IN') row.received += qty;
-    else if (m.type === 'OUT') row.issued += qty;
-  }
-
   for (const b of balances) {
     const rate = Number(b.resource.rate) || 0;
     const reorder = Number(b.resource.reorderPoint) || 0;
@@ -1787,6 +1776,32 @@ export async function getStockSummary(
     );
     row.balance += Number(b.quantity);
     row.unitCost = avgCost;
+  }
+
+  for (const m of movementAgg) {
+    const resource = resourceById.get(m.resourceId);
+    if (!resource) continue;
+    const rate = Number(resource.rate) || 0;
+    const reorder = Number(resource.reorderPoint) || 0;
+    const gst = Number(resource.gstRate) || 0;
+    const row = ensure(
+      m.resourceId,
+      resource.name,
+      resource.unit,
+      rate,
+      resource.mrp == null ? null : Number(resource.mrp),
+      resource.costPrice == null ? null : Number(resource.costPrice),
+      resource.sku ?? null,
+      resource.itemCode ?? null,
+      resource.barcode ?? null,
+      reorder,
+      Number(resource.avgCost) || 0,
+      gst,
+      resource.trackingMode,
+    );
+    const qty = Number(m._sum.quantity) || 0;
+    if (m.type === 'IN') row.received += qty;
+    else if (m.type === 'OUT') row.issued += qty;
   }
 
   for (const batch of batches) {

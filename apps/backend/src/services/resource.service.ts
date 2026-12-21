@@ -34,7 +34,11 @@ import {
   todayDateOnly,
   normalizeUnitName,
 } from '@buildflow/shared';
-import { loadResourceUnits, syncResourceUnits } from './company-unit.service';
+import {
+  loadResourceUnits,
+  loadResourceUnitsBatch,
+  syncResourceUnits,
+} from './company-unit.service';
 
 // Resources change infrequently; cache list for 1 hour per offline-first spec.
 const RESOURCE_LIST_TTL = 60 * 60;
@@ -159,6 +163,19 @@ async function serializeResource(companyId: string, resource: Resource) {
   return { ...resource, imageUrl, units };
 }
 
+/** List view: batch units; skip S3 presign (client shows category placeholder unless URL is already https). */
+async function serializeResourcesForList(_companyId: string, rows: Resource[]) {
+  if (rows.length === 0) return [];
+  const unitsById = await loadResourceUnitsBatch(rows.map((r) => r.id));
+  return rows.map((resource) => {
+    const imageUrl =
+      resource.imageUrl?.startsWith('http://') || resource.imageUrl?.startsWith('https://')
+        ? resource.imageUrl
+        : null;
+    return { ...resource, imageUrl, units: unitsById.get(resource.id) ?? [] };
+  });
+}
+
 export async function createResourceImageUploadUrl(
   companyId: string,
   input: ResourceImageUploadInput,
@@ -231,8 +248,8 @@ export async function listResources(companyId: string, query: ResourceQueryInput
     ];
   }
 
-  // Skip cache for paginated inner pages > 1 or search queries.
-  const cacheable = page === 1 && !search;
+  // Skip cache for search queries (each page is cached separately for infinite scroll).
+  const cacheable = !search;
   const key = cacheKeys.resourcesList(
     companyId,
     hashQuery({ type, active, page, limit, manufactureItemKind }),
@@ -248,7 +265,7 @@ export async function listResources(companyId: string, query: ResourceQueryInput
       }),
       prisma.resource.count({ where }),
     ]);
-    const serialized = await Promise.all(rows.map((row) => serializeResource(companyId, row)));
+    const serialized = await serializeResourcesForList(companyId, rows);
     return { rows: serialized, total, page, limit };
   };
 

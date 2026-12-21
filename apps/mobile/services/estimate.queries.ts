@@ -360,12 +360,18 @@ export function useMaterialsInfinite(opts?: {
   });
 }
 
+/**
+ * First page of the material catalog for pickers/modals.
+ * Large tenants (4k+ SKUs): use server `search` on the modal or `useMaterialsInfinite` on list screens.
+ */
 export function useResources() {
   return useQuery({
-    queryKey: ['resources'] as const,
+    queryKey: ['resources', 'picker-page'] as const,
     queryFn: async () => {
-      const { data } = await apiFetchList<Resource>('/resources?limit=200');
-      return { data };
+      const { data, meta } = await apiFetchList<Resource>(
+        buildMaterialsPath({ type: 'MATERIAL', page: 1, limit: 500 }),
+      );
+      return { data, meta };
     },
     staleTime: 5 * 60 * 1000,
   });

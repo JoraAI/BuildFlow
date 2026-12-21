@@ -1,7 +1,20 @@
 # Sree Vijaya Sales — test data for inbound customer POs
 
 Company: **Sree Vijaya Sales** · GSTIN `36AABCS9999S1Z9` · Telangana  
-The **item master files in this folder list only the small QA SKU set** (lines on PO-01 and PO-02 that exist on master). The full Astral catalog (~1,100+ SKUs) lives in `apps/backend/prisma/data/sree-vijaya-catalog.json` (seed: `pnpm db:seed-sreevijaya`).
+The **item master files in this folder list only the small QA SKU set** (lines on PO-01 and PO-02 that exist on master). The full Astral materials master lives in `apps/backend/prisma/data/sree-vijaya-catalog.json` (~4,466 SKUs after PDF + verification CSV merge; 115 CSV rows have no list price in the PDF).
+
+**Refresh full master (enterprise Neon):**
+
+```bash
+~/.grok/venvs/office/bin/python scripts/import-sreevijaya-price-list-pdf.py \
+  "/mnt/c/Users/vlaks/Downloads/All Product Price List as on 26.06.26.pdf"
+~/.grok/venvs/office/bin/python scripts/merge-sreevijaya-astral-price-queue.py \
+  "/mnt/c/Users/vlaks/Downloads/astral_remaining_verification_queue.csv"
+./scripts/use-env.sh im-sreevijayasales
+cd apps/backend && pnpm db:sync-sreevijaya-catalog
+```
+
+PDF list prices win when present; the CSV is coverage + cross-check (`reports/sree-vijaya-price-merge-*.json`). Faster than full `pnpm db:seed-sreevijaya` for price-only updates.
 
 ## Item master (import / reference)
 

@@ -82,6 +82,20 @@ cp -r /mnt/c/Users/vlaks/secrets/buildflow/saas \
 #   APP_PUBLIC_URL, CORS_ORIGIN, EXPO_PUBLIC_API_URL
 ```
 
+## Sree Vijaya — full item master + prices (`im-sreevijayasales`)
+
+Inputs stay under Windows Downloads (not committed): Astral PDF + `astral_remaining_verification_queue.csv`.
+
+```bash
+~/.grok/venvs/office/bin/python scripts/import-sreevijaya-price-list-pdf.py \
+  "/mnt/c/Users/vlaks/Downloads/All Product Price List as on 26.06.26.pdf"
+~/.grok/venvs/office/bin/python scripts/merge-sreevijaya-astral-price-queue.py
+./scripts/use-env.sh im-sreevijayasales
+cd apps/backend && pnpm db:sync-sreevijaya-catalog
+```
+
+`sync-sreevijaya-catalog` batch-updates existing SKUs, `createMany`s missing rows, and flushes Redis resource-list cache when reachable. Use `pnpm db:seed-sreevijaya` only when opening stock or company bootstrap is needed.
+
 ## After editing env in the working tree
 
 Copy back into the profile so the next switch does not overwrite your edits:

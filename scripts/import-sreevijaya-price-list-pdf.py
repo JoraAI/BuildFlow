@@ -19,7 +19,25 @@ import pdfplumber
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "apps/backend/prisma/data/sree-vijaya-catalog.json"
+PRICE_INDEX_OUT = REPO / "apps/backend/prisma/data/sree-vijaya-pdf-price-index.json"
 DEFAULT_PDF = Path("/mnt/c/Users/vlaks/Downloads/All Product Price List as on 26.06.26.pdf")
+
+NON_M_PRICE_RE = re.compile(
+    r"(?P<code>(?:[0-9]{1,4}|[A-Z0-9]{2,6})[\w-]{1,16})\s*[Øø*^]?\s+-\s+"
+    r"(?P<pkg>\d{1,3})\s+(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})",
+    re.I,
+)
+M_BROAD_PRICE_RE = re.compile(
+    r"\b(?P<code>M\d{9,10})\^?\s+(?P<pkg>\d{1,3})\s+(?P<price>\d{1,3}(?:,\d{3})*\.\d{2})"
+)
+
+
+def normalize_product_code(raw: str) -> str:
+    return raw.strip().rstrip("Øø^*").strip()
+
+
+def parse_price_amount(raw: str) -> float:
+    return float(raw.replace(",", ""))
 
 ROW_RE = re.compile(
     r"(?P<cm>\d+(?:\.\d+)?)\s+(?P<inch>[\d½¼¾]+(?:\s*inch)?|½|¾|¼|[\d]+½)\s+"
@@ -503,6 +521,31 @@ def parse_pdf(path: Path) -> list[dict]:
     return [items[k] for k in sorted(items.keys())]
 
 
+def build_pdf_price_index(path: Path, catalog_items: list[dict]) -> dict[str, float]:
+    """sku → list price from PDF (M-codes + non-M accessory rows)."""
+    index: dict[str, float] = {item["sku"]: float(item["rate"]) for item in catalog_items}
+
+    with pdfplumber.open(path) as doc:
+        for pg in doc.pages:
+            text = pg.extract_text() or ""
+
+            for m in M_BROAD_PRICE_RE.finditer(text):
+                code = m.group("code")
+                price = parse_price_amount(m.group("price"))
+                index[code] = price
+
+            for m in NON_M_PRICE_RE.finditer(text):
+                code = normalize_product_code(m.group("code"))
+                if not code or code.startswith("M") and re.fullmatch(r"M\d{9,10}", code):
+                    continue
+                if re.fullmatch(r"M\d{9,10}", code):
+                    continue
+                price = parse_price_amount(m.group("price"))
+                index[code] = price
+
+    return index
+
+
 def main() -> int:
     pdf = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PDF
     if not pdf.is_file():
@@ -512,10 +555,23 @@ def main() -> int:
     if not catalog:
         print("No product codes parsed — check PDF format", file=sys.stderr)
         return 1
+    price_index = build_pdf_price_index(pdf, catalog)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(catalog, indent=2), encoding="utf-8")
+    PRICE_INDEX_OUT.write_text(
+        json.dumps(
+            {
+                "source_pdf": str(pdf),
+                "sku_count": len(price_index),
+                "prices": price_index,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     sample = next((i for i in catalog if i["sku"] == "M511110301"), catalog[0])
     print(f"Wrote {len(catalog)} SKUs to {OUT}")
+    print(f"Wrote {len(price_index)} PDF price entries to {PRICE_INDEX_OUT}")
     print(f"Sample: {sample['sku']} generic={sample.get('genericName')} name={sample['name']}")
     return 0
 
