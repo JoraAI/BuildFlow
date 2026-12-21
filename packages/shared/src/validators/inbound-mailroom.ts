@@ -101,11 +101,29 @@ export const externalInvoiceDocumentIdParamsSchema = z.object({
   documentId: z.string().uuid(),
 });
 
+/** Express sends repeated `customers=` as string[]; mobile may send comma-separated string. */
+export const mailroomBoardCustomersQuery = z.preprocess(
+  (val) => {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (Array.isArray(val)) {
+      return val.map((s) => String(s).trim()).filter(Boolean);
+    }
+    if (typeof val === 'string') {
+      return val
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    return val;
+  },
+  z.array(z.string().min(1)).optional(),
+);
+
 export const mailroomBoardFilterSchema = z.object({
   q: z.string().max(200).optional(),
   receivedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   receivedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  customers: z.array(z.string()).optional(),
+  customers: mailroomBoardCustomersQuery,
   channel: z.enum(['EMAIL', 'WHATSAPP', 'ALL']).optional(),
   reasonCategory: mailroomPartialReasonSchema.optional(),
   delayedOnly: z.coerce.boolean().optional(),

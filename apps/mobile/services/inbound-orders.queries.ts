@@ -262,7 +262,9 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
       if (filters?.reasonCategory) params.set('reasonCategory', filters.reasonCategory);
       if (filters?.delayedOnly) params.set('delayedOnly', 'true');
       if (filters?.stage) params.set('stage', filters.stage);
-      if (filters?.customers?.length) params.set('customers', filters.customers.join(','));
+      if (filters?.customers?.length) {
+        for (const name of filters.customers) params.append('customers', name);
+      }
       const qs = params.toString();
       return apiFetch<MailroomBoard>(
         `/inventory/inbound-orders/mailroom-board${qs ? `?${qs}` : ''}`,
