@@ -22,26 +22,21 @@ export default function InventoryMailroomScreen() {
   };
 
   const board = (
-    <View className="flex-1 min-h-0 min-h-[360px]">
+    <View className={Platform.OS === 'web' ? 'min-h-[360px]' : 'flex-1 min-h-0 min-h-[360px]'}>
       <PoMailroomBoard />
     </View>
   );
 
-  // Outer ScrollView on desktop web breaks @hello-pangea/dnd pointer offset; phone web scrolls the page.
+  // Web: page-level vertical scroll (drag previews portal to document.body). Avoid flex-1 on board so content can grow.
   if (Platform.OS === 'web') {
     return (
       <View
         className="flex-1 bg-surface min-h-0"
-        style={
-          isPhone
-            ? ({
-                ...pagePadding,
-                overflow: 'scroll',
-                // RN Web: momentum scrolling on iOS Safari
-                ...({ WebkitOverflowScrolling: 'touch' } as object),
-              } as const)
-            : pagePadding
-        }
+        style={{
+          ...pagePadding,
+          overflow: 'scroll',
+          ...({ WebkitOverflowScrolling: 'touch' } as object),
+        }}
       >
         {board}
       </View>

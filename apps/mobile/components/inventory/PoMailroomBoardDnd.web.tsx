@@ -426,7 +426,7 @@ export function PoMailroomBoardWebDnD({
       onDragStart={() => setBoardDragging(true)}
       onDragEnd={handleDragEnd}
     >
-      <View className="flex-1 min-h-0">
+      <View className={row ? 'min-h-0' : 'flex-1 min-h-0'}>
         <View className="mb-3 flex-row items-center justify-end gap-2">
           {onRefresh ? (
             <Pressable
@@ -452,9 +452,8 @@ export function PoMailroomBoardWebDnD({
               gap: 12,
               paddingBottom: 16,
             }}
-            style={{ maxHeight: '100%' }}
           >
-            <View className="flex-row gap-3 items-start">
+            <View className="flex-row gap-3 items-start pb-2">
               {visibleColumns.map((col) =>
                 col.column === 'po' ? (
                   <IncomingColumn
