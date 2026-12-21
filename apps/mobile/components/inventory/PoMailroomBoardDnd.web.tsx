@@ -2,7 +2,7 @@
  * Web drag-and-drop shell for the PO mailroom kanban (@hello-pangea/dnd).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Text, View, Pressable } from 'react-native';
+import { Text, View, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import type { MailroomBoard, MailroomPoCard } from '@/services/inbound-orders.queries';
@@ -64,16 +64,27 @@ type FlatDrag =
   | { kind: 'po'; card: MailroomPoCard; id: string }
   | { kind: 'line'; card: MailroomPoCard; line: MailroomPoCard['lines'][number]; id: string };
 
-function buildColumnDraggables(cards: MailroomPoCard[], expandedIds: Set<string>): FlatDrag[] {
+function buildColumnDraggables(
+  cards: MailroomPoCard[],
+  expandedIds: Set<string>,
+  columnId: MailroomColumnId,
+): FlatDrag[] {
   const items: FlatDrag[] = [];
   for (const card of cards) {
     items.push({ kind: 'po', card, id: poDraggableId(card.salesOrderId) });
-    if (!expandedIds.has(card.salesOrderId)) continue;
+    if (columnId !== 'to_be_dispatched') continue;
     for (const line of card.lines) {
+      if (line.mailroomLane !== 'OPEN') continue;
       items.push({ kind: 'line', card, line, id: lineDraggableId(line.salesOrderLineId) });
     }
   }
   return items;
+}
+
+function droppableBodyStyle(stackedLayout: boolean): React.CSSProperties {
+  return stackedLayout
+    ? { overflowY: 'visible' }
+    : { maxHeight: 'min(58vh, 520px)', overflowY: 'auto' };
 }
 
 function IncomingColumn({
@@ -84,6 +95,7 @@ function IncomingColumn({
   droppableId,
   rows,
   onOpenReview,
+  stackedLayout,
 }: {
   title: string;
   subtitle: string;
@@ -92,6 +104,7 @@ function IncomingColumn({
   droppableId: string;
   rows: MailroomIncomingRow[];
   onOpenReview: (inboundId: string) => void;
+  stackedLayout: boolean;
 }) {
   return (
     <View
@@ -109,7 +122,7 @@ function IncomingColumn({
             ref={provided.innerRef}
             {...provided.droppableProps}
             className="p-2 min-h-[120px] mailroom-kanban-droppable"
-            style={{ maxHeight: 'min(58vh, 520px)', overflowY: 'auto' }}
+            style={droppableBodyStyle(stackedLayout)}
           >
             {rows.length === 0 ? (
               <Text className="text-[11px] text-muted text-center py-6 px-2">
@@ -118,6 +131,7 @@ function IncomingColumn({
             ) : null}
             {rows.map((row, index) => {
               const compositeId = `${droppableId}::${inboundDraggableId(row.id)}`;
+              const gripOnly = stackedLayout;
               return (
                 <Draggable key={compositeId} draggableId={compositeId} index={index}>
                   {(dragProvided, dragSnapshot) =>
@@ -125,21 +139,31 @@ function IncomingColumn({
                       <div
                         ref={dragProvided.innerRef}
                         {...dragProvided.draggableProps}
-                        {...dragProvided.dragHandleProps}
-                        className="mb-0 cursor-grab active:cursor-grabbing"
+                        {...(gripOnly ? {} : dragProvided.dragHandleProps)}
+                        className={`mb-0 ${gripOnly ? '' : 'cursor-grab active:cursor-grabbing'}`}
                         style={{
                           ...combineMailroomDragStyle(
                             dragProvided.draggableProps.style as React.CSSProperties,
                             dragSnapshot,
                           ),
                           opacity: dragSnapshot.isDragging ? 0.95 : 1,
-                          touchAction: 'none',
+                          touchAction: gripOnly ? 'pan-y' : 'none',
                         }}
                       >
-                        <PoMailroomIncomingCard
-                          row={row}
-                          onOpenReview={() => onOpenReview(row.id)}
-                        />
+                        <View className="flex-row items-stretch">
+                          {gripOnly ? (
+                            <PoMailroomDragGrip
+                              dragHandleProps={dragProvided.dragHandleProps}
+                              label={`Drag incoming PO ${row.externalPoNumber ?? row.id}`}
+                            />
+                          ) : null}
+                          <View className="flex-1 min-w-0">
+                            <PoMailroomIncomingCard
+                              row={row}
+                              onOpenReview={() => onOpenReview(row.id)}
+                            />
+                          </View>
+                        </View>
                       </div>,
                       dragSnapshot.isDragging,
                     )
@@ -167,6 +191,7 @@ function PoColumn({
   expandedIds,
   onToggleExpand,
   allowDrag,
+  stackedLayout,
 }: {
   columnId: MailroomColumnId;
   title: string;
@@ -179,8 +204,10 @@ function PoColumn({
   expandedIds: Set<string>;
   onToggleExpand: (salesOrderId: string) => void;
   allowDrag: boolean;
+  stackedLayout: boolean;
 }) {
   const canDrag = allowDrag;
+  const gripOnly = stackedLayout;
 
   return (
     <View
@@ -198,7 +225,7 @@ function PoColumn({
             ref={provided.innerRef}
             {...provided.droppableProps}
             className={`p-2 min-h-[120px] mailroom-kanban-droppable ${snapshot.isDraggingOver ? 'bg-primary/5' : ''}`}
-            style={{ maxHeight: 'min(58vh, 520px)', overflowY: 'auto' }}
+            style={droppableBodyStyle(stackedLayout)}
           >
             {cards.length === 0 ? (
               <Text className="text-[11px] text-muted text-center py-6 px-2">
@@ -245,19 +272,24 @@ function PoColumn({
                         <div
                           ref={dragProvided.innerRef}
                           {...dragProvided.draggableProps}
-                          {...dragProvided.dragHandleProps}
-                          className={`rounded-xl border bg-card overflow-hidden mb-2 cursor-grab active:cursor-grabbing ${sla}`}
+                          {...(gripOnly ? {} : dragProvided.dragHandleProps)}
+                          className={`rounded-xl border bg-card overflow-hidden mb-2 ${
+                            gripOnly ? '' : 'cursor-grab active:cursor-grabbing'
+                          } ${sla}`}
                           style={{
                             ...combineMailroomDragStyle(
                               dragProvided.draggableProps.style as React.CSSProperties,
                               dragSnapshot,
                             ),
                             opacity: dragSnapshot.isDragging ? 0.95 : 1,
-                            touchAction: 'none',
+                            touchAction: gripOnly ? 'pan-y' : 'none',
                           }}
                         >
                           <View className="flex-row items-stretch">
-                            <PoMailroomDragGrip label={`Drag PO ${poLabelFromCard(card)}`} />
+                            <PoMailroomDragGrip
+                              dragHandleProps={gripOnly ? dragProvided.dragHandleProps : undefined}
+                              label={`Drag PO ${poLabelFromCard(card)}`}
+                            />
                             <View className="flex-1 min-w-0">
                               <PoMailroomPoCardHeader
                                 card={card}
@@ -294,15 +326,15 @@ function PoColumn({
                       <div
                         ref={dragProvided.innerRef}
                         {...dragProvided.draggableProps}
-                        {...dragProvided.dragHandleProps}
-                        className="mb-0 cursor-grab active:cursor-grabbing"
+                        {...(gripOnly ? {} : dragProvided.dragHandleProps)}
+                        className={`mb-0 ${gripOnly ? '' : 'cursor-grab active:cursor-grabbing'}`}
                         style={{
                           ...combineMailroomDragStyle(
                             dragProvided.draggableProps.style as React.CSSProperties,
                             dragSnapshot,
                           ),
                           opacity: dragSnapshot.isDragging ? 0.92 : 1,
-                          touchAction: 'none',
+                          touchAction: gripOnly ? 'pan-y' : 'none',
                         }}
                       >
                         <View className={`border-x border-b bg-card overflow-hidden ${sla}`}>
@@ -311,7 +343,11 @@ function PoColumn({
                           nested
                           showDispatchedQty={columnId === 'dispatched'}
                           dragHandle={
-                            <PoMailroomDragGrip compact label={`Drag line ${line.itemName}`} />
+                            <PoMailroomDragGrip
+                              compact
+                              dragHandleProps={gripOnly ? dragProvided.dragHandleProps : undefined}
+                              label={`Drag line ${line.itemName}`}
+                            />
                           }
                         />
                         </View>
@@ -359,6 +395,7 @@ export function PoMailroomBoardWebDnD({
   onRefresh?: () => void;
 }) {
   const row = layout === 'row';
+  const stackedLayout = !row;
   const hasConfirmedPo =
     board.openPos.length > 0 ||
     board.yetToDispatch.length > 0 ||
@@ -382,7 +419,11 @@ export function PoMailroomBoardWebDnD({
   const columnDraggables = useMemo(() => {
     const map = {} as Record<MailroomColumnId, FlatDrag[]>;
     for (const col of MAILROOM_COLUMNS) {
-      map[col.column] = buildColumnDraggables(cardsForColumn(col.column, board), expandedIds);
+      map[col.column] = buildColumnDraggables(
+        cardsForColumn(col.column, board),
+        expandedIds,
+        col.column,
+      );
     }
     return map;
   }, [board, expandedIds]);
@@ -415,37 +456,88 @@ export function PoMailroomBoardWebDnD({
 
         {!hasConfirmedPo && needsReview.length === 0 ? emptyQueue : null}
 
-        <View className={`gap-3 ${row ? 'flex-row items-start' : 'flex-col'}`}>
-          {MAILROOM_COLUMNS.map((col) =>
-            col.column === 'po' ? (
-              <IncomingColumn
-                key={col.column}
-                title={col.title}
-                subtitle={col.subtitle}
-                borderClass={col.borderClass}
-                headerClass={col.headerClass}
-                droppableId={col.droppableId}
-                rows={needsReview}
-                onOpenReview={onReviewPo}
-              />
-            ) : (
-              <PoColumn
-                key={col.column}
-                columnId={col.column}
-                title={col.title}
-                subtitle={col.subtitle}
-                borderClass={col.borderClass}
-                headerClass={col.headerClass}
-                droppableId={col.droppableId}
-                cards={cardsForColumn(col.column, board)}
-                flatDraggables={columnDraggables[col.column]}
-                expandedIds={expandedIds}
-                onToggleExpand={toggleExpand}
-                allowDrag={col.column !== 'dispatched'}
-              />
-            ),
-          )}
-        </View>
+        {row ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator
+            nestedScrollEnabled
+            contentContainerStyle={{
+              flexDirection: 'row',
+              alignItems: 'flex-start',
+              gap: 12,
+              paddingBottom: 16,
+            }}
+            style={{ maxHeight: '100%' }}
+          >
+            <View className="flex-row gap-3 items-start">
+              {MAILROOM_COLUMNS.map((col) =>
+                col.column === 'po' ? (
+                  <IncomingColumn
+                    key={col.column}
+                    title={col.title}
+                    subtitle={col.subtitle}
+                    borderClass={col.borderClass}
+                    headerClass={col.headerClass}
+                    droppableId={col.droppableId}
+                    rows={needsReview}
+                    onOpenReview={onReviewPo}
+                    stackedLayout={stackedLayout}
+                  />
+                ) : (
+                  <PoColumn
+                    key={col.column}
+                    columnId={col.column}
+                    title={col.title}
+                    subtitle={col.subtitle}
+                    borderClass={col.borderClass}
+                    headerClass={col.headerClass}
+                    droppableId={col.droppableId}
+                    cards={cardsForColumn(col.column, board)}
+                    flatDraggables={columnDraggables[col.column]}
+                    expandedIds={expandedIds}
+                    onToggleExpand={toggleExpand}
+                    allowDrag={col.column !== 'dispatched'}
+                    stackedLayout={stackedLayout}
+                  />
+                ),
+              )}
+            </View>
+          </ScrollView>
+        ) : (
+          <View className="flex-col gap-3 pb-6">
+            {MAILROOM_COLUMNS.map((col) =>
+              col.column === 'po' ? (
+                <IncomingColumn
+                  key={col.column}
+                  title={col.title}
+                  subtitle={col.subtitle}
+                  borderClass={col.borderClass}
+                  headerClass={col.headerClass}
+                  droppableId={col.droppableId}
+                  rows={needsReview}
+                  onOpenReview={onReviewPo}
+                  stackedLayout={stackedLayout}
+                />
+              ) : (
+                <PoColumn
+                  key={col.column}
+                  columnId={col.column}
+                  title={col.title}
+                  subtitle={col.subtitle}
+                  borderClass={col.borderClass}
+                  headerClass={col.headerClass}
+                  droppableId={col.droppableId}
+                  cards={cardsForColumn(col.column, board)}
+                  flatDraggables={columnDraggables[col.column]}
+                  expandedIds={expandedIds}
+                  onToggleExpand={toggleExpand}
+                  allowDrag={col.column !== 'dispatched'}
+                  stackedLayout={stackedLayout}
+                />
+              ),
+            )}
+          </View>
+        )}
       </View>
     </DragDropContext>
   );

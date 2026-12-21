@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Pressable, Platform, RefreshControl } from 'react-native';
+import { View, Text, ScrollView, Platform } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
 import { useRouter } from 'expo-router';
@@ -47,6 +47,8 @@ import {
 } from '@/components/inventory/MailroomPartialReasonModal';
 import { MailroomPoDetailDrawer } from '@/components/inventory/MailroomPoDetailDrawer.web';
 import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
+import { mailroomLineIdsForPoDrag } from '@/components/inventory/mailroom-line-ids';
+import { MailroomNativeMoveSheet } from '@/components/inventory/MailroomNativeMoveSheet';
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { confirmThenRun } from '@/utils/confirm';
 
@@ -90,7 +92,6 @@ export function PoMailroomBoard() {
   const board = useMailroomBoard();
   const patchLane = usePatchMailroomLane();
   const qc = useQueryClient();
-  const [pullRefreshing, setPullRefreshing] = useState(false);
   const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
   const [dispatchPreset, setDispatchPreset] = useState<MailroomDispatchPreset | null>(null);
   const [partialPreset, setPartialPreset] = useState<{
@@ -98,6 +99,11 @@ export function PoMailroomBoard() {
     lineIds: string[];
   } | null>(null);
   const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
+  const [nativeMove, setNativeMove] = useState<{
+    sourceColumn: MailroomColumnId;
+    card: MailroomPoCard;
+    line: MailroomBoardLine | null;
+  } | null>(null);
   const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
   const deleteInbound = useDeleteInboundOrder();
   const reviewDetail = useInboundOrder(reviewInboundId);
@@ -120,10 +126,16 @@ export function PoMailroomBoard() {
     : { ...emptyBoard, needsReview: [], summary: undefined };
 
   useEffect(() => {
-    const first = columns.openPos[0]?.salesOrderId ?? columns.yetToDispatch[0]?.salesOrderId;
-    if (!first) return;
-    setExpandedPoIds((prev) => (prev.size > 0 ? prev : new Set([first])));
-  }, [columns.openPos, columns.yetToDispatch]);
+    setExpandedPoIds((prev) => {
+      const next = new Set(prev);
+      for (const c of columns.openPos) next.add(c.salesOrderId);
+      if (next.size === 0) {
+        const first = columns.yetToDispatch[0]?.salesOrderId ?? columns.dispatched[0]?.salesOrderId;
+        if (first) next.add(first);
+      }
+      return next;
+    });
+  }, [columns.openPos, columns.yetToDispatch, columns.dispatched]);
 
   const togglePoExpanded = useCallback((salesOrderId: string) => {
     setExpandedPoIds((prev) => {
@@ -145,7 +157,10 @@ export function PoMailroomBoard() {
         const salesOrderId = baseId.slice(3);
         const card = findMailroomPoCard(boardData, salesOrderId, sourceColumn);
         if (!card) return null;
-        return { card, lineIds: card.lines.map((l) => l.salesOrderLineId) };
+        return {
+          card,
+          lineIds: mailroomLineIdsForPoDrag(card, sourceColumn),
+        };
       }
       if (baseId.startsWith('line-')) {
         const lineId = baseId.slice(5);
@@ -166,6 +181,79 @@ export function PoMailroomBoard() {
     setReviewInboundId(inboundId);
   }, []);
 
+  const applyMailroomMove = useCallback(
+    (
+      srcColumn: MailroomColumnId,
+      destColumn: MailroomColumnId,
+      payload: { card: MailroomPoCard; lineIds: string[] },
+      dragKind: 'po' | 'line',
+    ) => {
+      if (!mailroomDragTransitionAllowed(srcColumn, destColumn)) {
+        toast.error('That stage change is not allowed');
+        return;
+      }
+
+      const destMeta = MAILROOM_COLUMNS.find((c) => c.column === destColumn);
+
+      if (destColumn === 'dispatched') {
+        if (srcColumn !== 'packing' && srcColumn !== 'partial_dispatched') return;
+        const hasOutstanding = payload.card.lines.some(
+          (l) => payload.lineIds.includes(l.salesOrderLineId) && l.remainingQty > 0.0001,
+        );
+        if (!hasOutstanding) {
+          toast.error('All outstanding quantities must be dispatched first');
+          return;
+        }
+        const lineIds =
+          dragKind === 'po' && srcColumn === 'packing'
+            ? mailroomLineIdsForPoDrag(payload.card, 'packing')
+            : payload.lineIds;
+        setDispatchPreset({ card: payload.card, lineIds });
+        return;
+      }
+
+      if (destColumn === 'partial_dispatched') {
+        const lineIds =
+          dragKind === 'po' && srcColumn === 'packing'
+            ? mailroomLineIdsForPoDrag(payload.card, 'packing')
+            : payload.lineIds;
+        setPartialPreset({ card: payload.card, lineIds });
+        return;
+      }
+
+      if (destColumn === 'packing' && srcColumn === 'partial_dispatched') {
+        const lineIds =
+          dragKind === 'po'
+            ? mailroomLineIdsForPoDrag(payload.card, 'partial_dispatched')
+            : payload.lineIds;
+        void patchLane
+          .mutateAsync({ salesOrderLineIds: lineIds, lane: 'PACKAGING' })
+          .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
+        return;
+      }
+
+      if (destMeta?.laneApi) {
+        const lineIds =
+          srcColumn === 'to_be_dispatched' && dragKind === 'line'
+            ? payload.lineIds
+            : dragKind === 'po'
+              ? mailroomLineIdsForPoDrag(payload.card, srcColumn)
+              : payload.lineIds;
+        if (lineIds.length === 0) {
+          toast.error('No lines to move');
+          return;
+        }
+        void patchLane
+          .mutateAsync({
+            salesOrderLineIds: lineIds,
+            lane: destMeta.laneApi,
+          })
+          .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
+      }
+    },
+    [patchLane],
+  );
+
   const handleDragEnd = useCallback(
     (result: DropResult) => {
       if (!result.destination || !boardData) return;
@@ -177,11 +265,6 @@ export function PoMailroomBoard() {
       const dnd = require('./PoMailroomBoardDnd.web') as typeof import('./PoMailroomBoardDnd.web');
       const { baseId } = dnd.parseCompositeDraggableId(result.draggableId);
 
-      if (!mailroomDragTransitionAllowed(srcCol.column, destCol.column)) {
-        toast.error('That stage change is not allowed');
-        return;
-      }
-
       if (srcCol.column === 'po') {
         if (destCol.column !== 'to_be_dispatched') return;
         const inboundId = parseInboundDraggableId(baseId);
@@ -192,36 +275,34 @@ export function PoMailroomBoard() {
       const payload = resolveDragPayload(baseId, srcCol.column);
       if (!payload) return;
 
-      if (destCol.column === 'dispatched') {
-        if (srcCol.column !== 'packing' && srcCol.column !== 'partial_dispatched') return;
-        const hasOutstanding = payload.card.lines.some(
-          (l) => payload.lineIds.includes(l.salesOrderLineId) && l.remainingQty > 0.0001,
-        );
-        if (srcCol.column === 'partial_dispatched' && hasOutstanding) {
-          setDispatchPreset({ card: payload.card, lineIds: payload.lineIds });
-          return;
-        }
-        if (srcCol.column === 'packing') {
-          setDispatchPreset({ card: payload.card, lineIds: payload.lineIds });
-          return;
-        }
-        toast.error('All outstanding quantities must be dispatched first');
-        return;
-      }
-
-      if (destCol.column === 'partial_dispatched') {
-        setPartialPreset({ card: payload.card, lineIds: payload.lineIds });
-        return;
-      }
-
-      if (destCol.laneApi) {
-        void patchLane.mutateAsync({
-          salesOrderLineIds: payload.lineIds,
-          lane: destCol.laneApi,
-        }).catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
-      }
+      const dragKind = baseId.startsWith('line-') ? 'line' : 'po';
+      applyMailroomMove(srcCol.column, destCol.column, payload, dragKind);
     },
-    [boardData, patchLane, resolveDragPayload, openIncomingReview],
+    [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove],
+  );
+
+  const openNativeMove = useCallback(
+    (sourceColumn: MailroomColumnId, card: MailroomPoCard, line: MailroomBoardLine | null) => {
+      if (sourceColumn === 'dispatched' || sourceColumn === 'po') return;
+      setNativeMove({ sourceColumn, card, line });
+    },
+    [],
+  );
+
+  const handleNativePickTarget = useCallback(
+    (target: MailroomColumnId) => {
+      if (!nativeMove) return;
+      const { sourceColumn, card, line } = nativeMove;
+      const dragKind = line ? 'line' : 'po';
+      const lineIds = line ? [line.salesOrderLineId] : [];
+      const payload = {
+        card,
+        lineIds: lineIds.length ? lineIds : mailroomLineIdsForPoDrag(card, sourceColumn),
+      };
+      setNativeMove(null);
+      applyMailroomMove(sourceColumn, target, payload, dragKind);
+    },
+    [nativeMove, applyMailroomMove],
   );
 
   const WebDnD =
@@ -255,19 +336,6 @@ export function PoMailroomBoard() {
     },
     [partialPreset, patchLane],
   );
-
-  const beginNativeDispatch = useCallback((card: MailroomPoCard, line?: MailroomBoardLine) => {
-    if (line && line.mailroomLane !== 'PACKAGING' && line.mailroomLane !== 'PARTIAL_DISPATCHED') return;
-    if (
-      !line &&
-      !card.lines.some((l) => l.mailroomLane === 'PACKAGING' || l.mailroomLane === 'PARTIAL_DISPATCHED')
-    )
-      return;
-    setDispatchPreset({
-      card,
-      lineIds: line ? [line.salesOrderLineId] : card.lines.filter((l) => l.mailroomLane === 'PACKAGING').map((l) => l.salesOrderLineId),
-    });
-  }, []);
 
   const emptyQueue = (
     <View className="p-4 items-center">
@@ -338,35 +406,36 @@ export function PoMailroomBoard() {
               <PoMailroomPoCard
                 key={`${columnId}-${card.salesOrderId}`}
                 card={card}
-                expanded={expandedPoIds.has(card.salesOrderId)}
+                expanded={expandedPoIds.has(card.salesOrderId) || columnId === 'to_be_dispatched'}
                 onToggleExpand={() => togglePoExpanded(card.salesOrderId)}
                 poDragHandle={
                   allowDrag && card.lines[0]?.mailroomLane !== 'DISPATCHED' ? (
                     <PoMailroomDragGrip
                       label={`Move PO ${poLabelFromCard(card)}`}
-                      onLongPress={() => {
-                        if (columnId === 'packing' || columnId === 'partial_dispatched') beginNativeDispatch(card);
-                      }}
+                      onLongPress={() => openNativeMove(columnId, card, null)}
                     />
                   ) : undefined
                 }
-                renderLine={(line) => (
-                  <PoMailroomLineRow
-                    key={line.salesOrderLineId}
-                    line={line}
-                    nested
-                    showDispatchedQty={columnId === 'dispatched'}
-                    dragHandle={
-                      allowDrag ? (
-                        <PoMailroomDragGrip
-                          compact
-                          label={`Move line ${line.itemName}`}
-                          onLongPress={() => beginNativeDispatch(card, line)}
-                        />
-                      ) : undefined
-                    }
-                  />
-                )}
+                renderLine={(line) => {
+                  if (columnId === 'to_be_dispatched' && line.mailroomLane !== 'OPEN') return null;
+                  return (
+                    <PoMailroomLineRow
+                      key={line.salesOrderLineId}
+                      line={line}
+                      nested
+                      showDispatchedQty={columnId === 'dispatched'}
+                      dragHandle={
+                        allowDrag && columnId === 'to_be_dispatched' ? (
+                          <PoMailroomDragGrip
+                            compact
+                            label={`Move line ${line.itemName}`}
+                            onLongPress={() => openNativeMove(columnId, card, line)}
+                          />
+                        ) : undefined
+                      }
+                    />
+                  );
+                }}
               />
             ))
           )}
@@ -440,20 +509,7 @@ export function PoMailroomBoard() {
           onRefresh={refreshBoard}
         />
       ) : (
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: 16 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={pullRefreshing}
-              onRefresh={() => {
-                setPullRefreshing(true);
-                void board.refetch().finally(() => setPullRefreshing(false));
-              }}
-            />
-          }
-        >
-          {nativeQueueSection}
-        </ScrollView>
+        nativeQueueSection
       )}
 
       <DashboardSummary summary={summary} />
@@ -465,6 +521,15 @@ export function PoMailroomBoard() {
         onSuccess={() => {
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }}
+      />
+
+      <MailroomNativeMoveSheet
+        visible={nativeMove != null}
+        sourceColumn={nativeMove?.sourceColumn ?? 'to_be_dispatched'}
+        card={nativeMove?.card ?? null}
+        line={nativeMove?.line ?? null}
+        onClose={() => setNativeMove(null)}
+        onPickTarget={handleNativePickTarget}
       />
 
       <MailroomPartialReasonModal

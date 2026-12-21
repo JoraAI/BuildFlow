@@ -27,10 +27,22 @@ export default function InventoryMailroomScreen() {
     </View>
   );
 
-  // Outer ScrollView breaks @hello-pangea/dnd pointer offset on web.
+  // Outer ScrollView on desktop web breaks @hello-pangea/dnd pointer offset; phone web scrolls the page.
   if (Platform.OS === 'web') {
     return (
-      <View className="flex-1 bg-surface min-h-0" style={pagePadding}>
+      <View
+        className="flex-1 bg-surface min-h-0"
+        style={
+          isPhone
+            ? ({
+                ...pagePadding,
+                overflow: 'scroll',
+                // RN Web: momentum scrolling on iOS Safari
+                ...({ WebkitOverflowScrolling: 'touch' } as object),
+              } as const)
+            : pagePadding
+        }
+      >
         {board}
       </View>
     );
@@ -40,7 +52,8 @@ export default function InventoryMailroomScreen() {
     <View className="flex-1 bg-surface min-h-0">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ ...pagePadding, flexGrow: 1 }}
+        contentContainerStyle={{ ...pagePadding, flexGrow: 0, paddingBottom: pagePadding.paddingBottom }}
+        nestedScrollEnabled
         refreshControl={
           <RefreshControl
             refreshing={pullRefreshing}
