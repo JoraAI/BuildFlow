@@ -13,6 +13,7 @@ export { Avatar, CompanyLogo } from './Avatar';
 export { SearchBar } from './SearchBar';
 export { Select } from './Select';
 export type { SelectOption } from './Select';
+export { MultiSelect } from './MultiSelect';
 export { DateField } from './DateField';
 export type { DateFieldProps } from './DateField';
 export { NumberInput } from './NumberInput';

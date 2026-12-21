@@ -352,6 +352,24 @@ function mailroomCardMatchesFilters(
   return true;
 }
 
+function collectMailroomCustomerNames(
+  needsReview: Array<{ customerName?: string | null }>,
+  ...columns: BoardCard[][]
+): string[] {
+  const names = new Set<string>();
+  for (const row of needsReview) {
+    const n = row.customerName?.trim();
+    if (n) names.add(n);
+  }
+  for (const col of columns) {
+    for (const card of col) {
+      const n = card.customerName?.trim();
+      if (n) names.add(n);
+    }
+  }
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
 function filterCards(
   cards: BoardCard[],
   inboundBySoId: Map<string, InboundWithSo>,
@@ -465,6 +483,14 @@ export async function getMailroomBoard(
     holdByLineId,
   );
 
+  const filterCustomers = collectMailroomCustomerNames(
+    needsReview,
+    openPos,
+    yetToDispatch,
+    partialDispatched,
+    dispatched,
+  );
+
   openPos = filterCards(openPos, inboundBySoId, filters);
   yetToDispatch = filterCards(yetToDispatch, inboundBySoId, filters);
   partialDispatched = filterCards(partialDispatched, inboundBySoId, filters);
@@ -519,6 +545,7 @@ export async function getMailroomBoard(
     yetToDispatch,
     partialDispatched,
     dispatched,
+    filterOptions: { customers: filterCustomers },
   };
 }
 

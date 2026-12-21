@@ -526,6 +526,7 @@ export function PoMailroomBoard() {
         onChange={setBoardFilters}
         onClear={() => setBoardFilters(DEFAULT_MAILROOM_BOARD_FILTERS)}
         resultCount={{ shown: filteredPoCardCount, total: totalPoCardCount }}
+        customerOptions={boardData?.filterOptions?.customers ?? []}
       />
       {useWebDnD ? (
         <WebDnD

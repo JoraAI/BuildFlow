@@ -215,6 +215,9 @@ export type MailroomBoard = {
   yetToDispatch: MailroomPoCard[];
   partialDispatched: MailroomPoCard[];
   dispatched: MailroomPoCard[];
+  filterOptions?: {
+    customers: string[];
+  };
 };
 
 export type MailroomBoardFilters = {
