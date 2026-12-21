@@ -29,7 +29,9 @@ import { useCommittedQuantities } from '@/services/sales.queries';
 import { DateField } from '@/components/ui/DateField';
 import { todayDateOnly } from '@/utils/date-field';
 import { useCompany } from '@/services/settings.queries';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 import { apiFetch } from '@/lib/api-client';
 import type { BarcodeItem } from '@/services/warehouse.queries';
@@ -89,6 +91,46 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function syntheticStockRow(r: Resource, balance = 0): StockSummaryRow {
+  return {
+    resourceId: r.id,
+    name: r.name,
+    unit: r.unit,
+    catalogRate: Number(r.rate) || 0,
+    mrp: r.mrp == null ? null : Number(r.mrp),
+    costPrice: r.costPrice == null ? null : Number(r.costPrice),
+    sku: r.sku ?? null,
+    itemCode: r.itemCode ?? null,
+    barcode: r.barcode ?? null,
+    reorderPoint: r.reorderPoint == null ? 0 : Number(r.reorderPoint),
+    received: 0,
+    issued: 0,
+    balance,
+    gstRate: Number(r.gstRate) || 0,
+    trackingMode: r.trackingMode ?? 'NONE',
+  };
+}
+
+function syntheticFromBarcode(item: BarcodeItem, balance = 0): StockSummaryRow {
+  return {
+    resourceId: item.id,
+    name: item.name,
+    unit: item.unit,
+    catalogRate: Number(item.rate) || 0,
+    mrp: null,
+    costPrice: null,
+    sku: item.sku,
+    itemCode: item.itemCode,
+    barcode: item.barcode,
+    reorderPoint: 0,
+    received: 0,
+    issued: 0,
+    balance,
+    gstRate: Number(item.gstRate) || 0,
+    trackingMode: 'NONE',
+  };
+}
+
 export function CheckoutCart({
   open,
   submitting,
@@ -112,46 +154,21 @@ export function CheckoutCart({
   const keyboardOpen = useKeyboardOpen();
   const { data: customers } = useCustomers();
   const { data: company } = useCompany();
-  const { data: resourceData } = useResources();
+  const { remember, get: pickedResource } = useResourcePickCache();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
-  const resourcesById = useMemo(() => {
-    const map = new Map<string, Resource>();
-    for (const r of resourceData?.data ?? []) map.set(r.id, r);
-    return map;
-  }, [resourceData?.data]);
-  // Stock summary only lists items that have a balance or movement. For
-  // "deliver later" orders we also need items that were never stocked, so add
-  // zero-balance rows for the rest of the active material catalog.
-  const allRows = useMemo<StockSummaryRow[]>(() => {
-    const have = new Set(rows.map((r) => r.resourceId));
-    const extra: StockSummaryRow[] = [];
-    for (const r of resourceData?.data ?? []) {
-      if (have.has(r.id) || r.type !== 'MATERIAL' || r.isActive === false) continue;
-      extra.push({
-        resourceId: r.id,
-        name: r.name,
-        unit: r.unit,
-        catalogRate: Number(r.rate) || 0,
-        mrp: r.mrp == null ? null : Number(r.mrp),
-        costPrice: r.costPrice == null ? null : Number(r.costPrice),
-        sku: r.sku ?? null,
-        itemCode: r.itemCode ?? null,
-        barcode: r.barcode ?? null,
-        reorderPoint: r.reorderPoint == null ? 0 : Number(r.reorderPoint),
-        received: 0,
-        issued: 0,
-        balance: 0,
-        gstRate: Number(r.gstRate) || 0,
-        trackingMode: r.trackingMode ?? 'NONE',
-      });
-    }
-    return extra.length > 0 ? [...rows, ...extra] : rows;
-  }, [rows, resourceData?.data]);
-  const rowFor = (resourceId: string) => allRows.find((r) => r.resourceId === resourceId);
-  const catalogFor = (resourceId: string) => resourcesById.get(resourceId);
-
+  const [extraBrowseRows, setExtraBrowseRows] = useState<Map<string, StockSummaryRow>>(() => new Map());
   const [lines, setLines] = useState<CartLine[]>([]);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const { data: searchMaterials } = useMaterials({
+    search: debouncedSearch,
+    limit: 50,
+    enabled: open && debouncedSearch.trim().length > 0,
+    type: 'MATERIAL',
+  });
+  const rowFor = (resourceId: string) =>
+    rows.find((r) => r.resourceId === resourceId) ?? extraBrowseRows.get(resourceId);
+  const catalogFor = (resourceId: string) => pickedResource(resourceId);
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.8 / UX polish M7.1): phone POS
   // uses two modes - Browse (full-height catalog) | Cart (lines + Charge).
   const [mode, setMode] = useState<'browse' | 'cart'>('browse');
@@ -251,6 +268,7 @@ export function CheckoutCart({
     // otherwise start on Browse so the cashier can pick items fast.
     setMode(seed && Number(seed.balance) > 0 ? 'cart' : 'browse');
     setSearch('');
+    setExtraBrowseRows(new Map());
     setCustomerId('');
     setCustomerName('');
     setCustomerPhone('');
@@ -293,24 +311,27 @@ export function CheckoutCart({
   // Immediate sales only offer in-stock items; "deliver later" orders may include
   // out-of-stock items because stock only has to exist on delivery day.
   const issuable = useMemo(
-    () => (deliverLater ? allRows : rows.filter((r) => Number(r.balance) > 0)),
-    [deliverLater, allRows, rows],
+    () => (deliverLater ? rows : rows.filter((r) => Number(r.balance) > 0)),
+    [deliverLater, rows],
   );
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.4): do NOT truncate the
-  // catalog at 60 rows - render all filtered issuable items (search still
-  // filters by name). FlatList virtualization elsewhere covers very large
-  // catalogs; a Kirana store is a few hundred rows at most.
   const catalog = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return issuable;
-    // 11.8/M7.1: search also matches sku / itemCode / barcode when present.
+    const q = debouncedSearch.trim();
+    if (q.length > 0) {
+      return (searchMaterials?.data ?? []).map((r: Resource) => {
+        const fromStock = rows.find((x) => x.resourceId === r.id);
+        if (fromStock) return fromStock;
+        return extraBrowseRows.get(r.id) ?? syntheticStockRow(r, 0);
+      });
+    }
+    const qLocal = search.trim().toLowerCase();
+    if (!qLocal) return issuable;
     return issuable.filter((r) =>
       [r.name, r.unit, r.sku ?? '', r.itemCode ?? '', r.barcode ?? '']
         .join(' ')
         .toLowerCase()
-        .includes(q),
+        .includes(qLocal),
     );
-  }, [issuable, search]);
+  }, [debouncedSearch, searchMaterials?.data, rows, extraBrowseRows, issuable, search]);
 
   /** Base-unit qty already in the cart for a resource (all rows). */
   const cartBaseNeedFor = (resourceId: string, extra?: { unit: string; qty: number }) => {
@@ -324,7 +345,31 @@ export function CheckoutCart({
     return need;
   };
 
-  const addItem = (resourceId: string) => {
+  const ensureBrowseRow = (resource: Resource) => {
+    remember(resource);
+    const fromStock = rows.find((r) => r.resourceId === resource.id);
+    if (fromStock) return fromStock;
+    const syn = syntheticStockRow(resource, 0);
+    setExtraBrowseRows((prev) => {
+      if (prev.has(resource.id)) return prev;
+      const next = new Map(prev);
+      next.set(resource.id, syn);
+      return next;
+    });
+    return syn;
+  };
+
+  const addFromCatalogRow = (row: StockSummaryRow) => {
+    const picked = searchMaterials?.data.find((r: Resource) => r.id === row.resourceId);
+    addItem(row.resourceId, picked);
+  };
+
+  const addItem = (resourceId: string, picked?: Resource) => {
+    if (picked) ensureBrowseRow(picked);
+    else {
+      const fromSearch = searchMaterials?.data.find((r: Resource) => r.id === resourceId);
+      if (fromSearch) ensureBrowseRow(fromSearch);
+    }
     const row = rowFor(resourceId);
     const balance = Number(row?.balance ?? 0);
     // Single-unit shops: merge into one row and bump qty.
@@ -398,13 +443,23 @@ export function CheckoutCart({
   const onScannedCode = async (code: string) => {
     try {
       const item = await apiFetch<BarcodeItem>(`/inventory/items/by-barcode/${encodeURIComponent(code.trim())}`);
-      const row = rowFor(item.id);
+      let row = rowFor(item.id);
       if (!row) {
-        toast.error(`${item.name} is not in stock at this store`);
-        return;
+        if (!deliverLater) {
+          toast.error(`${item.name} is not in stock at this store`);
+          return;
+        }
+        row = syntheticFromBarcode(item, 0);
+        setExtraBrowseRows((prev) => {
+          const next = new Map(prev);
+          next.set(item.id, row!);
+          return next;
+        });
+        const full = await apiFetch<Resource>(`/resources/${item.id}`);
+        remember(full);
       }
       addItem(item.id);
-      toast.success(`${row.name} added to cart`);
+      toast.success(`${row?.name ?? item.name} added to cart`);
     } catch {
       toast.error('No item found with this barcode');
     }
@@ -791,7 +846,11 @@ export function CheckoutCart({
                   </View>
                   <Pressable
                     disabled={submitting}
-                    onPress={() => addItem(l.resourceId)}
+                    onPress={() => {
+                      const row = rowFor(l.resourceId);
+                      if (row) addFromCatalogRow(row);
+                      else addItem(l.resourceId);
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={`Increase quantity of ${row.name}`}
                     className="w-9 h-9 items-center justify-center bg-surface"
@@ -930,14 +989,14 @@ export function CheckoutCart({
                     </View>
                   </View>
                   <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-                    {catalog.map((r) => {
+                    {catalog.map((r: StockSummaryRow) => {
                       const inCart = lines.find((l) => l.resourceId === r.resourceId);
                       const inCartQty = inCart ? (Number(inCart.quantity) || 0) : 0;
                       const low = Number(r.balance) <= Number(r.reorderPoint ?? 0) && Number(r.reorderPoint ?? 0) > 0;
                       return (
                         <Pressable
                           key={r.resourceId}
-                          onPress={() => addItem(r.resourceId)}
+                          onPress={() => addFromCatalogRow(r)}
                           className="flex-row items-center px-4 py-3 border-b border-border/60 bg-card active:bg-surface"
                           accessibilityRole="button"
                           accessibilityLabel={`Add ${r.name}`}
@@ -1024,7 +1083,7 @@ export function CheckoutCart({
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase text-right">Add</Text>
                 </View>
                 <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
-                  {catalog.map((r) => (
+                  {catalog.map((r: StockSummaryRow) => (
                     <Pressable
                       key={r.resourceId}
                       onPress={() => addItem(r.resourceId)}

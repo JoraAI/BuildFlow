@@ -42,6 +42,7 @@ export function invalidateProcurementLists(qc: QueryClient, projectId: string) {
 /** Stock locations, summary, and movements. */
 export function invalidateProcurementStock(qc: QueryClient, projectId: string) {
   qc.invalidateQueries({ queryKey: ['procurement', 'stock', projectId] });
+  qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'balances', projectId] });
   qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'summary', projectId] });
   qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'movements', projectId] });
 }

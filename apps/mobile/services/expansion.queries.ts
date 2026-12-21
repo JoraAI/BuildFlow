@@ -43,6 +43,7 @@ export const expansionKeys = {
   nextNumbers: (projectId: string) => ['procurement', 'next-numbers', projectId] as const,
   stock: (projectId: string) => ['procurement', 'stock', projectId] as const,
   stockSummary: (projectId: string) => ['procurement', 'stock', 'summary', projectId] as const,
+  stockBalancesLite: (projectId: string) => ['procurement', 'stock', 'balances', projectId] as const,
   stockMovements: (projectId: string, resourceId: string) =>
     ['procurement', 'stock', 'movements', projectId, resourceId] as const,
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch / expiry surfaces.
@@ -644,6 +645,25 @@ export function useStock(projectId: string) {
   return useQuery({
     queryKey: expansionKeys.stock(projectId),
     queryFn: () => apiFetch<StockLocation[]>(`/projects/${projectId}/procurement/stock`),
+    enabled: !!projectId,
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+export interface StockBalanceLiteRow {
+  resourceId: string;
+  balance: number;
+  reorderPoint: number;
+  nextExpiryAt: string | null;
+}
+
+export function useStockBalancesLite(projectId: string, locationId?: string) {
+  return useQuery({
+    queryKey: [...expansionKeys.stockBalancesLite(projectId), locationId ?? 'all'],
+    queryFn: () =>
+      apiFetch<StockBalanceLiteRow[]>(
+        `/projects/${projectId}/procurement/stock/balances${locationId ? `?locationId=${locationId}` : ''}`,
+      ),
     enabled: !!projectId,
     ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
   });

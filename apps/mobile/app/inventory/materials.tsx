@@ -22,9 +22,9 @@ import {
 import { useSetB2bPublished } from '@/services/b2b-buyer.queries';
 import {
   useQuickVendorReceipt,
-  useStockSummary,
+  useStockBalancesLite,
   useImportOpeningStock,
-  type StockSummaryRow,
+  type StockBalanceLiteRow,
 } from '@/services/expansion.queries';
 import { formatINR } from '@/utils/format';
 import { confirmAsync } from '@/utils/confirm';
@@ -109,7 +109,7 @@ type MaterialRow = {
   unit: string;
   category: string | null;
   resource: Resource;
-  stock: StockSummaryRow | null;
+  stock: StockBalanceLiteRow | null;
   /** Derived from balance vs reorder point - drives the stock status chips. */
   stockState: 'OK' | 'LOW' | 'OUT';
 };
@@ -179,7 +179,7 @@ export default function InventoryMaterialsScreen() {
   const [b2bLocal, setB2bLocal] = useState<Record<string, boolean>>({});
   const isB2bPublished = (r: Resource) =>
     b2bLocal[r.id] !== undefined ? b2bLocal[r.id]! : Boolean(r.b2bPublished);
-  const { data: stock } = useStockSummary(user?.defaultProjectId ?? '');
+  const { data: stock } = useStockBalancesLite(user?.defaultProjectId ?? '');
 
   const stockByResourceId = useMemo(() => {
     const map = new Map<string, number>();
@@ -235,8 +235,8 @@ export default function InventoryMaterialsScreen() {
   }, [materialsInfinite]);
 
   const allRows = useMemo<MaterialRow[]>(() => {
-    const stockByResource = new Map<string, StockSummaryRow>(
-      (stock ?? []).map((s: StockSummaryRow) => [s.resourceId, s]),
+    const stockByResource = new Map<string, StockBalanceLiteRow>(
+      (stock ?? []).map((s: StockBalanceLiteRow) => [s.resourceId, s]),
     );
     return materials.map((item: Resource) => {
       const rowStock = stockByResource.get(item.id) ?? null;
@@ -652,9 +652,6 @@ export default function InventoryMaterialsScreen() {
                     <Text className="text-[11px] text-muted mt-0.5">
                       {translate('inventory.materials.earliestExpiry', 'Earliest expiry')}{' '}
                       {new Date(row.stock.nextExpiryAt).toLocaleDateString('en-IN')}
-                      {row.stock.activeBatchCount
-                        ? ` · ${row.stock.activeBatchCount} ${translate('inventory.materials.activeBatches', 'active batches')}`
-                        : ''}
                     </Text>
                   ) : null}
                 </View>

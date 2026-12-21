@@ -175,6 +175,15 @@ export async function listStock(req: Request, res: Response) {
   return ok(res, data);
 }
 
+export async function getStockBalancesLite(req: Request, res: Response) {
+  const { companyId, id: userId, role } = req.user!;
+  const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : undefined;
+  const data = await procurementService.getStockBalancesLite(companyId, userId, role, req.params.id, {
+    locationId,
+  });
+  return ok(res, data);
+}
+
 export async function getStockSummary(req: Request, res: Response) {
   const { companyId, id: userId, role } = req.user!;
   const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : undefined;

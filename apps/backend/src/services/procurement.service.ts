@@ -1629,6 +1629,65 @@ export interface StockSummaryRow {
   activeBatchCount: number;
 }
 
+export interface StockBalanceLiteRow {
+  resourceId: string;
+  balance: number;
+  reorderPoint: number;
+  nextExpiryAt: Date | null;
+}
+
+/** Lightweight on-hand map for item master / line pickers (no movement IN/OUT totals). */
+export async function getStockBalancesLite(
+  companyId: string,
+  userId: string,
+  role: string,
+  projectId: string,
+  opts: { locationId?: string } = {},
+): Promise<StockBalanceLiteRow[]> {
+  await assertProjectAccess(companyId, userId, role as never, projectId);
+
+  const locations = await prisma.stockLocation.findMany({
+    where: { companyId, projectId, ...(opts.locationId ? { id: opts.locationId } : {}) },
+    select: { id: true },
+  });
+  const locationIds = locations.map((l) => l.id);
+  if (locationIds.length === 0) return [];
+
+  const [balanceSums, batchMins] = await Promise.all([
+    prisma.stockBalance.groupBy({
+      by: ['resourceId'],
+      where: { locationId: { in: locationIds } },
+      _sum: { quantity: true },
+    }),
+    prisma.stockBatchBalance.groupBy({
+      by: ['resourceId'],
+      where: {
+        locationId: { in: locationIds },
+        quantity: { gt: 0 },
+        expiresAt: { not: null },
+      },
+      _min: { expiresAt: true },
+    }),
+  ]);
+
+  const resourceIds = balanceSums.map((b) => b.resourceId);
+  if (resourceIds.length === 0) return [];
+
+  const resources = await prisma.resource.findMany({
+    where: { companyId, id: { in: resourceIds } },
+    select: { id: true, reorderPoint: true },
+  });
+  const reorderById = new Map(resources.map((r) => [r.id, Number(r.reorderPoint) || 0]));
+  const expiryById = new Map(batchMins.map((b) => [b.resourceId, b._min.expiresAt]));
+
+  return balanceSums.map((b) => ({
+    resourceId: b.resourceId,
+    balance: round3(Number(b._sum.quantity) || 0),
+    reorderPoint: reorderById.get(b.resourceId) ?? 0,
+    nextExpiryAt: expiryById.get(b.resourceId) ?? null,
+  }));
+}
+
 export async function getStockSummary(
   companyId: string,
   userId: string,

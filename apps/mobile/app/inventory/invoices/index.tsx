@@ -13,7 +13,7 @@ import { ProjectInvoicesList } from '@/components/accounting/InvoiceBillLists';
 import { downloadOutstandingPdf, downloadTallyXml } from '@/services/report-download';
 import { useCreateInvoice } from '@/services/accounting.queries';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
-import { useResources } from '@/services/estimate.queries';
+import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
 import { useCompany } from '@/services/settings.queries';
 import { toast, BusyOverlay, useBusy } from '@/components/ui';
@@ -177,15 +177,7 @@ function NewInvoiceModal({
   const { isPhone } = useViewport();
   const { data: company } = useCompany();
   const { data: customers } = useCustomers();
-  const { data: resourceData } = useResources();
-  const resources: Array<{
-    id: string;
-    name: string;
-    unit: string;
-    mrp?: number | string | null;
-    hsnSacCode?: string | null;
-    units?: Array<{ unitName: string; isBase?: boolean; conversionToBase?: number }> | null;
-  }> = Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
+  const { remember: rememberResource, get: pickedResource, cache: pickCache } = useResourcePickCache();
 
   const hasCompanyGstin = Boolean(company?.gstin?.trim());
   const [customerId, setCustomerId] = useState('');
@@ -283,7 +275,7 @@ function NewInvoiceModal({
       return;
     }
     for (const l of goodLines) {
-      const r = resources.find((x) => x.id === l.resourceId);
+      const r = pickedResource(l.resourceId);
       const mrpProblem = lineMrpIssue(r, l.unit || r?.unit || '', Number(l.rate) || 0);
       if (mrpProblem) {
         setError(mrpProblem);
@@ -310,7 +302,7 @@ function NewInvoiceModal({
         ...(effectiveTaxMode === 'GST' && Number.isFinite(sgstN) ? { sgstRate: sgstN } : { sgstRate: null }),
         ...(disc != null && Number.isFinite(disc) && disc > 0 ? { discountPct: disc } : {}),
         lineItems: goodLines.map((l) => {
-          const r = resources.find((x) => x.id === l.resourceId);
+          const r = pickedResource(l.resourceId);
           return {
             resourceId: l.resourceId,
             description: r?.name ?? 'Item',
@@ -438,6 +430,8 @@ function NewInvoiceModal({
               setLines={setLines}
               rateOverrides={effectiveRates}
               buyerRole={buyerRole}
+              pickCache={pickCache}
+              onResourcePicked={rememberResource}
               priceHint={
                 taxMode === 'NON_GST'
                   ? 'Add catalog items — tax is ₹0 on Bill of Supply.'

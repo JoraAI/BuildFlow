@@ -30,7 +30,8 @@ import {
   useNextProcurementNumbers,
   type Requisition,
 } from '@/services/expansion.queries';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import type { Resource } from '@/services/estimate.queries';
+import { ResourcePickerSelect, useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { useCompany } from '@/services/settings.queries';
 import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import { downloadReportPdf } from '@/services/report-download';
@@ -104,7 +105,6 @@ export default function InventoryProcurementScreen() {
   const [buffering, setBuffering] = useState(false);
 
   const { data: requisitions, isLoading: reqLoading, refetch } = useRequisitions(projectId);
-  const { data: resources } = useResources();
   const createRequisition = useCreateRequisition(projectId);
   const createPo = useCreatePurchaseOrder(projectId);
   const approvePo = useApprovePurchaseOrder(projectId);
@@ -112,8 +112,6 @@ export default function InventoryProcurementScreen() {
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 4.2/4.3): low-stock reorder queue.
   const { data: suggestions, isLoading: reorderLoading, refetch: refetchReorder } = useReorderSuggestions();
   const orderReorder = useOrderReorderItems();
-
-  const resourceList = resources?.data ?? [];
 
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 0): profile-based wording.
   // Generic tenants see "Purchase request(s)"; MATERIAL_SUPPLIER keeps "Indent(s)".
@@ -338,7 +336,6 @@ export default function InventoryProcurementScreen() {
         onClose={() => {
           if (!buffering) setCreateIndentOpen(false);
         }}
-        resources={resourceList}
         indentLabel={indentLabel}
         itemLabel={getInventoryLabel('item', labelMode)}
         onSubmit={async (lines, notes) => {
@@ -569,19 +566,12 @@ function IndentsSection({
 function CreateIndentModal({
   open,
   onClose,
-  resources,
   indentLabel,
   itemLabel,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
-  resources: Array<{
-    id: string;
-    name: string;
-    unit: string;
-    units?: Array<{ unitName: string; isBase?: boolean; conversionToBase?: number }> | null;
-  }>;
   /** INVENTORY_HORIZONTAL_PLATFORM (Phase 0): 'Indent' | 'Purchase request'. */
   indentLabel: string;
   /** INVENTORY_HORIZONTAL_PLATFORM (Phase 0): 'Material' | 'Item'. */
@@ -594,6 +584,7 @@ function CreateIndentModal({
   const tableMode = !isPhone;
   const { data: company } = useCompany();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
+  const { remember, get: pickedResource } = useResourcePickCache();
 
   const [lines, setLines] = useState<DraftIndentLine[]>([]);
   const [notes, setNotes] = useState('');
@@ -620,7 +611,7 @@ function CreateIndentModal({
   const removeLine = (key: string) =>
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
 
-  const resourceFor = (resourceId: string) => resources.find((r) => r.id === resourceId);
+  const resourceFor = (resourceId: string) => pickedResource(resourceId);
   const unitOptionsFor = (resourceId: string) => {
     const r = resourceFor(resourceId);
     if (!r) return [] as Array<{ title: string; value: string }>;
@@ -637,14 +628,24 @@ function CreateIndentModal({
     return [{ title: r.unit, value: r.unit }];
   };
 
-  /** Options for one line: single-unit excludes SKUs already picked; multi-unit allows repeats. */
-  const optionsFor = (line: DraftIndentLine) => {
-    const taken = multiUnitOn
-      ? new Set<string>()
-      : new Set(lines.filter((l) => l.key !== line.key).map((l) => l.resourceId));
-    return resources
-      .filter((r) => !taken.has(r.id))
-      .map((r) => ({ title: `${r.name} (${r.unit})`, value: r.id }));
+  const excludeIdsForLine = (line: DraftIndentLine) => {
+    if (multiUnitOn) return undefined;
+    const taken = new Set(lines.filter((l) => l.key !== line.key && l.resourceId).map((l) => l.resourceId));
+    return taken.size > 0 ? taken : undefined;
+  };
+
+  const applyResource = (lineKey: string, resourceId: string, picked?: Resource) => {
+    if (picked) remember(picked);
+    const r = picked ?? pickedResource(resourceId);
+    if (
+      !multiUnitOn &&
+      lines.some((l) => l.key !== lineKey && l.resourceId === resourceId)
+    ) {
+      setError(`Each ${itemLabel.toLowerCase()} can appear only once per ${indentLabel.toLowerCase()}.`);
+      return;
+    }
+    setError('');
+    updateLine(lineKey, { resourceId, unit: r?.unit ?? '' });
   };
 
   const submit = async () => {
@@ -726,25 +727,12 @@ function CreateIndentModal({
             return (
               <View key={line.key} className="flex-row items-start px-3 py-2 gap-2 border-b border-border/60 last:border-b-0">
                 <View className="flex-[2.4] min-w-0">
-                  <Select
+                  <ResourcePickerSelect
                     compact
                     value={line.resourceId || undefined}
-                    onChange={(v) => {
-                      if (!v) return;
-                      if (
-                        !multiUnitOn &&
-                        lines.some((l) => l.key !== line.key && l.resourceId === v)
-                      ) {
-                        setError(`Each ${itemLabel.toLowerCase()} can appear only once per ${indentLabel.toLowerCase()}.`);
-                        return;
-                      }
-                      setError('');
-                      updateLine(line.key, {
-                        resourceId: v,
-                        unit: resourceFor(v)?.unit ?? '',
-                      });
-                    }}
-                    options={optionsFor(line)}
+                    onChange={(v) => v && applyResource(line.key, v)}
+                    onResourcePicked={(r) => applyResource(line.key, r.id, r)}
+                    excludeResourceIds={excludeIdsForLine(line)}
                     placeholder={`${itemLabel} ${idx + 1}`}
                     disabled={saving}
                   />
@@ -805,25 +793,12 @@ function CreateIndentModal({
                     </Pressable>
                   ) : null}
                 </View>
-                <Select
-                  label={itemLabel}
+                <ResourcePickerSelect
+                  title={itemLabel}
                   value={line.resourceId || undefined}
-                  onChange={(v) => {
-                    if (!v) return;
-                    if (
-                      !multiUnitOn &&
-                      lines.some((l) => l.key !== line.key && l.resourceId === v)
-                    ) {
-                      setError(`Each ${itemLabel.toLowerCase()} can appear only once per ${indentLabel.toLowerCase()}.`);
-                      return;
-                    }
-                    setError('');
-                    updateLine(line.key, {
-                      resourceId: v,
-                      unit: resourceFor(v)?.unit ?? '',
-                    });
-                  }}
-                  options={optionsFor(line)}
+                  onChange={(v) => v && applyResource(line.key, v)}
+                  onResourcePicked={(r) => applyResource(line.key, r.id, r)}
+                  excludeResourceIds={excludeIdsForLine(line)}
                   placeholder={`Choose ${itemLabel.toLowerCase()}`}
                   disabled={saving}
                 />
@@ -1459,12 +1434,6 @@ function CreatePOModal({
   const approved = requisitions.filter(indentAvailableForNewPo);
   const vendorsQ = useVendors();
   const vendors = ((vendorsQ.data ?? []) as PartyRow[]).filter((v) => v.isActive);
-  const { data: resourceData } = useResources();
-  const resourcesById = useMemo(() => {
-    const map = new Map<string, Resource>();
-    for (const r of resourceData?.data ?? []) map.set(r.id, r);
-    return map;
-  }, [resourceData?.data]);
   const [requisitionId, setRequisitionId] = useState('');
   const [poNumber, setPoNumber] = useState('');
   const [vendorId, setVendorId] = useState('');
@@ -1480,15 +1449,14 @@ function CreatePOModal({
     const next: Record<string, string> = {};
     target?.lines.forEach((l) => {
       if (!l.resourceId) return;
-      const catalog = resourcesById.get(l.resourceId);
-      const lineUnit = l.unit || catalog?.unit || 'nos';
-      const baseCost = Number(l.resource?.costPrice ?? catalog?.costPrice ?? 0);
-      const wac = Number(l.resource?.avgCost ?? catalog?.avgCost ?? 0);
+      const catalog = l.resource;
+      const lineUnit = l.unit || 'nos';
+      const baseCost = Number(catalog?.costPrice ?? 0);
+      const wac = Number(catalog?.avgCost ?? 0);
       const buy = resolveBuyCost({
         resource: {
-          unit: catalog?.unit || lineUnit,
+          unit: lineUnit,
           costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
-          units: catalog?.units ?? undefined,
         },
         unitName: lineUnit,
       });
@@ -1516,7 +1484,7 @@ function CreatePOModal({
       prefillRatesForIndent(approved.find((r) => r.id === initialRequisitionId));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialRequisitionId, resourcesById]);
+  }, [open, initialRequisitionId]);
   useEffect(() => {
     if (!open) {
       setRequisitionId('');

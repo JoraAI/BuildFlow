@@ -8,7 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView } from 'react-native';
 import { Button, Input, Select, Badge, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
-import { useResources } from '@/services/estimate.queries';
+import { ResourcePickerSelect } from '@/components/inventory/ResourcePickerSelect';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { usePriceList, useUpsertPrice, useDeletePrice, type PriceRow } from '@/services/inventory-gtm.queries';
 
@@ -23,7 +23,6 @@ export function PriceListModal({
   const { data: rows, isLoading } = usePriceList();
   const upsert = useUpsertPrice();
   const remove = useDeletePrice();
-  const { data: resources } = useResources();
   const { data: customers } = useCustomers();
 
   const [resourceId, setResourceId] = useState('');
@@ -97,13 +96,10 @@ export function PriceListModal({
 
             <View className="rounded-xl border border-border bg-surface p-3 gap-2 mb-3">
               <Text className="text-xs font-semibold text-muted uppercase">Add / update a price</Text>
-              <Select
-                label="Item"
+              <ResourcePickerSelect
+                title="Item"
                 value={resourceId || undefined}
                 onChange={(v) => setResourceId(v ?? '')}
-                options={(resources?.data ?? [])
-                  .filter((r: { type: string }) => r.type === 'MATERIAL' || !r.type)
-                  .map((r: { id: string; name: string; unit: string }) => ({ title: `${r.name} (${r.unit})`, value: r.id }))}
                 placeholder="Choose an item"
               />
               <Select

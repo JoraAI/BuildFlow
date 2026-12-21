@@ -5,7 +5,7 @@ import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
-import { useResources } from '@/services/estimate.queries';
+import type { Resource } from '@/services/estimate.queries';
 import {
   useInvoices,
   useInvoice,
@@ -14,7 +14,11 @@ import {
   type InvoiceLineItem,
   type BillLineItem,
 } from '@/services/accounting.queries';
-import { useStockSummary } from '@/services/expansion.queries';
+import { useStockBalancesLite, type StockBalanceLiteRow } from '@/services/expansion.queries';
+import {
+  ResourcePickerSelect,
+  useResourcePickCache,
+} from '@/components/inventory/ResourcePickerSelect';
 import { useSalesOrders, useValidateReturnScan, type DeliveryChallan } from '@/services/sales.queries';
 import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
@@ -27,6 +31,8 @@ import {
   usesEventLightingCopy,
 } from '@buildflow/shared';
 import { useCompany } from '@/services/settings.queries';
+import { apiFetch } from '@/lib/api-client';
+import type { BarcodeItem } from '@/services/warehouse.queries';
 
 function Sheet({
   title,
@@ -229,9 +235,14 @@ function partyOptions(customers: PartyRow[] | undefined) {
 
 function useProjectStockBalances(locationId?: string) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data } = useStockSummary(projectId, locationId);
-  const rows: Array<{ resourceId: string; balance: number }> = data ?? [];
-  return useMemo(() => new Map(rows.map((r) => [r.resourceId, r.balance])), [rows]);
+  const { data } = useStockBalancesLite(projectId, locationId);
+  return useMemo(
+    () =>
+      new Map<string, number>(
+        (data ?? []).map((r: StockBalanceLiteRow) => [r.resourceId, Number(r.balance) || 0]),
+      ),
+    [data],
+  );
 }
 
 export type InvoiceDraftLine = DraftLine;
@@ -253,6 +264,9 @@ export function LineEditor({
   warehouseName,
   buyerRole,
   priceHint,
+  /** Share pick cache with the parent modal for MRP / submit validation. */
+  pickCache: externalPickCache,
+  onResourcePicked: externalRemember,
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;
@@ -264,40 +278,51 @@ export function LineEditor({
   warehouseName?: string;
   buyerRole?: BuyerRole;
   priceHint?: string;
+  pickCache?: Map<string, Resource>;
+  onResourcePicked?: (resource: Resource) => void;
 }) {
   const { isPhone } = useViewport();
   const tableMode = !isPhone;
-  const { data } = useResources();
+  const internalPick = useResourcePickCache();
+  const pickCache = externalPickCache ?? internalPick.cache;
+  const remember = externalRemember ?? internalPick.remember;
   const { data: company } = useCompany();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
-  const resources: CatalogResource[] = Array.isArray(data) ? data : (data?.data ?? []);
   const balances = useProjectStockBalances(locationId);
   // Returns pass qtyCapByResourceId — show document qty only, not warehouse on-hand.
   const returnMode = qtyCapByResourceId != null;
-  // undefined = full catalog; [] = intentionally empty (e.g. invoice has no linked SKUs).
-  const filteredResources =
-    allowedResourceIds === undefined
-      ? resources
-      : resources.filter((r) => allowedResourceIds.includes(r.id));
-  const options = filteredResources.map((r) => {
-    const bal = balances.get(r.id) ?? 0;
+  const resources: CatalogResource[] = useMemo(() => {
+    const list: CatalogResource[] = [];
+    for (const l of lines) {
+      if (!l.resourceId) continue;
+      const r = pickCache.get(l.resourceId);
+      if (r) list.push(r);
+    }
+    return list;
+  }, [lines, pickCache]);
+  const subtitleFor = (r: Resource) => {
+    if (returnMode) {
+      const cap = qtyCapByResourceId?.[r.id];
+      return `On doc ${cap ?? 0} ${r.unit || ''}`.trim();
+    }
+    const bal = balances.get(r.id);
+    return bal != null ? `On hand ${bal} ${r.unit || ''}`.trim() : r.sku ?? undefined;
+  };
+  const metaFor = (r: Resource) => {
     const shown = resolveLineRate(r.id, resources, rateOverrides, buyerRole);
-    const cap = qtyCapByResourceId?.[r.id];
-    const subtitle = returnMode
-      ? `On doc ${cap ?? 0} ${r.unit || ''}`.trim()
-      : `On hand ${bal} ${r.unit || ''}`.trim();
-    return {
-      title: r.name,
-      value: r.id,
-      subtitle,
-      meta: shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined,
-    };
-  });
+    return shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined;
+  };
   const patch = (key: string, field: keyof DraftLine, value: string) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
 
-  const applyItem = (lineKey: string, resourceId: string, unitName?: string) => {
-    const r = resources.find((x) => x.id === resourceId);
+  const applyItem = (
+    lineKey: string,
+    resourceId: string,
+    unitName?: string,
+    picked?: Resource,
+  ) => {
+    if (picked) remember(picked);
+    const r = picked ?? pickCache.get(resourceId);
     const unit = unitName || r?.unit || 'nos';
     const nextRate = resolveLineRate(resourceId, resources, rateOverrides, buyerRole, unit);
     setLines((prev) =>
@@ -414,15 +439,13 @@ export function LineEditor({
             const factor =
               r?.units?.find((u) => u.unitName === l.unit)?.conversionToBase ??
               (l.unit === r?.unit ? 1 : 1);
-            const onHand = l.resourceId ? (balances.get(l.resourceId) ?? 0) : 0;
-            const docCap = l.resourceId && returnMode ? (qtyCapByResourceId?.[l.resourceId] ?? 0) : null;
-            const shownStock = returnMode ? docCap : onHand;
+            const onHand = l.resourceId ? Number(balances.get(l.resourceId) ?? 0) : 0;
+            const docCap =
+              returnMode && l.resourceId ? Number(qtyCapByResourceId?.[l.resourceId] ?? 0) : 0;
+            const shownStock: number = returnMode ? docCap : onHand;
             const qtyNum = Number(l.quantity) || 0;
             const stockNeed = returnMode ? qtyNum : toBaseQty(qtyNum, Number(factor) || 1);
-            const isOver =
-              Boolean(l.resourceId) &&
-              shownStock != null &&
-              stockNeed > shownStock + 1e-9;
+            const isOver = Boolean(l.resourceId) && stockNeed > shownStock + 1e-9;
             const baseHint =
               !returnMode && multiUnitOn && l.resourceId && qtyNum > 0 && Number(factor) !== 1
                 ? `Stock will move ${toBaseQty(qtyNum, Number(factor) || 1)} ${r?.unit || 'base'}`
@@ -431,13 +454,15 @@ export function LineEditor({
               <View key={l.key} className="border-b border-border/60 last:border-b-0">
                 <View className="flex-row items-start px-3 py-2 gap-2">
                   <View className="flex-[2.2] min-w-0">
-                    <Select
+                    <ResourcePickerSelect
                       compact
                       value={l.resourceId || undefined}
-                      options={options}
+                      allowedResourceIds={allowedResourceIds}
+                      subtitleFor={subtitleFor}
+                      metaFor={metaFor}
+                      onResourcePicked={(r) => remember(r)}
                       onChange={(v) => v && applyItem(l.key, v)}
                       placeholder={`Item ${idx + 1}`}
-                      searchPlaceholder="Search items"
                     />
                   </View>
                   {multiUnitOn && !returnMode ? (
@@ -526,24 +551,23 @@ export function LineEditor({
             const showUnitPicker = multiUnitOn && !returnMode && unitOpts.length > 1;
             const factor =
               r?.units?.find((u) => u.unitName === l.unit)?.conversionToBase ?? 1;
-            const onHand = l.resourceId ? (balances.get(l.resourceId) ?? 0) : 0;
-            const docCap = l.resourceId && returnMode ? (qtyCapByResourceId?.[l.resourceId] ?? 0) : null;
-            const shownStock = returnMode ? docCap : onHand;
+            const onHand = l.resourceId ? Number(balances.get(l.resourceId) ?? 0) : 0;
+            const docCap =
+              returnMode && l.resourceId ? Number(qtyCapByResourceId?.[l.resourceId] ?? 0) : 0;
+            const shownStock: number = returnMode ? docCap : onHand;
             const qtyNum = Number(l.quantity) || 0;
             const stockNeed = returnMode ? qtyNum : toBaseQty(qtyNum, Number(factor) || 1);
-            const isOver =
-              Boolean(l.resourceId) &&
-              shownStock != null &&
-              stockNeed > shownStock + 1e-9;
+            const isOver = Boolean(l.resourceId) && stockNeed > shownStock + 1e-9;
             return (
               <View key={l.key} className="bg-surface rounded-xl border border-border p-3">
-                <Select
-                  label={`Item ${idx + 1}`}
+                <ResourcePickerSelect
                   value={l.resourceId || undefined}
-                  options={options}
+                  allowedResourceIds={allowedResourceIds}
+                  subtitleFor={subtitleFor}
+                  metaFor={metaFor}
+                  onResourcePicked={(r) => remember(r)}
                   onChange={(v) => v && applyItem(l.key, v)}
                   placeholder="Select item"
-                  searchPlaceholder="Search items"
                 />
                 {showUnitPicker ? (
                   <View className="mt-2">
@@ -630,10 +654,7 @@ export function NewSalesOrderModal({
   const { data: customersRaw } = useCustomers();
   const customers = asParties(customersRaw);
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
-  const resources: CatalogResource[] = Array.isArray(resourceData)
-    ? resourceData
-    : (resourceData?.data ?? []);
+  const { remember: rememberResource, get: pickedResource, cache: pickCache } = useResourcePickCache();
   const [customerId, setCustomerId] = useState('');
   const [locationId, setLocationId] = useState('');
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): effective-rate prefill.
@@ -679,7 +700,7 @@ export function NewSalesOrderModal({
       return;
     }
     for (const l of goodLines) {
-      const r = resources.find((x) => x.id === l.resourceId);
+      const r = pickedResource(l.resourceId) as CatalogResource | undefined;
       const mrpProblem = lineMrpIssue(r, l.unit || r?.unit || '', Number(l.rate) || 0);
       if (mrpProblem) {
         setError(mrpProblem);
@@ -768,6 +789,8 @@ export function NewSalesOrderModal({
         locationId={locationId}
         warehouseName={selectedWarehouse?.name}
         buyerRole={buyerRole}
+        pickCache={pickCache}
+        onResourcePicked={rememberResource}
         priceHint={
           buyerRole === 'DISTRIBUTOR'
             ? `Selling ₹ is the distributor price for ${selectedParty?.name ?? 'this party'}.`
@@ -905,9 +928,9 @@ export function NewChallanModal({
             .filter((l) => remainingFor(l) > 0)
             .map((l) => {
               const rem = remainingFor(l);
-              const onHandInWh = l.resourceId ? (balances.get(l.resourceId) ?? 0) : 0;
+              const onHandInWh = l.resourceId ? Number(balances.get(l.resourceId) ?? 0) : 0;
               const requested = qtyByLine[l.id] !== undefined ? Number(qtyByLine[l.id]) : rem;
-              const isInsufficient = l.resourceId && requested > onHandInWh;
+              const isInsufficient = Boolean(l.resourceId) && requested > onHandInWh;
 
               return (
                 <View key={l.id} className="mb-2 pb-2 border-b border-border/40">
@@ -981,10 +1004,7 @@ export function NewQuoteModal({
   const { data: customersRaw } = useCustomers();
   const customers = asParties(customersRaw);
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
-  const resources: CatalogResource[] = Array.isArray(resourceData)
-    ? resourceData
-    : (resourceData?.data ?? []);
+  const { remember: rememberResource, get: pickedResource, cache: pickCache } = useResourcePickCache();
   const user = useAuthStore((s) => s.user);
   const eventLightingCopy = usesEventLightingCopy(user?.inventoryProfile, user?.inventoryVertical);
   const [customerId, setCustomerId] = useState('');
@@ -1034,7 +1054,7 @@ export function NewQuoteModal({
       return;
     }
     for (const l of goodLines) {
-      const r = resources.find((x) => x.id === l.resourceId);
+      const r = pickedResource(l.resourceId) as CatalogResource | undefined;
       const mrpProblem = lineMrpIssue(r, l.unit || r?.unit || '', Number(l.rate) || 0);
       if (mrpProblem) {
         setError(mrpProblem);
@@ -1147,6 +1167,8 @@ export function NewQuoteModal({
         locationId={locationId}
         warehouseName={selectedWarehouse?.name}
         buyerRole={buyerRole}
+        pickCache={pickCache}
+        onResourcePicked={rememberResource}
         priceHint={
           buyerRole === 'DISTRIBUTOR'
             ? `Selling ₹ is the distributor price for ${selectedParty?.name ?? 'this party'}.`
@@ -1264,9 +1286,6 @@ export function ChallanReturnModal({
 }) {
   const { isPhone } = useViewport();
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
-  const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null }> =
-    Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
   const [locationId, setLocationId] = useState('');
   const [reason, setReason] = useState('Unconsumed site buffer return');
@@ -1298,21 +1317,19 @@ export function ChallanReturnModal({
     }
   }, [open, challan]);
 
-  const handleBarcodeScan = (code: string) => {
-    const trimmed = code.trim().toLowerCase();
+  const handleBarcodeScan = async (code: string) => {
+    const trimmed = code.trim();
     if (!trimmed || !challan) return;
     setError('');
     setScanToast('');
 
-    const catalogMatch = resources.find(
-      (r) =>
-        r.barcode?.toLowerCase() === trimmed ||
-        r.sku?.toLowerCase() === trimmed ||
-        r.name.toLowerCase().includes(trimmed),
-    );
-
-    if (!catalogMatch) {
-      setError(`No item found matching "${code.trim()}".`);
+    let catalogMatch: BarcodeItem;
+    try {
+      catalogMatch = await apiFetch<BarcodeItem>(
+        `/inventory/items/by-barcode/${encodeURIComponent(trimmed)}`,
+      );
+    } catch {
+      setError(`No item found matching "${trimmed}".`);
       return;
     }
 
@@ -1568,9 +1585,7 @@ export function SalesReturnModal({
   }) => Promise<void>;
 }) {
   const { data: invoices } = useInvoices(projectId);
-  const { data: resourceData } = useResources();
-  const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null }> =
-    Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
+  const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
 
   const [invoiceId, setInvoiceId] = useState('');
   const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
@@ -1779,7 +1794,10 @@ export function SalesReturnModal({
       }
       const cap = qtyCapByResourceId[l.resourceId];
       if (cap != null && Number(l.quantity) > cap + 1e-9) {
-        const name = resources.find((r) => r.id === l.resourceId)?.name ?? 'Item';
+        const name =
+          invoiceLines.find((il) => il.resourceId === l.resourceId)?.description ??
+          pickCache.get(l.resourceId)?.name ??
+          'Item';
         setError(`Return qty for "${name}" cannot exceed invoiced ${cap} ${l.unit || ''}.`.trim());
         return;
       }
@@ -1896,6 +1914,8 @@ export function SalesReturnModal({
         showKind
         allowedResourceIds={invoiceId ? invoiceResourceIds : undefined}
         qtyCapByResourceId={invoiceId ? qtyCapByResourceId : undefined}
+        pickCache={pickCache}
+        onResourcePicked={rememberResource}
         priceHint={
           invoiceId
             ? 'Only items from this invoice. Qty cannot exceed invoiced quantity.'
@@ -1948,9 +1968,7 @@ export function PurchaseReturnModal({
   }) => Promise<void>;
 }) {
   const { data: bills } = useBills(projectId);
-  const { data: resourceData } = useResources();
-  const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null; rate?: number | string | null; gstRate?: number | string | null }> =
-    Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
+  const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
 
   const [billId, setBillId] = useState('');
   const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
@@ -2031,8 +2049,8 @@ export function PurchaseReturnModal({
     );
   }, [billId, billDetail?.id]);
 
-  const handleBarcodeScan = (code: string) => {
-    const trimmed = code.trim().toLowerCase();
+  const handleBarcodeScan = async (code: string) => {
+    const trimmed = code.trim();
     if (!trimmed) return;
     setError('');
     setScanToast('');
@@ -2042,15 +2060,13 @@ export function PurchaseReturnModal({
       return;
     }
 
-    const match = resources.find(
-      (r) =>
-        r.barcode?.toLowerCase() === trimmed ||
-        r.sku?.toLowerCase() === trimmed ||
-        r.name.toLowerCase().includes(trimmed),
-    );
-
-    if (!match) {
-      setError(`No catalog item found matching "${code.trim()}".`);
+    let match: BarcodeItem;
+    try {
+      match = await apiFetch<BarcodeItem>(
+        `/inventory/items/by-barcode/${encodeURIComponent(trimmed)}`,
+      );
+    } catch {
+      setError(`No catalog item found matching "${trimmed}".`);
       return;
     }
 
@@ -2118,7 +2134,10 @@ export function PurchaseReturnModal({
       }
       const cap = qtyCapByResourceId[l.resourceId];
       if (cap != null && Number(l.quantity) > cap + 1e-9) {
-        const name = resources.find((r) => r.id === l.resourceId)?.name ?? 'Item';
+        const name =
+          billLines.find((bl) => bl.resourceId === l.resourceId)?.description ??
+          pickCache.get(l.resourceId)?.name ??
+          'Item';
         setError(`Return qty for "${name}" cannot exceed billed ${cap} ${l.unit || ''}.`.trim());
         return;
       }
@@ -2232,6 +2251,8 @@ export function PurchaseReturnModal({
         setLines={setLines}
         allowedResourceIds={billId ? billResourceIds : undefined}
         qtyCapByResourceId={billId ? qtyCapByResourceId : undefined}
+        pickCache={pickCache}
+        onResourcePicked={rememberResource}
         priceHint={
           billId
             ? 'Only items from this bill. Qty cannot exceed billed quantity.'

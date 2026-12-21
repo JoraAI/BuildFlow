@@ -13,7 +13,9 @@ import type { AdjustStockInput, OpeningStockLine } from '@/services/expansion.qu
 import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
 import { useCompany } from '@/services/settings.queries';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import { apiFetch } from '@/lib/api-client';
+import type { Resource } from '@/services/estimate.queries';
+import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): compact numeric/text cell
@@ -337,13 +339,8 @@ export function MultiIssueStockModal({
   const tableMode = isTablet || isDesktop;
   const { data: customers } = useCustomers();
   const { data: company } = useCompany();
-  const { data: resourceData } = useResources();
+  const { remember, get: pickedResource } = useResourcePickCache();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
-  const resourcesById = useMemo(() => {
-    const map = new Map<string, Resource>();
-    for (const r of resourceData?.data ?? []) map.set(r.id, r);
-    return map;
-  }, [resourceData?.data]);
 
   type DraftIssueLine = {
     key: string;
@@ -376,7 +373,13 @@ export function MultiIssueStockModal({
   const buyerRole =
     selectedParty?.buyerRole === 'DISTRIBUTOR' ? ('DISTRIBUTOR' as const) : ('CUSTOMER' as const);
 
-  const catalogFor = (resourceId: string) => resourcesById.get(resourceId);
+  const catalogFor = (resourceId: string) => pickedResource(resourceId);
+  const hydrateResource = async (resourceId: string) => {
+    if (pickedResource(resourceId)) return pickedResource(resourceId);
+    const full = await apiFetch<Resource>(`/resources/${resourceId}`);
+    remember(full);
+    return full;
+  };
   const unitOptionsFor = (resourceId: string) => {
     const r = catalogFor(resourceId);
     const row = rows.find((x) => x.resourceId === resourceId);
@@ -431,6 +434,7 @@ export function MultiIssueStockModal({
   useEffect(() => {
     if (!open) return;
     if (initialResourceId) {
+      void hydrateResource(initialResourceId);
       const row = rows.find((r) => r.resourceId === initialResourceId);
       const unit = row?.unit || catalogFor(initialResourceId)?.unit || '';
       setLines([
@@ -502,12 +506,14 @@ export function MultiIssueStockModal({
       setError(`Each ${itemLower} can be issued only once.`);
       return;
     }
-    const unit = catalogFor(resourceId)?.unit || rowFor(resourceId)?.unit || '';
-    setError(null);
-    updateLine(lineKey, {
-      resourceId,
-      unit,
-      unitPrice: resolvePrice(resourceId, unit),
+    void hydrateResource(resourceId).then((r) => {
+      const unit = r?.unit || rowFor(resourceId)?.unit || '';
+      setError(null);
+      updateLine(lineKey, {
+        resourceId,
+        unit,
+        unitPrice: resolvePrice(resourceId, unit),
+      });
     });
   };
 
