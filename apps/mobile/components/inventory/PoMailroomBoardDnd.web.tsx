@@ -64,21 +64,8 @@ type FlatDrag =
   | { kind: 'po'; card: MailroomPoCard; id: string }
   | { kind: 'line'; card: MailroomPoCard; line: MailroomPoCard['lines'][number]; id: string };
 
-function buildColumnDraggables(
-  cards: MailroomPoCard[],
-  expandedIds: Set<string>,
-  columnId: MailroomColumnId,
-): FlatDrag[] {
-  const items: FlatDrag[] = [];
-  for (const card of cards) {
-    items.push({ kind: 'po', card, id: poDraggableId(card.salesOrderId) });
-    if (columnId !== 'to_be_dispatched') continue;
-    for (const line of card.lines) {
-      if (line.mailroomLane !== 'OPEN') continue;
-      items.push({ kind: 'line', card, line, id: lineDraggableId(line.salesOrderLineId) });
-    }
-  }
-  return items;
+function buildColumnDraggables(cards: MailroomPoCard[]): FlatDrag[] {
+  return cards.map((card) => ({ kind: 'po', card, id: poDraggableId(card.salesOrderId) }));
 }
 
 function droppableBodyStyle(stackedLayout: boolean): React.CSSProperties {
@@ -385,6 +372,7 @@ export function PoMailroomBoardWebDnD({
   emptyQueue,
   layout,
   onRefresh,
+  visibleColumns,
 }: {
   board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'>;
   needsReview: MailroomBoard['needsReview'];
@@ -393,6 +381,7 @@ export function PoMailroomBoardWebDnD({
   emptyQueue: React.ReactNode;
   layout: 'row' | 'column';
   onRefresh?: () => void;
+  visibleColumns: typeof MAILROOM_COLUMNS;
 }) {
   const row = layout === 'row';
   const stackedLayout = !row;
@@ -418,15 +407,11 @@ export function PoMailroomBoardWebDnD({
 
   const columnDraggables = useMemo(() => {
     const map = {} as Record<MailroomColumnId, FlatDrag[]>;
-    for (const col of MAILROOM_COLUMNS) {
-      map[col.column] = buildColumnDraggables(
-        cardsForColumn(col.column, board),
-        expandedIds,
-        col.column,
-      );
+    for (const col of visibleColumns) {
+      map[col.column] = buildColumnDraggables(cardsForColumn(col.column, board));
     }
     return map;
-  }, [board, expandedIds]);
+  }, [board, visibleColumns]);
 
   const [boardDragging, setBoardDragging] = useState(false);
   useMailroomDndBodyElevate(boardDragging);
@@ -470,7 +455,7 @@ export function PoMailroomBoardWebDnD({
             style={{ maxHeight: '100%' }}
           >
             <View className="flex-row gap-3 items-start">
-              {MAILROOM_COLUMNS.map((col) =>
+              {visibleColumns.map((col) =>
                 col.column === 'po' ? (
                   <IncomingColumn
                     key={col.column}
@@ -505,7 +490,7 @@ export function PoMailroomBoardWebDnD({
           </ScrollView>
         ) : (
           <View className="flex-col gap-3 pb-6">
-            {MAILROOM_COLUMNS.map((col) =>
+            {visibleColumns.map((col) =>
               col.column === 'po' ? (
                 <IncomingColumn
                   key={col.column}
