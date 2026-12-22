@@ -145,7 +145,7 @@ export function PoMailroomBoard() {
     lineIds: string[];
   } | null>(null);
   const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
-  const [mobileDrag, setMobileDrag] = useState<{ sourceColumn: MailroomColumnId; card: MailroomPoCard; line: MailroomBoardLine | null; x: number; y: number } | null>(null);\n  const [nativeMove, setNativeMove] = useState<{
+  const [mobileDrag, setMobileDrag] = useState<{ sourceColumn: MailroomColumnId; card: MailroomPoCard; line: MailroomBoardLine | null; x: number; y: number } | null>(null);\n  const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(null);\n  const [nativeMove, setNativeMove] = useState<{
     sourceColumn: MailroomColumnId;
     card: MailroomPoCard;
     line: MailroomBoardLine | null;
@@ -682,6 +682,13 @@ export function PoMailroomBoard() {
                 key={row.id}
                 row={row}
                 onOpenReview={() => openIncomingReview(row.id)}
+                onMobileDragStart={(x, y) => setMobileIncomingDrag({ id: row.id, x, y })}
+                onMobileDragMove={(x, y) => setMobileIncomingDrag((current) => current ? { ...current, x, y } : current)}
+                onMobileDragEnd={(x, y, dragged) => {
+                  const shouldOpen = dragged && y >= Dimensions.get('window').height - 245;
+                  setMobileIncomingDrag(null);
+                  if (shouldOpen) openIncomingReview(row.id);
+                }}
               />
             ))
           )}
@@ -1063,6 +1070,16 @@ export function PoMailroomBoard() {
       {isDesktop ? (
         <View className="shrink-0 pt-2 pb-1">
           <DashboardSummary summary={summary} />
+        </View>
+      ) : null}
+
+      {isPhone && mobileIncomingDrag ? (
+        <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 z-50 h-[190px] bg-slate-950/10 items-center justify-end pb-7">
+          <View className="w-[76px] h-[76px] rounded-full border-2 border-sky-500 bg-white items-center justify-center" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 14, elevation: 9 }}>
+            <View className="absolute w-[66px] h-[66px] rounded-full border border-sky-400 opacity-40" />
+            <Ionicons name="clipboard-outline" size={31} color="#0284c7" />
+          </View>
+          <Text className="text-xs font-bold text-slate-900 mt-2">To Be Dispatched</Text>
         </View>
       ) : null}
 
