@@ -548,6 +548,48 @@ export async function getMailroomBoard(
   };
 }
 
+
+function csvCell(value: unknown): string {
+  const text = value == null ? '' : String(value);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+/** Export the same filtered board data shown in the UI, optionally scoped to one stage. */
+export async function exportMailroomBoardCsv(
+  companyId: string,
+  userId: string,
+  role: string,
+  filters?: MailroomBoardFilterInput,
+): Promise<string> {
+  const board = await getMailroomBoard(companyId, userId, role, filters);
+  const rows: unknown[][] = [[
+    'Section', 'PO Number', 'Sales Order', 'Customer', 'Received At',
+    'Item', 'Ordered Qty', 'Dispatched Qty', 'Outstanding Qty', 'Unit',
+    'PO Unit Price', 'Ship By', 'Partial Reason', 'Partial Note',
+  ]];
+
+  const appendCards = (section: string, cards: BoardCard[]) => {
+    for (const card of cards) {
+      for (const line of card.lines) {
+        rows.push([
+          section, card.externalPoNumber ?? '', card.soNumber, card.customerName,
+          card.receivedAt, line.itemName, line.orderedQty, line.deliveredQty,
+          line.remainingQty, line.unit, '', line.shipBy,
+          line.partialHold?.reasonCategory ?? '', line.partialHold?.explanation ?? '',
+        ]);
+      }
+    }
+  };
+  appendCards('To be Dispatched', board.openPos);
+  appendCards('Packing', board.yetToDispatch);
+  appendCards('Partial Dispatched', board.partialDispatched);
+  appendCards('Dispatched', board.dispatched);
+  for (const row of board.needsReview) {
+    rows.push(['PO', row.externalPoNumber ?? '', '', row.customerName ?? '', row.receivedAt, (row.itemPreview ?? []).join('; '), row.lineCount ?? '', '', '', '', '', '', '', '']);
+  }
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
+
 export async function patchMailroomLane(
   companyId: string,
   userId: string,
