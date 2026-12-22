@@ -49,7 +49,6 @@ export async function applyDispatchStockOut(
         where: {
           id: line.salesOrderLineId,
           quantity: { gte: lineQty },
-          deliveredQty: { lte: Number.MAX_SAFE_INTEGER },
         },
         data: { deliveredQty: { increment: lineQty } },
       });
