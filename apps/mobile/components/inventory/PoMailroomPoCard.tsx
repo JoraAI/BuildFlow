@@ -207,7 +207,7 @@ export function PoMailroomPoCardHeader({
           </View>
         </View>
         {!expanded ? (
-          <Text className="text-[10px] text-muted mt-1.5">{Platform.OS === 'web' ? 'Expand items · drag ≡ to move stage' : 'Expand items · swipe the move grip or tap to choose a destination'}</Text>
+          <Text className="text-[10px] text-muted mt-1.5">{Platform.OS === 'web' ? 'Expand items · drag ≡ to move stage' : 'Expand items · hold the move grip, then drop on a pulsing destination'}</Text>
         ) : null}
       </Pressable>
     </View>
