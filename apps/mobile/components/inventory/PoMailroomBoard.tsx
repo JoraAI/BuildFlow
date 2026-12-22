@@ -920,6 +920,7 @@ export function PoMailroomBoard() {
         onBoardFlowChange={(next) =>
           boardLayout.setBoardFlow(next, next === 'free' && isPhone ? 'vertical' : 'auto')
         }
+        showLayoutToggle={!isPhone}
       />
       {isPhone ? (
         <View className="mb-2 rounded-2xl border border-border bg-card px-2 py-2">
