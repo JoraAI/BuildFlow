@@ -37,6 +37,14 @@ import {
   type MailroomBoardFlow,
 } from '@/components/inventory/mailroom-board-layout';
 import { MailroomColumnReorderShell } from '@/components/inventory/mailroom-column-reorder-shell.web';
+import { MailroomFreeBoardCanvas } from '@/components/inventory/MailroomFreeBoardCanvas';
+import {
+  defaultColumnPositionsForOrder,
+  mailroomColumnCanvasHeightEstimate,
+  mailroomColumnWidthForViewport,
+  type MailroomColumnPosition,
+} from '@/components/inventory/mailroom-board-layout';
+import { useViewport } from '@/hooks/useViewport';
 
 const MAILROOM_DND_BODY_CLASS = 'buildflow-mailroom-dnd-active';
 
@@ -590,6 +598,8 @@ export function PoMailroomBoardWebDnD({
   gridTemplateColumns,
   boardLayoutColumns,
   boardFlow = 'horizontal',
+  columnPositions,
+  onColumnPositionChange,
   onColumnReorder,
   onOpenColumnReorder,
   onToggleExpandedWidth,
@@ -610,6 +620,8 @@ export function PoMailroomBoardWebDnD({
   gridTemplateColumns?: string;
   boardLayoutColumns: MailroomBoardLayoutPrefs['columns'];
   boardFlow?: MailroomBoardFlow;
+  columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
+  onColumnPositionChange?: (columnId: MailroomColumnId, x: number, y: number) => void;
   onColumnReorder: (draggedId: MailroomColumnId, targetColumnId: MailroomColumnId) => void;
   onOpenColumnReorder?: (columnId: MailroomColumnId) => void;
   onToggleExpandedWidth: (columnId: MailroomColumnId) => void;
@@ -621,7 +633,20 @@ export function PoMailroomBoardWebDnD({
 }) {
   const row = layout === 'row';
   const gripOnly = layout === 'single';
-  const bodyLoose = layout === 'column' && boardFlow !== 'vertical';
+  const { width: viewportWidth, isPhone: viewportPhone } = useViewport();
+  const bodyLoose = layout === 'column' && boardFlow !== 'vertical' && boardFlow !== 'free';
+  const freeCanvas = boardFlow === 'free';
+  const columnWidthOnBoard = useCallback(
+    (id: MailroomColumnId) =>
+      mailroomColumnWidthForViewport(id, boardLayoutColumns, viewportWidth, viewportPhone),
+    [boardLayoutColumns, viewportWidth, viewportPhone],
+  );
+
+  const resolvedCanvasPositions = useMemo(() => {
+    const order = visibleColumns.map((c) => c.column);
+    const seed = defaultColumnPositionsForOrder(order, boardLayoutColumns, 'horizontal');
+    return { ...seed, ...columnPositions };
+  }, [visibleColumns, boardLayoutColumns, columnPositions]);
   const hasConfirmedPo =
     board.openPos.length > 0 ||
     board.yetToDispatch.length > 0 ||
@@ -708,6 +733,10 @@ export function PoMailroomBoardWebDnD({
         />
       );
 
+    if (freeCanvas) {
+      return <React.Fragment key={col.column}>{inner}</React.Fragment>;
+    }
+
     return (
       <MailroomColumnReorderShell
         key={col.column}
@@ -721,6 +750,12 @@ export function PoMailroomBoardWebDnD({
   };
 
   const columnNodes = visibleColumns.map((col, i) => renderColumn(col, i));
+
+  const freeCanvasChildrenById = freeCanvas
+    ? (Object.fromEntries(
+        visibleColumns.map((col, i) => [col.column, renderColumn(col, i)]),
+      ) as Record<MailroomColumnId, React.ReactNode>)
+    : null;
 
   return (
     <DragDropContext onDragStart={() => setBoardDragging(true)} onDragEnd={handleDragEnd}>
@@ -739,7 +774,18 @@ export function PoMailroomBoardWebDnD({
 
         {!hasConfirmedPo && needsReview.length === 0 ? emptyQueue : null}
 
-        {row && gridTemplateColumns ? (
+        {freeCanvas && onColumnPositionChange && freeCanvasChildrenById ? (
+          <View className="w-full min-h-[280px] flex-1">
+            <MailroomFreeBoardCanvas
+              columnIds={visibleColumns.map((c) => c.column)}
+              positions={resolvedCanvasPositions}
+              widthForColumn={columnWidthOnBoard}
+              heightEstimateForColumn={(id) => mailroomColumnCanvasHeightEstimate(id, boardLayoutColumns)}
+              onPositionCommit={onColumnPositionChange}
+              childrenByColumnId={freeCanvasChildrenById}
+            />
+          </View>
+        ) : row && gridTemplateColumns ? (
           <div
             className="w-full min-w-0 flex-1"
             style={{

@@ -10,15 +10,21 @@ export type MailroomColumnLayoutPrefs = {
   bodyHeightPx?: number;
 };
 
-export type MailroomBoardFlow = 'horizontal' | 'vertical';
+export type MailroomBoardFlow = 'horizontal' | 'vertical' | 'free';
+
+export type MailroomColumnPosition = { x: number; y: number };
 
 export type MailroomBoardLayoutPrefs = {
   version: 1;
   columnOrder: MailroomColumnId[];
   columns: Partial<Record<MailroomColumnId, MailroomColumnLayoutPrefs>>;
-  /** Horizontal = side-by-side lanes; vertical = stacked sections (move below/above). */
+  /** Horizontal / vertical flow, or free x/y canvas (web). */
   boardFlow?: MailroomBoardFlow;
+  columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
 };
+
+export const MAILROOM_CANVAS_GAP_PX = 16;
+export const MAILROOM_CANVAS_HEADER_CHROME_PX = 88;
 
 export const MAILROOM_COLUMN_DRAG_MIME = 'application/x-mailroom-column';
 
@@ -90,8 +96,41 @@ export function normalizeMailroomBoardLayout(
     }
   }
   const boardFlow: MailroomBoardFlow =
-    o.boardFlow === 'vertical' ? 'vertical' : 'horizontal';
-  return { version: 1, columnOrder, columns, boardFlow };
+    o.boardFlow === 'vertical' || o.boardFlow === 'free' ? o.boardFlow : 'horizontal';
+
+  const columnPositions: MailroomBoardLayoutPrefs['columnPositions'] = {};
+  if (o.columnPositions && typeof o.columnPositions === 'object') {
+    for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
+      const p = (o.columnPositions as Record<string, MailroomColumnPosition>)[id];
+      if (!p || typeof p !== 'object') continue;
+      if (typeof p.x !== 'number' || typeof p.y !== 'number') continue;
+      columnPositions[id] = {
+        x: Math.max(0, Math.round(p.x)),
+        y: Math.max(0, Math.round(p.y)),
+      };
+    }
+  }
+
+  return {
+    version: 1,
+    columnOrder,
+    columns,
+    boardFlow,
+    ...(Object.keys(columnPositions).length > 0 ? { columnPositions } : {}),
+  };
+}
+
+/** Cap lane width on narrow viewports so the board stays scrollable and readable. */
+export function mailroomColumnWidthForViewport(
+  columnId: MailroomColumnId,
+  columns: MailroomBoardLayoutPrefs['columns'],
+  viewportWidth: number,
+  narrow = false,
+): number {
+  const pref = mailroomColumnWidthPx(columnId, columns);
+  if (!narrow) return pref;
+  const max = Math.max(MAILROOM_COLUMN_MIN_PX, Math.round(viewportWidth) - 24);
+  return Math.min(pref, max);
 }
 
 export function mailroomColumnWidthPx(
@@ -115,6 +154,36 @@ export function mailroomColumnBodyHeightPx(
 }
 
 /** Grid track size: fixed px when user set width, else flexible minmax. */
+export function mailroomColumnCanvasHeightEstimate(
+  columnId: MailroomColumnId,
+  columns: MailroomBoardLayoutPrefs['columns'],
+): number {
+  return MAILROOM_CANVAS_HEADER_CHROME_PX + mailroomColumnBodyHeightPx(columnId, columns) + 28;
+}
+
+/** Seed canvas coords from current lane order (row or stack). */
+export function defaultColumnPositionsForOrder(
+  order: MailroomColumnId[],
+  columns: MailroomBoardLayoutPrefs['columns'],
+  fromFlow: MailroomBoardFlow = 'horizontal',
+): Partial<Record<MailroomColumnId, MailroomColumnPosition>> {
+  const out: Partial<Record<MailroomColumnId, MailroomColumnPosition>> = {};
+  if (fromFlow === 'vertical') {
+    let y = 0;
+    for (const id of order) {
+      out[id] = { x: 0, y };
+      y += mailroomColumnCanvasHeightEstimate(id, columns) + MAILROOM_CANVAS_GAP_PX;
+    }
+    return out;
+  }
+  let x = 0;
+  for (const id of order) {
+    out[id] = { x, y: 0 };
+    x += mailroomColumnWidthPx(id, columns) + MAILROOM_CANVAS_GAP_PX;
+  }
+  return out;
+}
+
 export function gridTemplateForColumns(
   order: MailroomColumnId[],
   columns: MailroomBoardLayoutPrefs['columns'],

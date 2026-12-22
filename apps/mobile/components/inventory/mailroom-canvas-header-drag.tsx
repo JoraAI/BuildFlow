@@ -1,0 +1,2 @@
+export type { MailroomCanvasHeaderBindings } from '@/components/inventory/mailroom-canvas-drag-context';
+export { useMailroomCanvasHeaderDrag } from '@/components/inventory/mailroom-canvas-drag-context';

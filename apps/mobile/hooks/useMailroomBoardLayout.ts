@@ -9,6 +9,7 @@ import {
   type MailroomBoardLayoutPrefs,
   type MailroomColumnDisplayMode,
   type MailroomBoardFlow,
+  defaultColumnPositionsForOrder,
   MAILROOM_COLUMN_BODY_MIN_PX,
   MAILROOM_COLUMN_BODY_MAX_PX,
 } from '@/components/inventory/mailroom-board-layout';
@@ -126,8 +127,38 @@ export function useMailroomBoardLayout() {
   );
 
   const setBoardFlow = useCallback(
-    (boardFlow: MailroomBoardFlow) => {
-      persist({ ...layout, boardFlow });
+    (boardFlow: MailroomBoardFlow, seedStack: 'vertical' | 'horizontal' | 'auto' = 'auto') => {
+      const prevFlow = layout.boardFlow ?? 'horizontal';
+      let columnPositions = layout.columnPositions;
+      if (boardFlow === 'free') {
+        const stackFrom =
+          seedStack === 'auto'
+            ? prevFlow === 'vertical'
+              ? 'vertical'
+              : 'horizontal'
+            : seedStack;
+        const seeded = defaultColumnPositionsForOrder(
+          layout.columnOrder,
+          layout.columns,
+          stackFrom,
+        );
+        columnPositions = { ...seeded, ...columnPositions };
+      }
+      persist({ ...layout, boardFlow, columnPositions });
+    },
+    [layout, persist],
+  );
+
+  const setColumnPosition = useCallback(
+    (columnId: MailroomColumnId, x: number, y: number) => {
+      const columnPositions: MailroomBoardLayoutPrefs['columnPositions'] = {
+        ...layout.columnPositions,
+        [columnId]: {
+          x: Math.max(0, Math.round(x)),
+          y: Math.max(0, Math.round(y)),
+        },
+      };
+      persist({ ...layout, boardFlow: 'free', columnPositions });
     },
     [layout, persist],
   );
@@ -140,12 +171,14 @@ export function useMailroomBoardLayout() {
     ready,
     layout,
     boardFlow: layout.boardFlow ?? 'horizontal',
+    columnPositions: layout.columnPositions,
     orderedColumnIds,
     reorderColumn,
     setColumnMode,
     setColumnWidth,
     setColumnBodyHeight,
     setBoardFlow,
+    setColumnPosition,
     resetLayout,
     defaultOrder: DEFAULT_MAILROOM_COLUMN_ORDER,
   };

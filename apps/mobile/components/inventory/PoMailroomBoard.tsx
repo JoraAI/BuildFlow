@@ -63,10 +63,14 @@ import { confirmThenRun } from '@/utils/confirm';
 import { useMailroomBoardLayout } from '@/hooks/useMailroomBoardLayout';
 import {
   gridTemplateForColumns,
+  defaultColumnPositionsForOrder,
   mailroomColumnWidthPx,
+  mailroomColumnWidthForViewport,
   mailroomColumnBodyHeightPx,
+  mailroomColumnCanvasHeightEstimate,
   MAILROOM_COLUMN_EXPANDED_PX,
 } from '@/components/inventory/mailroom-board-layout';
+import { MailroomFreeBoardCanvas } from '@/components/inventory/MailroomFreeBoardCanvas';
 import { MailroomColumnBodyResizeHandle } from '@/components/inventory/MailroomColumnBodyResizeHandle';
 import { countVisibleMailroomCards } from '@/components/inventory/mailroom-board-client-filters';
 import {
@@ -114,7 +118,7 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
 
 export function PoMailroomBoard() {
   const router = useRouter();
-  const { isPhone, isDesktop } = useViewport();
+  const { isPhone, isDesktop, width: viewportWidth } = useViewport();
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(
     DEFAULT_MAILROOM_BOARD_FILTERS,
   );
@@ -181,12 +185,15 @@ export function PoMailroomBoard() {
     if (boardFilters.stage !== 'all') {
       cols = cols.filter((c) => c.column === boardFilters.stage);
     }
-  if (isPhone || (!isDesktop && Platform.OS !== 'web')) {
+    if ((boardLayout.boardFlow ?? 'horizontal') === 'free') {
+      return cols;
+    }
+    if (isPhone || (!isDesktop && Platform.OS !== 'web')) {
       const active = cols.find((c) => c.column === mobileStage) ?? cols[0];
       return active ? [active] : cols.slice(0, 1);
     }
     return cols;
-  }, [orderedColumnMetas, boardFilters.stage, isPhone, isDesktop, mobileStage]);
+  }, [orderedColumnMetas, boardFilters.stage, boardLayout.boardFlow, isPhone, isDesktop, mobileStage]);
 
   const filteredPoCardCount = useMemo(() => {
     return countVisibleMailroomCards(
@@ -472,9 +479,15 @@ export function PoMailroomBoard() {
       : null;
 
   const useWebDnD = Platform.OS === 'web' && WebDnD;
-  const boardFlow = boardLayout.boardFlow;
+  const boardFlow = boardLayout.boardFlow ?? 'horizontal';
   const dndLayout: 'row' | 'column' | 'single' =
-    isPhone ? 'single' : boardFlow === 'vertical' ? 'column' : isDesktop ? 'row' : 'column';
+    isPhone && boardFlow !== 'free'
+      ? 'single'
+      : boardFlow === 'vertical'
+        ? 'column'
+        : boardFlow === 'free' || isDesktop
+          ? 'row'
+          : 'column';
 
   const submitPartialReasons = useCallback(
     (rows: PartialReasonRow[]) => {
@@ -538,12 +551,15 @@ export function PoMailroomBoard() {
         </View>
       );
     }
-    const widthPx = mailroomColumnWidthPx(meta.column, boardLayout.layout.columns);
+    const widthPx =
+      boardFlow === 'free'
+        ? mailroomColumnWidthForViewport(meta.column, boardLayout.layout.columns, viewportWidth, isPhone)
+        : mailroomColumnWidthPx(meta.column, boardLayout.layout.columns);
     return (
       <View
         key="incoming"
         className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
-        style={{ width: widthPx, minWidth: 260, flexShrink: 0 }}
+        style={{ width: widthPx, minWidth: 260, maxWidth: '100%', flexShrink: 0 }}
       >
         {Platform.OS !== 'web' ? (
           <MailroomColumnResizeHandle
@@ -617,12 +633,15 @@ export function PoMailroomBoard() {
       );
     }
     const wide = mode === 'expanded';
-    const widthPx = mailroomColumnWidthPx(columnId, boardLayout.layout.columns);
+    const widthPx =
+      boardFlow === 'free'
+        ? mailroomColumnWidthForViewport(columnId, boardLayout.layout.columns, viewportWidth, isPhone)
+        : mailroomColumnWidthPx(columnId, boardLayout.layout.columns);
     return (
       <View
         key={columnId}
         className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
-        style={{ width: widthPx, minWidth: 260, flexShrink: 0 }}
+        style={{ width: widthPx, minWidth: 260, maxWidth: '100%', flexShrink: 0 }}
       >
         {Platform.OS !== 'web' ? (
           <MailroomColumnResizeHandle
@@ -700,24 +719,61 @@ export function PoMailroomBoard() {
   const reviewMessage =
     reviewDetail.data ?? (reviewStubRow ? mailroomIncomingStubMessage(reviewStubRow) : null);
 
+  const resolvedNativeCanvasPositions = useMemo(() => {
+    const order = visibleMailroomColumns.map((c) => c.column);
+    const seed = defaultColumnPositionsForOrder(
+      order,
+      boardLayout.layout.columns,
+      boardFlow === 'vertical' ? 'vertical' : 'horizontal',
+    );
+    return { ...seed, ...boardLayout.columnPositions };
+  }, [visibleMailroomColumns, boardLayout.layout.columns, boardLayout.columnPositions, boardFlow]);
+
+  const nativeColumnWidthOnBoard = useCallback(
+    (id: MailroomColumnId) =>
+      mailroomColumnWidthForViewport(id, boardLayout.layout.columns, viewportWidth, isPhone),
+    [boardLayout.layout.columns, viewportWidth, isPhone],
+  );
+
+  const nativeFreeChildrenById = useMemo(() => {
+    return Object.fromEntries(
+      visibleMailroomColumns.map((col, i) => [col.column, renderColumn(col.column, col, i)]),
+    ) as Record<MailroomColumnId, React.ReactNode>;
+  }, [visibleMailroomColumns, columns, needsReview, expandedPoIds, boardLayout.layout.columns]);
+
   const nativeQueueSection = (
     <>
       {!hasConfirmedPo && !needsReview.length ? emptyQueue : null}
       {hasConfirmedPo || needsReview.length > 0 ? (
-        <ScrollView
-          horizontal={visibleMailroomColumns.length > 1}
-          showsHorizontalScrollIndicator
-          nestedScrollEnabled
-          contentContainerStyle={{
-            flexDirection: visibleMailroomColumns.length > 1 ? 'row' : 'column',
-            gap: 8,
-            alignItems: 'flex-start',
-            paddingBottom: 8,
-          }}
-          className="flex-1"
-        >
-          {visibleMailroomColumns.map((col, i) => renderColumn(col.column, col, i))}
-        </ScrollView>
+        boardFlow === 'free' ? (
+          <View className="flex-1 min-h-[280px]">
+            <MailroomFreeBoardCanvas
+              columnIds={visibleMailroomColumns.map((c) => c.column)}
+              positions={resolvedNativeCanvasPositions}
+              widthForColumn={nativeColumnWidthOnBoard}
+              heightEstimateForColumn={(id) =>
+                mailroomColumnCanvasHeightEstimate(id, boardLayout.layout.columns)
+              }
+              onPositionCommit={boardLayout.setColumnPosition}
+              childrenByColumnId={nativeFreeChildrenById}
+            />
+          </View>
+        ) : (
+          <ScrollView
+            horizontal={visibleMailroomColumns.length > 1}
+            showsHorizontalScrollIndicator
+            nestedScrollEnabled
+            contentContainerStyle={{
+              flexDirection: visibleMailroomColumns.length > 1 ? 'row' : 'column',
+              gap: 8,
+              alignItems: 'flex-start',
+              paddingBottom: 8,
+            }}
+            className="flex-1"
+          >
+            {visibleMailroomColumns.map((col, i) => renderColumn(col.column, col, i))}
+          </ScrollView>
+        )
       ) : null}
     </>
   );
@@ -769,7 +825,9 @@ export function PoMailroomBoard() {
         customerOptions={boardData?.filterOptions?.customers ?? []}
         onResetLayout={boardLayout.resetLayout}
         boardFlow={boardFlow}
-        onBoardFlowChange={boardLayout.setBoardFlow}
+        onBoardFlowChange={(next) =>
+          boardLayout.setBoardFlow(next, next === 'free' && isPhone ? 'vertical' : 'auto')
+        }
       />
       {isPhone || (!isDesktop && Platform.OS === 'web') ? (
         <ScrollView
@@ -808,8 +866,12 @@ export function PoMailroomBoard() {
           layout={dndLayout}
           onRefresh={refreshBoard}
           visibleColumns={visibleMailroomColumns}
-          gridTemplateColumns={dndLayout === 'row' ? gridTemplateColumns : undefined}
+          gridTemplateColumns={
+            dndLayout === 'row' && boardFlow !== 'free' ? gridTemplateColumns : undefined
+          }
           boardFlow={boardFlow}
+          columnPositions={boardLayout.columnPositions}
+          onColumnPositionChange={boardLayout.setColumnPosition}
           boardLayoutColumns={boardLayout.layout.columns}
           onColumnReorder={handleColumnReorder}
           onOpenColumnReorder={setColumnReorderId}

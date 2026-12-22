@@ -8,6 +8,7 @@ import type { MailroomColumnId } from '@/components/inventory/mailroom-queue-lan
 import type { MailroomColumnDisplayMode } from '@/components/inventory/mailroom-board-layout';
 import type { MailroomColumnHeaderStats } from '@/components/inventory/mailroom-column-stats';
 import { MAILROOM_COLUMN_DRAG_MIME } from '@/components/inventory/mailroom-board-layout';
+import { useMailroomCanvasHeaderDrag } from '@/components/inventory/mailroom-canvas-drag-context';
 
 type Props = {
   columnId: MailroomColumnId;
@@ -95,6 +96,8 @@ export function MailroomColumnHeader({
 }: Props) {
   const showSubtitle = mode === 'expanded';
   const statText = statsLines(stats, columnId).join(' · ');
+  const canvasDrag = useMailroomCanvasHeaderDrag();
+  const freeCanvasLayout = canvasDrag != null;
 
   const nativeReorder =
     Platform.OS !== 'web' && onNativeReorderPress ? (
@@ -108,8 +111,14 @@ export function MailroomColumnHeader({
       </Pressable>
     ) : null;
 
+  const freeMoveHint = freeCanvasLayout ? (
+    <View className="px-1 py-1 shrink-0" accessibilityLabel={`Move ${title} lane`}>
+      <Ionicons name="move-outline" size={17} color="#64748b" />
+    </View>
+  ) : null;
+
   const reorderHandle =
-    Platform.OS === 'web' ? (
+    Platform.OS === 'web' && !freeCanvasLayout ? (
       <div
         draggable
         onDragStart={(e) => {
@@ -136,20 +145,57 @@ export function MailroomColumnHeader({
     <View className={`px-2 py-2 border-b border-border/60 ${headerClass} rounded-t-2xl`}>
       <View className="flex-row items-start gap-0.5">
         {reorderHandle}
+        {freeMoveHint}
         {nativeReorder}
-        <View className="flex-1 min-w-0">
-          <Text className="text-xs font-bold text-text uppercase tracking-wide" numberOfLines={2}>
-            {title}
-          </Text>
-          {showSubtitle ? (
-            <Text className="text-[10px] text-muted mt-0.5" numberOfLines={2}>
-              {subtitle}
+        {freeCanvasLayout && canvasDrag?.onPointerDown ? (
+          <div
+            onPointerDown={canvasDrag.onPointerDown}
+            className={`flex-1 min-w-0 ${canvasDrag.className ?? ''}`}
+            title={canvasDrag.title}
+          >
+            <View className="flex-1 min-w-0">
+              <Text className="text-xs font-bold text-text uppercase tracking-wide" numberOfLines={2}>
+                {title}
+              </Text>
+              {showSubtitle ? (
+                <Text className="text-[10px] text-muted mt-0.5" numberOfLines={2}>
+                  {subtitle}
+                </Text>
+              ) : null}
+              <Text className={`text-[10px] font-semibold mt-1 ${accentClass}`} numberOfLines={2}>
+                {statText}
+              </Text>
+            </View>
+          </div>
+        ) : freeCanvasLayout && canvasDrag?.panHandlers ? (
+          <View {...canvasDrag.panHandlers} className="flex-1 min-w-0" accessibilityHint={canvasDrag.dragHint}>
+            <Text className="text-xs font-bold text-text uppercase tracking-wide" numberOfLines={2}>
+              {title}
             </Text>
-          ) : null}
-          <Text className={`text-[10px] font-semibold mt-1 ${accentClass}`} numberOfLines={2}>
-            {statText}
-          </Text>
-        </View>
+            {showSubtitle ? (
+              <Text className="text-[10px] text-muted mt-0.5" numberOfLines={2}>
+                {subtitle}
+              </Text>
+            ) : null}
+            <Text className={`text-[10px] font-semibold mt-1 ${accentClass}`} numberOfLines={2}>
+              {statText}
+            </Text>
+          </View>
+        ) : (
+          <View className="flex-1 min-w-0">
+            <Text className="text-xs font-bold text-text uppercase tracking-wide" numberOfLines={2}>
+              {title}
+            </Text>
+            {showSubtitle ? (
+              <Text className="text-[10px] text-muted mt-0.5" numberOfLines={2}>
+                {subtitle}
+              </Text>
+            ) : null}
+            <Text className={`text-[10px] font-semibold mt-1 ${accentClass}`} numberOfLines={2}>
+              {statText}
+            </Text>
+          </View>
+        )}
         <Pressable
           onPress={onToggleExpandedWidth}
           hitSlop={8}
@@ -174,7 +220,7 @@ export function MailroomColumnHeader({
     </View>
   );
 
-  if (Platform.OS === 'web' && onColumnDrop) {
+  if (Platform.OS === 'web' && onColumnDrop && !freeCanvasLayout) {
     return (
       <div
         onDragOver={(e) => {

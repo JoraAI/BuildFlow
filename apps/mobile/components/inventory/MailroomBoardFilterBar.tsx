@@ -152,7 +152,7 @@ export function MailroomBoardFilterBar({
   customerOptions: string[];
   onResetLayout?: () => void;
   boardFlow?: MailroomBoardFlow;
-  onBoardFlowChange?: (flow: MailroomBoardFlow) => void;
+  onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
 }) {
   const { isPhone, isDesktop } = useViewport();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -233,14 +233,21 @@ export function MailroomBoardFilterBar({
         </Pressable>
         {onBoardFlowChange ? (
           <Pressable
-            onPress={() =>
-              onBoardFlowChange(boardFlow === 'vertical' ? 'horizontal' : 'vertical')
-            }
+            onPress={() => {
+              const current = boardFlow ?? 'horizontal';
+              const next: MailroomBoardFlow =
+                current === 'horizontal' ? 'vertical' : current === 'vertical' ? 'free' : 'horizontal';
+              onBoardFlowChange(next);
+            }}
             className="px-3 py-2 rounded-xl border border-border bg-card"
             accessibilityRole="button"
           >
             <Text className="text-xs font-semibold text-text">
-              {boardFlow === 'vertical' ? 'Side by side' : 'Stack vertically'}
+              {boardFlow === 'free'
+                ? 'Free position'
+                : boardFlow === 'vertical'
+                  ? 'Stacked'
+                  : 'Side by side'}
             </Text>
           </Pressable>
         ) : null}
@@ -255,8 +262,8 @@ export function MailroomBoardFilterBar({
         ) : null}
       </View>
       <Text className="text-[10px] text-muted px-0.5">
-        Drag the ⇄ grip, then drop on a lane to move your lane below it (or click ⇄ to pick Move below). Use stack
-        mode for vertical sections.
+        Tap layout to cycle side-by-side, stacked, or free position (web and native). In free position, drag the lane
+        title area to place sections anywhere; scroll the canvas on small screens.
       </Text>
 
       {advancedOpen ? (
