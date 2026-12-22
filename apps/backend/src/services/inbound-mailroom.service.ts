@@ -134,51 +134,6 @@ type BoardCard = {
   hasDelayedLine: boolean;
 };
 
-async function autoPromoteIdleOpenLines(companyId: string, defaultDays: number): Promise<void> {
-  const today = todayDateOnly();
-  const cutoff = addCalendarDays(today, -defaultDays);
-  const cutoffDate = parseDateOnlyToDate(cutoff);
-
-  const candidates = await prisma.salesOrderLine.findMany({
-    where: {
-      mailroomLane: 'OPEN',
-      salesOrder: {
-        companyId,
-        status: 'CONFIRMED',
-        inboundMessages: { some: { companyId, status: 'ACCEPTED' } },
-      },
-    },
-    select: {
-      id: true,
-      mailroomOpenAt: true,
-      salesOrder: {
-        select: {
-          inboundMessages: {
-            where: { companyId, status: 'ACCEPTED' },
-            orderBy: { receivedAt: 'asc' },
-            take: 1,
-            select: { receivedAt: true },
-          },
-        },
-      },
-    },
-    take: 500,
-  });
-
-  const toPackaging: string[] = [];
-  for (const line of candidates) {
-    const received =
-      line.mailroomOpenAt ?? line.salesOrder.inboundMessages[0]?.receivedAt ?? null;
-    if (!received) continue;
-    if (received <= cutoffDate) toPackaging.push(line.id);
-  }
-  if (toPackaging.length === 0) return;
-  await prisma.salesOrderLine.updateMany({
-    where: { id: { in: toPackaging }, mailroomLane: 'OPEN' },
-    data: { mailroomLane: 'PACKAGING' },
-  });
-}
-
 type InboundWithSo = {
   id: string;
   channel: string;
@@ -435,7 +390,6 @@ export async function getMailroomBoard(
   await resolveProject(companyId, userId, role);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
-  await autoPromoteIdleOpenLines(companyId, defaultDays);
 
   const [inboundAccepted, openLines] = await Promise.all([
     prisma.inboundOrderMessage.findMany({
