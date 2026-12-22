@@ -61,6 +61,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const [matches, setMatches] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('');
+  const [partialDispatchNote, setPartialDispatchNote] = useState('');
 
   const reset = useCallback(() => {
     setDocumentId(null);
@@ -73,6 +74,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     setMatches([]);
     setFleetVehicleId(null);
     setDriverName('');
+    setPartialDispatchNote('');
   }, []);
 
   const rowsFromUpload = useCallback((uploaded: ExternalInvoiceMatchRow[]): RowState[] => {
@@ -179,29 +181,20 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         toast.error('Select at least one line');
         return;
       }
+      let hasOutstanding = false;
       for (const r of selected) {
         const q = Number(r.quantity);
         if (!Number.isFinite(q) || q <= 0 || q > r.maxQty + 0.0001) {
           toast.error(`Invalid qty for ${r.itemName}`);
           return;
         }
+        if (r.maxQty - q > 0.0001) hasOutstanding = true;
+      }
+      if (hasOutstanding && !partialDispatchNote.trim()) {
+        toast.error('Add one reason for the outstanding balance');
+        return;
       }
       try {
-        const partialReasons = selected
-          .map((r) => {
-            const shipQty = Number(r.quantity);
-            const line = preset?.card.lines.find((l) => l.salesOrderLineId === r.salesOrderLineId);
-            const remBefore = line?.remainingQty ?? r.maxQty;
-            const remAfter = remBefore - shipQty;
-            if (remAfter <= 0.0001) return null;
-            return {
-              salesOrderLineId: r.salesOrderLineId,
-              reasonCategory: 'STOCK_UNAVAILABLE' as const,
-              explanation: `Balance ${remAfter} ${line?.unit ?? ''} outstanding after dispatch`,
-            };
-          })
-          .filter((row): row is NonNullable<typeof row> => row != null);
-
         await confirm.mutateAsync({
           documentId,
           fleetVehicleId,
@@ -211,7 +204,12 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             quantity: Number(r.quantity),
             selected: true,
           })),
-          partialReasons: partialReasons.length > 0 ? partialReasons : undefined,
+          partialReason: hasOutstanding
+            ? {
+                reasonCategory: 'STOCK_UNAVAILABLE',
+                explanation: partialDispatchNote.trim(),
+              }
+            : undefined,
         });
         toast.success('Dispatched — stock updated');
         onSuccess();
@@ -373,6 +371,16 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                   <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
                     Verify quantities
                   </Text>
+                  <Text className="text-[11px] text-muted mb-2">
+                    If any selected quantity is below its available balance, provide one dispatch-level reason for all outstanding lines.
+                  </Text>
+                  <TextInput
+                    className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-3 min-h-[64px]"
+                    multiline
+                    placeholder="Reason for outstanding balance (required only for partial dispatch)"
+                    value={partialDispatchNote}
+                    onChangeText={setPartialDispatchNote}
+                  />
                   {matches.map((r) => (
                     <Card key={r.salesOrderLineId} className="p-3 mb-2 border border-border">
                       <Pressable onPress={() =>
