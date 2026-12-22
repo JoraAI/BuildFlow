@@ -8,6 +8,8 @@ import {
   normalizeMailroomBoardLayout,
   type MailroomBoardLayoutPrefs,
   type MailroomColumnDisplayMode,
+  MAILROOM_COLUMN_BODY_MIN_PX,
+  MAILROOM_COLUMN_BODY_MAX_PX,
 } from '@/components/inventory/mailroom-board-layout';
 
 const STORAGE_PREFIX = 'inventory.mailroom.boardLayout.v1';
@@ -71,15 +73,24 @@ export function useMailroomBoardLayout() {
   const setColumnMode = useCallback(
     (columnId: MailroomColumnId, mode: MailroomColumnDisplayMode, widthPx?: number) => {
       const columns = { ...layout.columns };
-      const prevWidth = columns[columnId]?.widthPx;
-      columns[columnId] = {
-        mode,
-        ...(widthPx != null
-          ? { widthPx }
-          : prevWidth != null
-            ? { widthPx: prevWidth }
-            : {}),
-      };
+      const prev = columns[columnId];
+      if (mode === 'normal') {
+        columns[columnId] = {
+          mode: 'normal',
+          ...(prev?.bodyHeightPx != null ? { bodyHeightPx: prev.bodyHeightPx } : {}),
+        };
+      } else if (mode === 'collapsed') {
+        columns[columnId] = {
+          mode: 'collapsed',
+          ...(prev?.bodyHeightPx != null ? { bodyHeightPx: prev.bodyHeightPx } : {}),
+        };
+      } else {
+        columns[columnId] = {
+          mode: 'expanded',
+          widthPx: widthPx ?? prev?.widthPx,
+          ...(prev?.bodyHeightPx != null ? { bodyHeightPx: prev.bodyHeightPx } : {}),
+        };
+      }
       persist({ ...layout, columns });
     },
     [layout, persist],
@@ -88,8 +99,26 @@ export function useMailroomBoardLayout() {
   const setColumnWidth = useCallback(
     (columnId: MailroomColumnId, widthPx: number) => {
       const columns = { ...layout.columns };
-      const mode = columns[columnId]?.mode ?? 'normal';
-      columns[columnId] = { mode: mode === 'collapsed' ? 'expanded' : mode, widthPx };
+      const prev = columns[columnId];
+      columns[columnId] = {
+        mode: prev?.mode === 'collapsed' ? 'expanded' : prev?.mode === 'normal' ? 'expanded' : (prev?.mode ?? 'expanded'),
+        widthPx,
+        ...(prev?.bodyHeightPx != null ? { bodyHeightPx: prev.bodyHeightPx } : {}),
+      };
+      persist({ ...layout, columns });
+    },
+    [layout, persist],
+  );
+
+  const setColumnBodyHeight = useCallback(
+    (columnId: MailroomColumnId, bodyHeightPx: number) => {
+      const columns = { ...layout.columns };
+      const prev = columns[columnId] ?? { mode: 'normal' as const };
+      const clamped = Math.min(
+        MAILROOM_COLUMN_BODY_MAX_PX,
+        Math.max(MAILROOM_COLUMN_BODY_MIN_PX, Math.round(bodyHeightPx)),
+      );
+      columns[columnId] = { ...prev, bodyHeightPx: clamped };
       persist({ ...layout, columns });
     },
     [layout, persist],
@@ -106,6 +135,7 @@ export function useMailroomBoardLayout() {
     reorderColumn,
     setColumnMode,
     setColumnWidth,
+    setColumnBodyHeight,
     resetLayout,
     defaultOrder: DEFAULT_MAILROOM_COLUMN_ORDER,
   };

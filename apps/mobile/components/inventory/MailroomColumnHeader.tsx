@@ -146,7 +146,7 @@ export function MailroomColumnHeader({
         <Pressable
           onPress={onToggleExpandedWidth}
           hitSlop={8}
-          accessibilityLabel={mode === 'expanded' ? `Standard width ${title}` : `Widen ${title}`}
+          accessibilityLabel={mode === 'expanded' ? `Standard width ${title}` : `Widen ${title} (or drag column edge)`}
           className="p-1 rounded-md active:opacity-70"
         >
           <Ionicons

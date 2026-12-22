@@ -61,7 +61,13 @@ import {
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { confirmThenRun } from '@/utils/confirm';
 import { useMailroomBoardLayout } from '@/hooks/useMailroomBoardLayout';
-import { gridTemplateForColumns, mailroomColumnWidthPx } from '@/components/inventory/mailroom-board-layout';
+import {
+  gridTemplateForColumns,
+  mailroomColumnWidthPx,
+  mailroomColumnBodyHeightPx,
+  MAILROOM_COLUMN_EXPANDED_PX,
+} from '@/components/inventory/mailroom-board-layout';
+import { MailroomColumnBodyResizeHandle } from '@/components/inventory/MailroomColumnBodyResizeHandle';
 import { countVisibleMailroomCards } from '@/components/inventory/mailroom-board-client-filters';
 import {
   mailroomColumnHeaderStats,
@@ -216,7 +222,11 @@ export function PoMailroomBoard() {
   const handleToggleExpandedWidth = useCallback(
     (columnId: MailroomColumnId) => {
       const mode = boardLayout.layout.columns[columnId]?.mode ?? 'normal';
-      boardLayout.setColumnMode(columnId, mode === 'expanded' ? 'normal' : 'expanded');
+      if (mode === 'expanded') {
+        boardLayout.setColumnMode(columnId, 'normal');
+      } else {
+        boardLayout.setColumnMode(columnId, 'expanded', MAILROOM_COLUMN_EXPANDED_PX);
+      }
     },
     [boardLayout],
   );
@@ -541,7 +551,11 @@ export function PoMailroomBoard() {
           mode={mode}
           {...columnHeaderExtras(meta.column, reorderIndex)}
         />
-        <View className="p-2">
+        <ScrollView
+          className="p-2"
+          nestedScrollEnabled
+          style={{ maxHeight: mailroomColumnBodyHeightPx(meta.column, boardLayout.layout.columns) }}
+        >
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
               New customer POs appear here from WhatsApp, email, and uploads
@@ -555,7 +569,12 @@ export function PoMailroomBoard() {
               />
             ))
           )}
-        </View>
+        </ScrollView>
+        <MailroomColumnBodyResizeHandle
+          columnId={meta.column}
+          currentHeightPx={mailroomColumnBodyHeightPx(meta.column, boardLayout.layout.columns)}
+          onResize={boardLayout.setColumnBodyHeight}
+        />
       </View>
     );
   };
@@ -611,7 +630,11 @@ export function PoMailroomBoard() {
           mode={mode}
           {...columnHeaderExtras(columnId, reorderIndex)}
         />
-        <View className="p-2">
+        <ScrollView
+          className="p-2"
+          nestedScrollEnabled
+          style={{ maxHeight: mailroomColumnBodyHeightPx(columnId, boardLayout.layout.columns) }}
+        >
           {cards.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
               {columnId === 'dispatched' ? 'No dispatched POs yet' : 'Empty'}
@@ -644,7 +667,12 @@ export function PoMailroomBoard() {
               />
             ))
           )}
-        </View>
+        </ScrollView>
+        <MailroomColumnBodyResizeHandle
+          columnId={columnId}
+          currentHeightPx={mailroomColumnBodyHeightPx(columnId, boardLayout.layout.columns)}
+          onResize={boardLayout.setColumnBodyHeight}
+        />
       </View>
     );
   };
@@ -665,9 +693,20 @@ export function PoMailroomBoard() {
     <>
       {!hasConfirmedPo && !needsReview.length ? emptyQueue : null}
       {hasConfirmedPo || needsReview.length > 0 ? (
-        <View className={isDesktop && !isPhone ? 'flex-row gap-2 items-start' : ''}>
+        <ScrollView
+          horizontal={visibleMailroomColumns.length > 1}
+          showsHorizontalScrollIndicator
+          nestedScrollEnabled
+          contentContainerStyle={{
+            flexDirection: visibleMailroomColumns.length > 1 ? 'row' : 'column',
+            gap: 8,
+            alignItems: 'flex-start',
+            paddingBottom: 8,
+          }}
+          className="flex-1"
+        >
           {visibleMailroomColumns.map((col, i) => renderColumn(col.column, col, i))}
-        </View>
+        </ScrollView>
       ) : null}
     </>
   );
@@ -701,8 +740,14 @@ export function PoMailroomBoard() {
     );
   }
 
+  const stickyToolbarStyle =
+    Platform.OS === 'web'
+      ? ({ position: 'sticky' as const, top: 0, zIndex: 30, backgroundColor: 'var(--surface, #f8fafc)' } as object)
+      : undefined;
+
   return (
-    <View className="min-h-[360px]">
+    <View className="flex-1 min-h-0 flex flex-col">
+      <View className="shrink-0 bg-surface pb-2" style={stickyToolbarStyle}>
       <MailroomBoardFilterBar
         value={boardFilters}
         onChange={setBoardFilters}
@@ -736,6 +781,8 @@ export function PoMailroomBoard() {
           })}
         </ScrollView>
       ) : null}
+      </View>
+      <View className="flex-1 min-h-0 min-h-[320px]">
       {useWebDnD ? (
         <WebDnD
           board={columns}
@@ -753,13 +800,17 @@ export function PoMailroomBoard() {
           onCollapseToRail={handleCollapseToRail}
           onExpandFromCollapsed={handleExpandFromCollapsed}
           onColumnResize={boardLayout.setColumnWidth}
+          onColumnBodyResize={boardLayout.setColumnBodyHeight}
           onOpenPoDetail={setDetailSalesOrderId}
         />
       ) : (
         nativeQueueSection
       )}
+      </View>
 
+      <View className="shrink-0 pt-2 pb-1">
       <DashboardSummary summary={summary} />
+      </View>
 
       <MailroomDispatchConfirmModal
         visible={dispatchPreset != null}

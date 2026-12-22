@@ -22,20 +22,30 @@ export default function InventoryMailroomScreen() {
   };
 
   const board = (
-    <View className={Platform.OS === 'web' ? 'min-h-[360px]' : 'flex-1 min-h-0 min-h-[360px]'}>
+    <View className="flex-1 min-h-0 w-full">
       <PoMailroomBoard />
     </View>
   );
 
-  // Web: page-level vertical scroll (drag previews portal to document.body). Avoid flex-1 on board so content can grow.
+  const onRefresh = () => {
+    setPullRefreshing(true);
+    void qc
+      .invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] })
+      .finally(() => setPullRefreshing(false));
+  };
+
+  // Web: fixed workspace — toolbar at top, kanban fills remaining viewport height.
   if (Platform.OS === 'web') {
     return (
       <View
-        className="flex-1 bg-surface min-h-0"
+        className="flex-1 bg-surface min-h-0 w-full"
         style={{
           ...pagePadding,
-          overflow: 'scroll',
-          ...({ WebkitOverflowScrolling: 'touch' } as object),
+          paddingBottom: pagePadding.paddingBottom,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          minHeight: 0,
         }}
       >
         {board}
@@ -47,21 +57,15 @@ export default function InventoryMailroomScreen() {
     <View className="flex-1 bg-surface min-h-0">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ ...pagePadding, flexGrow: 0, paddingBottom: pagePadding.paddingBottom }}
+        contentContainerStyle={{
+          ...pagePadding,
+          flexGrow: 1,
+          minHeight: '100%',
+        }}
         nestedScrollEnabled
-        refreshControl={
-          <RefreshControl
-            refreshing={pullRefreshing}
-            onRefresh={() => {
-              setPullRefreshing(true);
-              void qc
-                .invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] })
-                .finally(() => setPullRefreshing(false));
-            }}
-          />
-        }
+        refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={onRefresh} />}
       >
-        {board}
+        <View className="flex-1 min-h-[520px]">{board}</View>
       </ScrollView>
     </View>
   );
