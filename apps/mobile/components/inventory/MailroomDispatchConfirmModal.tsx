@@ -20,6 +20,7 @@ import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { useViewport } from '@/hooks/useViewport';
 import {
   useConfirmMailroomDispatch,
+  useDirectVehicleDispatch,
   useRejectMailroomDispatch,
   useUploadExternalInvoice,
   type ExternalInvoiceMatchRow,
@@ -47,9 +48,10 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const { isPhone } = useViewport();
   const upload = useUploadExternalInvoice();
   const confirm = useConfirmMailroomDispatch();
+  const directDispatch = useDirectVehicleDispatch();
   const reject = useRejectMailroomDispatch();
   const fleetQ = useFleetVehicles(visible);
-  const confirmBusy = confirm.isPending || reject.isPending;
+  const confirmBusy = confirm.isPending || directDispatch.isPending || reject.isPending;
 
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [proofFilename, setProofFilename] = useState<string | null>(null);
@@ -168,10 +170,6 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const approve = () => {
     void (async () => {
       if (confirmBusy || uploadBusy) return;
-      if (!documentId) {
-        toast.error('Upload a dispatch proof (invoice or packing list) first');
-        return;
-      }
       if (!fleetVehicleId) {
         toast.error('Select a vehicle');
         return;
@@ -195,8 +193,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         return;
       }
       try {
-        await confirm.mutateAsync({
-          documentId,
+        const dispatchInput = {
           fleetVehicleId,
           driverName: driverName.trim() || null,
           matches: selected.map((r) => ({
@@ -210,7 +207,18 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 explanation: partialDispatchNote.trim(),
               }
             : undefined,
-        });
+        };
+        if (documentId) {
+          await confirm.mutateAsync({ documentId, ...dispatchInput });
+        } else if (preset) {
+          await directDispatch.mutateAsync({
+            salesOrderId: preset.card.salesOrderId,
+            ...dispatchInput,
+          });
+        } else {
+          toast.error('Select a purchase order before dispatching');
+          return;
+        }
         toast.success('Dispatched — stock updated');
         onSuccess();
         onClose();
@@ -432,7 +440,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
             </ScrollView>
             <View className="px-4 pb-4 pt-2 flex-row gap-2 border-t border-border">
               <Button
-                label="Reject proof"
+                label="Cancel"
                 variant="secondary"
                 className="flex-1"
                 onPress={rejectDoc}
@@ -443,7 +451,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 variant="accent"
                 className="flex-1"
                 onPress={approve}
-                disabled={!documentId || uploadBusy || confirmBusy}
+                disabled={!preset || uploadBusy || confirmBusy}
               />
             </View>
           </Pressable>
