@@ -225,12 +225,15 @@ export function PoMailroomBoard() {
     if (boardFilters.stage !== 'all') {
       cols = cols.filter((c) => c.column === boardFilters.stage);
     }
-    if ((boardLayout.boardFlow ?? 'horizontal') === 'free') {
-      return cols;
+    // Phone layout is always a single full-width stage, regardless of the
+    // saved desktop board layout (including free-canvas layouts).
+    if (isPhone) {
+      const active = cols.find((c) => c.column === mobileStage) ?? cols[0];
+      return active ? [active] : cols.slice(0, 1);
     }
+    if ((boardLayout.boardFlow ?? 'horizontal') === 'free') return cols;
     const singleLaneChrome =
-      isPhone ||
-      (Platform.OS !== 'web' && !isDesktop && (boardLayout.boardFlow ?? 'horizontal') !== 'horizontal');
+      Platform.OS !== 'web' && !isDesktop && (boardLayout.boardFlow ?? 'horizontal') !== 'horizontal';
     if (singleLaneChrome) {
       const active = cols.find((c) => c.column === mobileStage) ?? cols[0];
       return active ? [active] : cols.slice(0, 1);
@@ -996,75 +999,9 @@ export function PoMailroomBoard() {
         }
         showLayoutToggle={!isPhone}
       />
-      {isPhone ? (
-        <View className="mb-2 rounded-2xl border border-border bg-card px-2 py-2">
-          <View className="flex-row items-center justify-between px-1 pb-2">
-            <View className="flex-row items-center gap-2">
-              <View className="w-8 h-8 rounded-xl bg-primary/10 items-center justify-center">
-                <Ionicons name="swap-horizontal" size={17} color="#1E3A5F" />
-              </View>
-              <View>
-                <Text className="text-[10px] font-semibold uppercase tracking-wider text-muted">
-                  Mailroom workflow
-                </Text>
-                <Text className="text-xs text-text">
-                  Swipe to move between stages
-                </Text>
-              </View>
-            </View>
-            <Text className="text-[10px] font-semibold text-muted tabular-nums">
-              {Math.max(0, mobileStageIndex + 1)} / {orderedColumnMetas.length}
-            </Text>
-          </View>
-          <View className="flex-row items-start gap-1">
-            <Pressable
-              onPress={() => {
-                const next = orderedColumnMetas[Math.max(0, mobileStageIndex - 1)];
-                if (next) setMobileStage(next.column);
-              }}
-              disabled={mobileStageIndex <= 0}
-              accessibilityLabel="Previous mailroom stage"
-              className={`w-9 h-11 rounded-xl items-center justify-center ${mobileStageIndex <= 0 ? 'opacity-30' : 'bg-surface'}`}
-            >
-              <Ionicons name="chevron-back" size={19} color="#475569" />
-            </Pressable>
-            <View className="flex-1 flex-row flex-wrap gap-1.5 px-1">
-              {orderedColumnMetas.map((col) => {
-                const stats = mailroomColumnHeaderStats(col.column, columnsRaw, needsReview);
-                const active = mobileStage === col.column;
-                return (
-                  <Pressable
-                    key={col.column}
-                    onPress={() => setMobileStage(col.column)}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
-                    className={`px-2.5 py-2 rounded-xl border flex-1 min-w-[30%] items-center ${active ? 'border-primary bg-primary/10' : 'border-border bg-surface'}`}
-                  >
-                    <Text numberOfLines={1} className={`text-[11px] font-bold ${active ? 'text-primary' : 'text-text'}`}>
-                      {col.title}
-                    </Text>
-                    <Text className="text-[9px] text-muted">{stats.poCount} POs</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Pressable
-              onPress={() => {
-                const next = orderedColumnMetas[Math.min(orderedColumnMetas.length - 1, mobileStageIndex + 1)];
-                if (next) setMobileStage(next.column);
-              }}
-              disabled={mobileStageIndex >= orderedColumnMetas.length - 1}
-              accessibilityLabel="Next mailroom stage"
-              className={`w-9 h-11 rounded-xl items-center justify-center ${mobileStageIndex >= orderedColumnMetas.length - 1 ? 'opacity-30' : 'bg-surface'}`}
-            >
-              <Ionicons name="chevron-forward" size={19} color="#475569" />
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
       </View>
       <View
-        {...(isPhone && boardFlow !== 'free' ? mobileStagePan.panHandlers : {})}
+        {...(isPhone ? mobileStagePan.panHandlers : {})}
         className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}
       >
       {useWebDnD ? (
