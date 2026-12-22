@@ -3,6 +3,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, Modal, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { MAILROOM_PARTIAL_REASON_LABELS, type MailroomPartialReasonCategory } from '@buildflow/shared';
 import { Button } from '@/components/ui';
 import type { MailroomBoardLine } from '@/services/inbound-orders.queries';
@@ -52,7 +53,7 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
       unit: line.unit,
       reasonCategory,
       explanation: isOtherReason ? explanation.trim() : MAILROOM_PARTIAL_REASON_LABELS[reasonCategory],
-      expectedResolutionAt: isOtherReason ? expectedResolutionAt.trim() : '',
+      expectedResolutionAt: expectedResolutionAt.trim(),
     })));
   };
 
@@ -90,28 +91,44 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
                 <Text className="text-[11px] text-muted">{line.remainingQty} {line.unit} outstanding</Text>
               </View>
             ))}
-            <Text className="text-[10px] font-semibold text-muted uppercase mt-4 mb-2">Reason category</Text>
-            <View className="flex-row flex-wrap gap-2 mb-3">
+            <View className="mt-4 mb-2">
+              <Text className="text-xs font-bold text-text">Reason category</Text>
+              <Text className="text-[11px] text-muted mt-1">Choose the main reason for the outstanding quantity.</Text>
+            </View>
+            <View className="flex-row flex-wrap justify-between gap-y-2 mb-4">
               {CATEGORIES.map(([key, label]) => {
                 const selected = reasonCategory === key;
+                const iconName =
+                  key === 'STOCK_UNAVAILABLE' ? 'cube-outline' :
+                  key === 'SUPPLIER_DELAY' ? 'time-outline' :
+                  key === 'QUALITY_INSPECTION_PENDING' ? 'shield-checkmark-outline' :
+                  key === 'CUSTOMER_REQUESTED_HOLD' ? 'pause-circle-outline' :
+                  key === 'TRANSPORTATION_UNAVAILABLE' ? 'car-outline' :
+                  key === 'DOCUMENTATION_PENDING' ? 'document-text-outline' :
+                  key === 'PRICING_PO_CLARIFICATION' ? 'receipt-outline' : 'ellipsis-horizontal-circle-outline';
                 return (
                   <Pressable
                     key={key}
                     onPress={() => setReasonCategory(key)}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
-                    className={`px-3 py-2.5 rounded-xl border ${selected ? 'border-primary bg-primary/10' : 'border-border bg-background'}`}
+                    className={`w-[48.5%] min-h-[58px] flex-row items-center rounded-xl border px-3 py-2.5 ${selected ? 'border-primary bg-primary/10' : 'border-border bg-background'}`}
+                    style={selected ? { borderWidth: 1.5 } : undefined}
                   >
-                    <Text className={`text-xs ${selected ? 'text-primary font-semibold' : 'text-text'}`}>{label}</Text>
+                    <View className={`w-8 h-8 rounded-lg items-center justify-center mr-2 ${selected ? 'bg-primary/15' : 'bg-card'}`}>
+                      <Ionicons name={iconName as keyof typeof Ionicons.glyphMap} size={17} color={selected ? '#2563eb' : '#64748b'} />
+                    </View>
+                    <Text className={`flex-1 text-[11px] leading-4 ${selected ? 'text-primary font-semibold' : 'text-text'}`}>{label}</Text>
+                    {selected ? <Ionicons name="checkmark-circle" size={17} color="#2563eb" /> : null}
                   </Pressable>
                 );
               })}
             </View>
             {isOtherReason ? (
-              <View className="mt-1">
-                <Text className="text-[10px] font-semibold text-muted uppercase mb-2">Additional notes</Text>
+              <View className="mb-3">
+                <Text className="text-xs font-bold text-text mb-2">Additional notes</Text>
                 <TextInput
-                  className="border border-border rounded-xl px-3 py-3 text-sm text-text min-h-[100px]"
+                  className="border border-border rounded-xl px-3 py-3 text-sm text-text min-h-[96px] bg-background"
                   multiline
                   textAlignVertical="top"
                   placeholder="Explain the reason for the partial dispatch (required)"
@@ -119,15 +136,19 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
                   onChangeText={setExplanation}
                   accessibilityLabel="Additional notes"
                 />
-                <TextInput
-                  className="border border-border rounded-xl px-3 py-3 text-sm text-text mt-2"
-                  placeholder="Expected resolution (YYYY-MM-DD, optional)"
-                  value={expectedResolutionAt}
-                  onChangeText={setExpectedResolutionAt}
-                  accessibilityLabel="Expected resolution date"
-                />
               </View>
             ) : null}
+            <View className="mb-1">
+              <Text className="text-xs font-bold text-text mb-2">Expected resolution date</Text>
+              <TextInput
+                className="border border-border rounded-xl px-3 py-3 text-sm text-text bg-background"
+                placeholder="YYYY-MM-DD (optional)"
+                value={expectedResolutionAt}
+                onChangeText={setExpectedResolutionAt}
+                accessibilityLabel="Expected resolution date"
+              />
+              <Text className="text-[10px] text-muted mt-1">Applies to all affected outstanding lines.</Text>
+            </View>
           </ScrollView>
           <View className="flex-row gap-2 px-4 py-3 border-t border-border bg-card">
             <Button variant="secondary" label="Cancel" onPress={onClose} disabled={busy} className="flex-1" />
