@@ -2,7 +2,7 @@
  * Expandable PO card for the mailroom queue (native + web presentation).
  */
 import React from 'react';
-import { View, Text, Pressable, Platform } from 'react-native';
+import { View, Text, Pressable, Platform, PanResponder } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Badge } from '@/components/ui';
 import type { MailroomBoardLine, MailroomPoCard } from '@/services/inbound-orders.queries';
@@ -279,7 +279,23 @@ export function PoMailroomDragGrip({
   compact?: boolean;
   onLongPress?: () => void;
 }) {
-  const icon = <Ionicons name="reorder-three-outline" size={22} color="#64748b" />;
+  const panResponder = React.useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
+        onPanResponderRelease: (_event, gesture) => {
+          if (Math.abs(gesture.dx) > 34) onLongPress?.();
+        },
+      }),
+    [onLongPress],
+  );
+  const icon = (
+    <View className="items-center gap-0.5">
+      <Ionicons name="reorder-three-outline" size={22} color="#475569" />
+      <Ionicons name="swap-horizontal" size={11} color="#64748b" />
+    </View>
+  );
 
   if (Platform.OS === 'web') {
     const className = `px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab active:cursor-grabbing select-none ${
@@ -300,16 +316,20 @@ export function PoMailroomDragGrip({
   }
 
   return (
-    <Pressable
-      onPress={onLongPress}
-      onLongPress={onLongPress}
-      delayLongPress={350}
-      className={`px-2.5 justify-center border-r border-border/60 bg-surface/60 ${
-        compact ? 'py-2' : 'min-h-[72px]'
-      }`}
-      accessibilityLabel={`${label}. Tap or long-press to choose a destination`}
+    <View
+      {...panResponder.panHandlers}
+      className={`px-1.5 justify-center border-r border-border/60 bg-surface/60 ${compact ? 'py-2' : 'min-h-[72px]'}`}
     >
-      {icon}
-    </Pressable>
+      <Pressable
+        onPress={onLongPress}
+        onLongPress={onLongPress}
+        delayLongPress={350}
+        className="min-w-[38px] min-h-[48px] items-center justify-center rounded-lg active:bg-primary/10"
+        accessibilityRole="button"
+        accessibilityLabel={`${label}. Tap, swipe horizontally, or long-press to reveal move destinations`}
+      >
+        {icon}
+      </Pressable>
+    </View>
   );
 }
