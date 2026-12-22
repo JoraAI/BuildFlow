@@ -272,23 +272,55 @@ export function PoMailroomDragGrip({
   label,
   compact,
   onLongPress,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
 }: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dragHandleProps?: any;
   label: string;
   compact?: boolean;
   onLongPress?: () => void;
+  onDragStart?: (x: number, y: number) => void;
+  onDragMove?: (x: number, y: number) => void;
+  onDragEnd?: (x: number, y: number, dragged: boolean) => void;
 }) {
+  const holdTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragging = React.useRef(false);
   const panResponder = React.useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dx) > 12 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.25,
+        onStartShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          dragging.current = false;
+          const { pageX, pageY } = event.nativeEvent;
+          holdTimer.current = setTimeout(() => {
+            dragging.current = true;
+            onDragStart?.(pageX, pageY);
+          }, 320);
+        },
+        onPanResponderMove: (_event, gesture) => {
+          if (dragging.current) onDragMove?.(gesture.moveX, gesture.moveY);
+        },
         onPanResponderRelease: (_event, gesture) => {
-          if (Math.abs(gesture.dx) > 34) onLongPress?.();
+          if (holdTimer.current) clearTimeout(holdTimer.current);
+          holdTimer.current = null;
+          if (dragging.current) {
+            onDragEnd?.(gesture.moveX, gesture.moveY, true);
+          } else {
+            onLongPress?.();
+            onDragEnd?.(gesture.moveX, gesture.moveY, false);
+          }
+          dragging.current = false;
+        },
+        onPanResponderTerminate: (_event, gesture) => {
+          if (holdTimer.current) clearTimeout(holdTimer.current);
+          holdTimer.current = null;
+          if (dragging.current) onDragEnd?.(gesture.moveX, gesture.moveY, false);
+          dragging.current = false;
         },
       }),
-    [onLongPress],
+    [onLongPress, onDragStart, onDragMove, onDragEnd],
   );
   const icon = (
     <View className="items-center gap-0.5">
@@ -308,11 +340,7 @@ export function PoMailroomDragGrip({
         </div>
       );
     }
-    return (
-      <View className={className} accessibilityLabel={label}>
-        {icon}
-      </View>
-    );
+    return <View className={className} accessibilityLabel={label}>{icon}</View>;
   }
 
   return (
@@ -320,16 +348,9 @@ export function PoMailroomDragGrip({
       {...panResponder.panHandlers}
       className={`px-1.5 justify-center border-r border-border/60 bg-surface/60 ${compact ? 'py-2' : 'min-h-[72px]'}`}
     >
-      <Pressable
-        onPress={onLongPress}
-        onLongPress={onLongPress}
-        delayLongPress={350}
-        className="min-w-[38px] min-h-[48px] items-center justify-center rounded-lg active:bg-primary/10"
-        accessibilityRole="button"
-        accessibilityLabel={`${label}. Tap, swipe horizontally, or long-press to reveal move destinations`}
-      >
+      <View className="min-w-[38px] min-h-[48px] items-center justify-center rounded-lg">
         {icon}
-      </Pressable>
+      </View>
     </View>
   );
 }
