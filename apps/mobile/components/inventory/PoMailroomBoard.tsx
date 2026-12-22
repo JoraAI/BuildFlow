@@ -1079,7 +1079,6 @@ export function PoMailroomBoard() {
             <View className="absolute w-[66px] h-[66px] rounded-full border border-sky-400 opacity-40" />
             <Ionicons name="clipboard-outline" size={31} color="#0284c7" />
           </View>
-          <Text className="text-xs font-bold text-slate-900 mt-2">To Be Dispatched</Text>
         </View>
       ) : null}
 
@@ -1098,7 +1097,6 @@ export function PoMailroomBoard() {
                     <View className="absolute w-[58px] h-[58px] rounded-full border" style={{ borderColor: tone, opacity: 0.35 }} />
                     <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
                   </View>
-                  <Text className="text-xs font-bold text-slate-900 mt-2">{meta?.title}</Text>
                 </View>
               );
             })}
