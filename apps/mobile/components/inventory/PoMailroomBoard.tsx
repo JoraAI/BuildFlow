@@ -529,21 +529,57 @@ export function PoMailroomBoard() {
     return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDrag.sourceColumn, target));
   }, [mobileDrag]);
 
-  const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
-    if (!mobileDrag) return;
-    if (dragged && mobileDropTargets.length > 0 && y >= Dimensions.get('window').height - 245) {
-      const segment = viewportWidth / mobileDropTargets.length;
-      const index = Math.max(0, Math.min(mobileDropTargets.length - 1, Math.floor(x / segment)));
-      const target = mobileDropTargets[index];
-      const lineIds = mobileDrag.line
-        ? [mobileDrag.line.salesOrderLineId]
-        : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
-      setMobileDrag(null);
-      applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
+  const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
+  const [mobileTargetBounds, setMobileTargetBounds] = useState<
+    Partial<Record<MailroomColumnId, { left: number; top: number; right: number; bottom: number }>>
+  >({});
+  const mobileIncomingTargetRef = React.useRef<View | null>(null);
+  const [mobileIncomingTargetBounds, setMobileIncomingTargetBounds] = useState<{
+    left: number; top: number; right: number; bottom: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!mobileDrag) {
+      setMobileTargetBounds({});
       return;
     }
+    const measured: typeof mobileTargetBounds = {};
+    let remaining = mobileDropTargets.length;
+    if (!remaining) return;
+    mobileDropTargets.forEach((target) => {
+      mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
+        measured[target] = { left, top, right: left + width, bottom: top + height };
+        remaining -= 1;
+        if (remaining === 0) setMobileTargetBounds(measured);
+      });
+    });
+  }, [mobileDrag, mobileDropTargets]);
+
+  useEffect(() => {
+    if (!mobileIncomingDrag) {
+      setMobileIncomingTargetBounds(null);
+      return;
+    }
+    mobileIncomingTargetRef.current?.measureInWindow((left, top, width, height) => {
+      setMobileIncomingTargetBounds({ left, top, right: left + width, bottom: top + height });
+    });
+  }, [mobileIncomingDrag != null]);
+
+  const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
+    if (!mobileDrag) return;
+    const target = dragged
+      ? mobileDropTargets.find((id) => {
+          const bounds = mobileTargetBounds[id];
+          return bounds && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+        })
+      : undefined;
     setMobileDrag(null);
-  }, [mobileDrag, mobileDropTargets, viewportWidth, applyMailroomMove]);
+    if (!target) return;
+    const lineIds = mobileDrag.line
+      ? [mobileDrag.line.salesOrderLineId]
+      : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
+    applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
+  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove]);
 
   const WebDnD =
     Platform.OS === 'web'
@@ -682,7 +718,8 @@ export function PoMailroomBoard() {
                 onMobileDragStart={(x, y) => setMobileIncomingDrag({ id: row.id, x, y })}
                 onMobileDragMove={(x, y) => setMobileIncomingDrag((current) => current ? { ...current, x, y } : current)}
                 onMobileDragEnd={(x, y, dragged) => {
-                  const shouldOpen = dragged && y >= Dimensions.get('window').height - 245;
+                  const b = mobileIncomingTargetBounds;
+                  const shouldOpen = dragged && !!b && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
                   setMobileIncomingDrag(null);
                   if (shouldOpen) openIncomingReview(row.id);
                 }}
@@ -1066,7 +1103,7 @@ export function PoMailroomBoard() {
 
       {isPhone && mobileIncomingDrag ? (
         <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 z-50 h-[190px] bg-slate-950/10 items-center justify-end pb-7">
-          <View className="w-[76px] h-[76px] rounded-full border-2 border-sky-500 bg-white items-center justify-center" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 14, elevation: 9 }}>
+          <View ref={(node) => { mobileIncomingTargetRef.current = node; }} className="w-[76px] h-[76px] rounded-full border-2 border-sky-500 bg-white items-center justify-center" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 14, elevation: 9 }}>
             <View className="absolute w-[66px] h-[66px] rounded-full border border-sky-400 opacity-40" />
             <Ionicons name="clipboard-outline" size={31} color="#0284c7" />
           </View>
@@ -1082,8 +1119,15 @@ export function PoMailroomBoard() {
               const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
               const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
               const active = mobileDrag.y >= Dimensions.get('window').height - 245;
+              const bounds = mobileTargetBounds[target];
+              const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
               return (
-                <Animated.View key={target} className="flex-1 items-center" style={{ transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) }] }}>
+                <Animated.View
+                  key={target}
+                  ref={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }}
+                  className="flex-1 items-center"
+                  style={{ transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) }] }}
+                >
                   <View className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`} style={{ shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 14, elevation: 10 }}>
                     <Animated.View className="absolute w-[58px] h-[58px] rounded-full border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.72] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.18] }) }] }} />
                     <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
