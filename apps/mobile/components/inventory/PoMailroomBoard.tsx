@@ -45,7 +45,9 @@ import {
   MailroomPartialReasonModal,
   type PartialReasonRow,
 } from '@/components/inventory/MailroomPartialReasonModal';
-import { MailroomPoDetailDrawer } from '@/components/inventory/MailroomPoDetailDrawer.web';
+import { MailroomPoDetailDrawer } from '@/components/inventory/MailroomPoDetailDrawer';
+import { MailroomColumnReorderSheet } from '@/components/inventory/MailroomColumnReorderSheet';
+import { MailroomColumnResizeHandle } from '@/components/inventory/MailroomColumnResizeHandle';
 import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
 import { mailroomLineIdsForPoDrag } from '@/components/inventory/mailroom-line-ids';
 import { MailroomNativeMoveSheet } from '@/components/inventory/MailroomNativeMoveSheet';
@@ -59,11 +61,8 @@ import {
 import { errorMessageFromUnknown } from '@/utils/validation-errors';
 import { confirmThenRun } from '@/utils/confirm';
 import { useMailroomBoardLayout } from '@/hooks/useMailroomBoardLayout';
-import { gridTemplateForColumns } from '@/components/inventory/mailroom-board-layout';
-import {
-  countVisibleMailroomCards,
-  filterMailroomBoardColumns,
-} from '@/components/inventory/mailroom-board-client-filters';
+import { gridTemplateForColumns, mailroomColumnWidthPx } from '@/components/inventory/mailroom-board-layout';
+import { countVisibleMailroomCards } from '@/components/inventory/mailroom-board-client-filters';
 import {
   mailroomColumnHeaderStats,
   type MailroomColumnHeaderStats,
@@ -139,6 +138,7 @@ export function PoMailroomBoard() {
     line: MailroomBoardLine | null;
   } | null>(null);
   const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
+  const [columnReorderId, setColumnReorderId] = useState<MailroomColumnId | null>(null);
   const deleteInbound = useDeleteInboundOrder();
   const reviewDetail = useInboundOrder(reviewInboundId);
 
@@ -159,10 +159,7 @@ export function PoMailroomBoard() {
       }
     : { ...emptyBoard, needsReview: [], summary: undefined };
 
-  const columns = useMemo(
-    () => filterMailroomBoardColumns(columnsRaw, boardFilters),
-    [columnsRaw, boardFilters],
-  );
+  const columns = columnsRaw;
 
   const orderedColumnMetas = useMemo(() => {
     const byId = new Map(MAILROOM_COLUMNS.map((c) => [c.column, c]));
@@ -190,9 +187,8 @@ export function PoMailroomBoard() {
       columns,
       needsReview,
       visibleMailroomColumns.map((c) => c.column),
-      boardFilters,
     );
-  }, [visibleMailroomColumns, columns, needsReview, boardFilters]);
+  }, [visibleMailroomColumns, columns, needsReview]);
 
   const totalPoCardCount = summary?.totalActivePoCount ?? filteredPoCardCount;
 
@@ -238,6 +234,36 @@ export function PoMailroomBoard() {
     },
     [boardLayout],
   );
+
+  const handleMoveColumnBefore = useCallback(
+    (draggedId: MailroomColumnId, beforeColumnId: MailroomColumnId) => {
+      const order = boardLayout.orderedColumnIds;
+      const fromIndex = order.indexOf(draggedId);
+      const toIndex = order.indexOf(beforeColumnId);
+      if (fromIndex < 0 || toIndex < 0) return;
+      boardLayout.reorderColumn(fromIndex, toIndex);
+    },
+    [boardLayout],
+  );
+
+  const handleMoveColumnToEnd = useCallback(
+    (draggedId: MailroomColumnId) => {
+      const order = boardLayout.orderedColumnIds;
+      const fromIndex = order.indexOf(draggedId);
+      if (fromIndex < 0) return;
+      boardLayout.reorderColumn(fromIndex, order.length - 1);
+    },
+    [boardLayout],
+  );
+
+  const columnHeaderExtras = (columnId: MailroomColumnId, reorderIndex: number) => ({
+    reorderIndex,
+    onToggleExpandedWidth: () => handleToggleExpandedWidth(columnId),
+    onCollapseToRail: () => handleCollapseToRail(columnId),
+    onExpandFromCollapsed: () => handleExpandFromCollapsed(columnId),
+    onNativeReorderPress:
+      Platform.OS !== 'web' ? () => setColumnReorderId(columnId) : undefined,
+  });
 
   useEffect(() => {
     setExpandedPoIds((prev) => {
@@ -491,11 +517,20 @@ export function PoMailroomBoard() {
         </View>
       );
     }
+    const widthPx = mailroomColumnWidthPx(meta.column, boardLayout.layout.columns);
     return (
       <View
         key="incoming"
-        className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[260px] ${meta.borderClass}`}
+        className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
+        style={{ width: widthPx, minWidth: 260, flexShrink: 0 }}
       >
+        {Platform.OS !== 'web' ? (
+          <MailroomColumnResizeHandle
+            columnId={meta.column}
+            currentWidthPx={widthPx}
+            onResize={boardLayout.setColumnWidth}
+          />
+        ) : null}
         <MailroomColumnHeader
           columnId={meta.column}
           title={meta.title}
@@ -504,10 +539,7 @@ export function PoMailroomBoard() {
           accentClass={meta.accentClass}
           stats={stats}
           mode={mode}
-          reorderIndex={reorderIndex}
-          onToggleExpandedWidth={() => handleToggleExpandedWidth(meta.column)}
-          onCollapseToRail={() => handleCollapseToRail(meta.column)}
-          onExpandFromCollapsed={() => handleExpandFromCollapsed(meta.column)}
+          {...columnHeaderExtras(meta.column, reorderIndex)}
         />
         <View className="p-2">
           {rows.length === 0 ? (
@@ -555,11 +587,20 @@ export function PoMailroomBoard() {
       );
     }
     const wide = mode === 'expanded';
+    const widthPx = mailroomColumnWidthPx(columnId, boardLayout.layout.columns);
     return (
       <View
         key={columnId}
-        className={`rounded-2xl border-2 overflow-hidden mb-3 flex-1 min-w-[260px] ${meta.borderClass}`}
+        className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
+        style={{ width: widthPx, minWidth: 260, flexShrink: 0 }}
       >
+        {Platform.OS !== 'web' ? (
+          <MailroomColumnResizeHandle
+            columnId={columnId}
+            currentWidthPx={widthPx}
+            onResize={boardLayout.setColumnWidth}
+          />
+        ) : null}
         <MailroomColumnHeader
           columnId={columnId}
           title={meta.title}
@@ -568,10 +609,7 @@ export function PoMailroomBoard() {
           accentClass={meta.accentClass}
           stats={stats}
           mode={mode}
-          reorderIndex={reorderIndex}
-          onToggleExpandedWidth={() => handleToggleExpandedWidth(columnId)}
-          onCollapseToRail={() => handleCollapseToRail(columnId)}
-          onExpandFromCollapsed={() => handleExpandFromCollapsed(columnId)}
+          {...columnHeaderExtras(columnId, reorderIndex)}
         />
         <View className="p-2">
           {cards.length === 0 ? (
@@ -753,13 +791,20 @@ export function PoMailroomBoard() {
         onSubmit={submitPartialReasons}
       />
 
-      {Platform.OS === 'web' ? (
-        <MailroomPoDetailDrawer
-          salesOrderId={detailSalesOrderId}
-          onClose={() => setDetailSalesOrderId(null)}
-          fullScreen={isPhone}
-        />
-      ) : null}
+      <MailroomPoDetailDrawer
+        salesOrderId={detailSalesOrderId}
+        onClose={() => setDetailSalesOrderId(null)}
+        {...(Platform.OS === 'web' ? { fullScreen: isPhone } : {})}
+      />
+
+      <MailroomColumnReorderSheet
+        visible={columnReorderId != null}
+        columnId={columnReorderId}
+        orderedColumnIds={boardLayout.orderedColumnIds}
+        onClose={() => setColumnReorderId(null)}
+        onMoveBefore={handleMoveColumnBefore}
+        onMoveToEnd={handleMoveColumnToEnd}
+      />
 
       <InboundOrderReviewModal
         message={reviewInboundId ? reviewMessage : null}

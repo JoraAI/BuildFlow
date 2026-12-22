@@ -84,6 +84,11 @@ export function mailroomBoardFiltersToApi(
     ...(state.receivedFrom ? { receivedFrom: state.receivedFrom } : {}),
     ...(state.receivedTo ? { receivedTo: state.receivedTo } : {}),
     ...(state.delayedOnly ? { delayedOnly: true } : {}),
+    ...(state.partialAgingOnly ? { partialAgingOnly: true } : {}),
+    ...(state.dueSoonOnly ? { dueSoonOnly: true } : {}),
+    ...(state.overdueOnly ? { overdueOnly: true } : {}),
+    ...(state.shipByFrom ? { shipByFrom: state.shipByFrom } : {}),
+    ...(state.shipByTo ? { shipByTo: state.shipByTo } : {}),
     ...(state.reasonCategory ? { reasonCategory: state.reasonCategory } : {}),
   };
 }

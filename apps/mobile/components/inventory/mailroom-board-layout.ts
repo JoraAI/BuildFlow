@@ -73,6 +73,17 @@ export function normalizeMailroomBoardLayout(
   return { version: 1, columnOrder, columns };
 }
 
+export function mailroomColumnWidthPx(
+  columnId: MailroomColumnId,
+  columns: MailroomBoardLayoutPrefs['columns'],
+): number {
+  const pref = columns?.[columnId];
+  if (pref?.mode === 'collapsed') return MAILROOM_COLUMN_COLLAPSED_PX;
+  if (typeof pref?.widthPx === 'number') return pref.widthPx;
+  if (pref?.mode === 'expanded') return MAILROOM_COLUMN_EXPANDED_PX;
+  return MAILROOM_COLUMN_MIN_PX;
+}
+
 export function gridTemplateForColumns(
   order: MailroomColumnId[],
   columns: MailroomBoardLayoutPrefs['columns'],

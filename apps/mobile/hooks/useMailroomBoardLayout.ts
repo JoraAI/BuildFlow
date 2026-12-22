@@ -61,7 +61,8 @@ export function useMailroomBoardLayout() {
       const order = [...layout.columnOrder];
       if (fromIndex >= order.length || toIndex >= order.length) return;
       const [moved] = order.splice(fromIndex, 1);
-      order.splice(toIndex, 0, moved!);
+      const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
+      order.splice(insertAt, 0, moved!);
       persist({ ...layout, columnOrder: order });
     },
     [layout, persist],

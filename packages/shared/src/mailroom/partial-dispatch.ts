@@ -48,6 +48,15 @@ export function isMailroomOutstandingDelayed(
   return mailroomOutstandingCalendarDays(partialSinceIso, today) > MAILROOM_PARTIAL_DELAY_DAYS;
 }
 
+/** 0–2 normal, 3–4 aging, >4 delayed (aligns with mailroom board UX). */
+export function mailroomPartialAgingTier(
+  outstandingDays: number,
+): 'normal' | 'aging' | 'delayed' {
+  if (outstandingDays > MAILROOM_PARTIAL_DELAY_DAYS) return 'delayed';
+  if (outstandingDays >= 3) return 'aging';
+  return 'normal';
+}
+
 export function mailroomDelayThresholdDate(today = todayDateOnly()): string {
   return addCalendarDays(today, -MAILROOM_PARTIAL_DELAY_DAYS);
 }

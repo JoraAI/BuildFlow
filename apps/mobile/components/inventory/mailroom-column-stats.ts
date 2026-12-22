@@ -2,7 +2,7 @@ import type { MailroomBoard, MailroomPoCard } from '@/services/inbound-orders.qu
 import type { MailroomColumnId } from '@/components/inventory/mailroom-queue-lanes';
 import { cardsForColumn } from '@/components/inventory/mailroom-queue-lanes';
 import type { MailroomIncomingRow } from '@/services/inbound-orders.queries';
-import { MAILROOM_PARTIAL_DELAY_DAYS } from '@buildflow/shared';
+import { mailroomPartialAgingTier } from '@buildflow/shared';
 
 export type MailroomColumnHeaderStats = {
   poCount: number;
@@ -12,11 +12,7 @@ export type MailroomColumnHeaderStats = {
   agingItemCount: number;
 };
 
-export function partialAgingTier(outstandingDays: number): 'normal' | 'aging' | 'delayed' {
-  if (outstandingDays > MAILROOM_PARTIAL_DELAY_DAYS) return 'delayed';
-  if (outstandingDays >= 3) return 'aging';
-  return 'normal';
-}
+export const partialAgingTier = mailroomPartialAgingTier;
 
 function statsFromCards(cards: MailroomPoCard[]): Omit<MailroomColumnHeaderStats, 'poCount'> {
   let lineCount = 0;

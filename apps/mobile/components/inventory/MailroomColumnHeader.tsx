@@ -23,6 +23,7 @@ type Props = {
   onColumnDragStart?: (columnId: MailroomColumnId, index: number) => void;
   onColumnDragOver?: (e: unknown) => void;
   onColumnDrop?: (targetColumnId: MailroomColumnId, targetIndex: number) => void;
+  onNativeReorderPress?: () => void;
 };
 
 function statsLines(stats: MailroomColumnHeaderStats, columnId: MailroomColumnId): string[] {
@@ -89,9 +90,22 @@ export function MailroomColumnHeader({
   onColumnDragStart,
   onColumnDragOver,
   onColumnDrop,
+  onNativeReorderPress,
 }: Props) {
   const showSubtitle = mode === 'expanded';
   const statText = statsLines(stats, columnId).join(' · ');
+
+  const nativeReorder =
+    Platform.OS !== 'web' && onNativeReorderPress ? (
+      <Pressable
+        onPress={onNativeReorderPress}
+        hitSlop={8}
+        accessibilityLabel={`Reorder ${title} column`}
+        className="px-1 py-1 shrink-0"
+      >
+        <Ionicons name="swap-horizontal" size={16} color="#94a3b8" />
+      </Pressable>
+    ) : null;
 
   const reorderHandle =
     Platform.OS === 'web' && onColumnDragStart ? (
@@ -115,6 +129,7 @@ export function MailroomColumnHeader({
     <View className={`px-2 py-2 border-b border-border/60 ${headerClass} rounded-t-2xl`}>
       <View className="flex-row items-start gap-0.5">
         {reorderHandle}
+        {nativeReorder}
         <View className="flex-1 min-w-0">
           <Text className="text-xs font-bold text-text uppercase tracking-wide" numberOfLines={2}>
             {title}

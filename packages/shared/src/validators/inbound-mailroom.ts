@@ -127,6 +127,11 @@ export const mailroomBoardFilterSchema = z.object({
   channel: z.enum(['EMAIL', 'WHATSAPP', 'ALL']).optional(),
   reasonCategory: mailroomPartialReasonSchema.optional(),
   delayedOnly: z.coerce.boolean().optional(),
+  partialAgingOnly: z.coerce.boolean().optional(),
+  dueSoonOnly: z.coerce.boolean().optional(),
+  overdueOnly: z.coerce.boolean().optional(),
+  shipByFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  shipByTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   stage: z
     .enum(['po', 'to_be_dispatched', 'packing', 'dispatched', 'partial_dispatched'])
     .optional(),

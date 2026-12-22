@@ -18,6 +18,7 @@ import {
   type PatchMailroomShipByInput,
   type PatchMailroomPartialReasonInput,
   type MailroomBoardFilterInput,
+  mailroomPartialAgingTier,
 } from '@buildflow/shared';
 import {
   applyPartialHoldsForLines,
@@ -322,6 +323,27 @@ export function mailroomIncomingPreviewFromExtract(extractJson: unknown): Inboun
   };
 }
 
+function cardHasDueSoonUrgency(card: BoardCard): boolean {
+  if (card.sla === 'due_soon') return true;
+  return card.lines.some((l) => l.remainingQty > 0.0001 && l.sla === 'due_soon');
+}
+
+function cardHasOverdueOutstanding(card: BoardCard): boolean {
+  const remaining = card.remainingLineQty ?? 0;
+  if (remaining <= 0.0001) return false;
+  if (card.sla === 'overdue') return true;
+  return card.lines.some((l) => l.remainingQty > 0.0001 && l.sla === 'overdue');
+}
+
+function cardHasPartialAging(card: BoardCard): boolean {
+  return card.lines.some((l) => {
+    const hold = l.partialHold;
+    if (!hold || l.remainingQty <= 0.0001) return false;
+    const tier = mailroomPartialAgingTier(hold.outstandingDays);
+    return tier === 'aging' || tier === 'delayed' || hold.delayed;
+  });
+}
+
 function mailroomCardMatchesFilters(
   card: BoardCard,
   row: InboundWithSo,
@@ -345,11 +367,25 @@ function mailroomCardMatchesFilters(
   if (filters.receivedFrom && card.receivedAt.slice(0, 10) < filters.receivedFrom) return false;
   if (filters.receivedTo && card.receivedAt.slice(0, 10) > filters.receivedTo) return false;
   if (filters.delayedOnly && !card.hasDelayedLine) return false;
+  if (filters.partialAgingOnly && !cardHasPartialAging(card)) return false;
+  if (filters.dueSoonOnly && !cardHasDueSoonUrgency(card)) return false;
+  if (filters.overdueOnly && !cardHasOverdueOutstanding(card)) return false;
+  if (filters.shipByFrom && card.shipBy.slice(0, 10) < filters.shipByFrom) return false;
+  if (filters.shipByTo && card.shipBy.slice(0, 10) > filters.shipByTo) return false;
   if (filters.reasonCategory) {
     const hit = card.lines.some((l) => l.partialHold?.reasonCategory === filters.reasonCategory);
     if (!hit) return false;
   }
   return true;
+}
+
+/** Exported for unit tests (board filter predicates). */
+export function mailroomBoardCardPassesFiltersForTest(
+  card: BoardCard,
+  filters: MailroomBoardFilterInput,
+): boolean {
+  const stubRow = { channel: card.channel } as InboundWithSo;
+  return mailroomCardMatchesFilters(card, stubRow, filters);
 }
 
 function collectMailroomCustomerNames(

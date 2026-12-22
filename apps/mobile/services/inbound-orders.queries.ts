@@ -224,10 +224,15 @@ export type MailroomBoardFilters = {
   q?: string;
   receivedFrom?: string;
   receivedTo?: string;
+  shipByFrom?: string;
+  shipByTo?: string;
   customers?: string[];
   channel?: 'EMAIL' | 'WHATSAPP' | 'ALL';
   reasonCategory?: string;
   delayedOnly?: boolean;
+  partialAgingOnly?: boolean;
+  dueSoonOnly?: boolean;
+  overdueOnly?: boolean;
   stage?: MailroomColumnId;
 };
 
@@ -261,6 +266,11 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
       if (filters?.channel) params.set('channel', filters.channel);
       if (filters?.reasonCategory) params.set('reasonCategory', filters.reasonCategory);
       if (filters?.delayedOnly) params.set('delayedOnly', 'true');
+      if (filters?.partialAgingOnly) params.set('partialAgingOnly', 'true');
+      if (filters?.dueSoonOnly) params.set('dueSoonOnly', 'true');
+      if (filters?.overdueOnly) params.set('overdueOnly', 'true');
+      if (filters?.shipByFrom) params.set('shipByFrom', filters.shipByFrom);
+      if (filters?.shipByTo) params.set('shipByTo', filters.shipByTo);
       if (filters?.stage) params.set('stage', filters.stage);
       if (filters?.customers?.length) {
         for (const name of filters.customers) params.append('customers', name);

@@ -5,6 +5,7 @@ import {
   mailroomIncomingPreviewFromExtract,
   mergeInvoiceExtractLines,
   mailroomLineInBoardColumn,
+  mailroomBoardCardPassesFiltersForTest,
   parseDispatchInvoiceLinesFromText,
 } from '../../services/inbound-mailroom.service';
 
@@ -20,6 +21,43 @@ describe('mailroom board SLA buckets', () => {
     expect(shipBySla(shipBy, today)).toBe('ok');
     expect(shipBySla(today, today)).toBe('due_soon');
     expect(shipBySla(addCalendarDays(today, -1), today)).toBe('overdue');
+  });
+
+  it('board filters due soon and ship-by range on cards', () => {
+    const base = {
+      inboundId: 'in1',
+      salesOrderId: 'so1',
+      soNumber: 'SO-1',
+      customerName: 'Acme',
+      channel: 'EMAIL',
+      externalPoNumber: null,
+      receivedAt: '2026-12-01T00:00:00.000Z',
+      shipBy: '2026-12-20',
+      sla: 'due_soon' as const,
+      lines: [
+        {
+          salesOrderLineId: 'ln1',
+          itemName: 'Widget',
+          remainingQty: 2,
+          unit: 'nos',
+          reservedQty: 0,
+          shipBy: '2026-12-20',
+          sla: 'due_soon' as const,
+          mailroomLane: 'OPEN' as const,
+          deliveredQty: 0,
+          orderedQty: 2,
+        },
+      ],
+      lineCount: 1,
+      dispatchedLineQty: 0,
+      remainingLineQty: 2,
+      fulfillmentPercent: 0,
+      hasDelayedLine: false,
+    };
+    expect(mailroomBoardCardPassesFiltersForTest(base, { dueSoonOnly: true })).toBe(true);
+    expect(mailroomBoardCardPassesFiltersForTest(base, { overdueOnly: true })).toBe(false);
+    expect(mailroomBoardCardPassesFiltersForTest(base, { shipByFrom: '2026-12-21' })).toBe(false);
+    expect(mailroomBoardCardPassesFiltersForTest(base, { shipByTo: '2026-12-20' })).toBe(true);
   });
 
   it('card SLA is worst of line SLAs', () => {
