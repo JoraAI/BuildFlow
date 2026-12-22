@@ -903,14 +903,18 @@ export async function uploadExternalInvoice(
   if (!so) throw ApiError.notFound('Sales order not found');
 
   const openLines = await listOpenShipments(companyId, userId, role);
-  const packagingLineIds = new Set(
-    so.lines.filter((l) => l.mailroomLane === 'PACKAGING').map((l) => l.id),
+  // Dispatch proof may cover both first-time Packing lines and outstanding
+  // quantities from a previous partial dispatch.
+  const dispatchableLineIds = new Set(
+    so.lines
+      .filter((line) => line.mailroomLane === 'PACKAGING' || line.mailroomLane === 'PARTIAL_DISPATCHED')
+      .map((line) => line.id),
   );
   const openForOrder = openLines.filter(
-    (l) => l.salesOrderId === so.id && packagingLineIds.has(l.salesOrderLineId),
+    (line) => line.salesOrderId === so.id && dispatchableLineIds.has(line.salesOrderLineId),
   );
   if (openForOrder.length === 0) {
-    throw ApiError.badRequest('Move lines to Yet to dispatch before uploading dispatch proof');
+    throw ApiError.badRequest('Move outstanding PO lines to Packing or Partial Dispatched before uploading dispatch proof');
   }
 
   const extractResult = await extractExternalInvoiceLines(
