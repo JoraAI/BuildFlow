@@ -966,6 +966,7 @@ async function runVehicleDispatch(
     transportMode?: 'OWN' | 'THIRD_PARTY';
     transporterName?: string | null;
     lines: Array<{ salesOrderLineId: string; quantity: number }>;
+    onDispatchTransaction?: (tx: Prisma.TransactionClient) => Promise<void>;
   },
 ) {
   const fleet = await assertFleetVehicleForCompany(companyId, opts.fleetVehicleId);
@@ -994,7 +995,9 @@ async function runVehicleDispatch(
     })),
   });
 
-  const dispatched = await dispatchDeliveryRun(companyId, userId, role, draft.id);
+  const dispatched = await dispatchDeliveryRun(companyId, userId, role, draft.id, {
+    onDispatchTransaction: opts.onDispatchTransaction,
+  });
   return dispatched;
 }
 
@@ -1065,7 +1068,12 @@ export async function confirmMailroomDispatch(
     throw ApiError.badRequest('Partial-dispatch reasons must match lines with outstanding quantities');
   }
 
-  const run = await runVehicleDispatch(companyId, userId, role, {
+  const dispatchedAt = new Date();
+  const fullyShippedLineIds = lines
+    .filter((line) => !partialLineIds.includes(line.id))
+    .map((line) => line.id);
+
+  return runVehicleDispatch(companyId, userId, role, {
     soNumber: doc.salesOrder.soNumber,
     fleetVehicleId: input.fleetVehicleId,
     driverName: input.driverName,
@@ -1075,54 +1083,48 @@ export async function confirmMailroomDispatch(
       salesOrderLineId: m.salesOrderLineId,
       quantity: m.quantity,
     })),
+    onDispatchTransaction: async (tx) => {
+      const updated = await tx.salesOrderLine.updateMany({
+        where: {
+          id: { in: lineIds },
+          salesOrderId: doc.salesOrderId,
+          mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
+        },
+        data: { mailroomLane: 'DISPATCHED' },
+      });
+      if (updated.count !== lines.length) {
+        throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+      }
+      if (partialLineIds.length > 0) {
+        await tx.salesOrderLine.updateMany({
+          where: { id: { in: partialLineIds }, salesOrderId: doc.salesOrderId },
+          data: { mailroomLane: 'PARTIAL_DISPATCHED' },
+        });
+        await applyPartialHoldsForLines(companyId, userId, reasons, tx);
+      }
+      if (fullyShippedLineIds.length > 0) {
+        await tx.salesOrderLinePartialHold.updateMany({
+          where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
+          data: { active: false, clearedAt: dispatchedAt },
+        });
+      }
+      const applied = await tx.externalDispatchDocument.updateMany({
+        where: { id: doc.id, companyId, status: 'REVIEW' },
+        data: {
+          status: 'APPLIED',
+          fleetVehicleId: input.fleetVehicleId,
+          dispatchedAt,
+          matchJson: {
+            ...(doc.matchJson as object),
+            applied: input.matches,
+          } as Prisma.InputJsonValue,
+        },
+      });
+      if (applied.count !== 1) {
+        throw ApiError.conflict('Dispatch document was already processed. Refresh the mailroom.');
+      }
+    },
   });
-
-  const dispatchedAt = new Date();
-  const fullyShippedLineIds = lines
-    .filter((line) => !partialLineIds.includes(line.id))
-    .map((line) => line.id);
-
-  if (partialLineIds.length > 0) {
-    await applyPartialHoldsForLines(companyId, userId, reasons);
-  }
-
-  await prisma.$transaction([
-    ...(fullyShippedLineIds.length > 0
-      ? [
-          prisma.salesOrderLine.updateMany({
-            where: { id: { in: fullyShippedLineIds } },
-            data: { mailroomLane: 'DISPATCHED' },
-          }),
-        ]
-      : []),
-    ...(partialLineIds.length > 0
-      ? [
-          prisma.salesOrderLine.updateMany({
-            where: { id: { in: partialLineIds } },
-            data: { mailroomLane: 'PARTIAL_DISPATCHED' },
-          }),
-        ]
-      : []),
-    prisma.externalDispatchDocument.update({
-      where: { id: doc.id },
-      data: {
-        status: 'APPLIED',
-        fleetVehicleId: input.fleetVehicleId,
-        deliveryRunId: run.id,
-        dispatchedAt,
-        matchJson: {
-          ...(doc.matchJson as object),
-          applied: input.matches,
-        } as Prisma.InputJsonValue,
-      },
-    }),
-  ]);
-
-  if (fullyShippedLineIds.length > 0) {
-    await clearActivePartialHolds(companyId, fullyShippedLineIds);
-  }
-
-  return run;
 }
 
 export async function getMailroomPoDetail(
@@ -1275,7 +1277,9 @@ export async function directVehicleDispatch(
     throw ApiError.badRequest('Provide one dispatch-level reason for all outstanding quantities');
   }
 
-  const run = await runVehicleDispatch(companyId, userId, role, {
+  const fullyShippedLineIds = lines.filter((line) => !partialLineIds.includes(line.id)).map((line) => line.id);
+  const dispatchedAt = new Date();
+  return runVehicleDispatch(companyId, userId, role, {
     soNumber: so.soNumber,
     fleetVehicleId: input.fleetVehicleId,
     driverName: input.driverName,
@@ -1285,27 +1289,33 @@ export async function directVehicleDispatch(
       salesOrderLineId: m.salesOrderLineId,
       quantity: m.quantity,
     })),
-  });
-
-  const fullyShippedLineIds = lines.filter((line) => !partialLineIds.includes(line.id)).map((line) => line.id);
-  await prisma.$transaction(async (tx) => {
-    if (fullyShippedLineIds.length) {
-      await tx.salesOrderLine.updateMany({
-        where: { id: { in: fullyShippedLineIds }, salesOrderId: input.salesOrderId },
+    onDispatchTransaction: async (tx) => {
+      const updated = await tx.salesOrderLine.updateMany({
+        where: {
+          id: { in: lineIds },
+          salesOrderId: input.salesOrderId,
+          mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
+        },
         data: { mailroomLane: 'DISPATCHED' },
       });
-    }
-    if (partialLineIds.length) {
-      await tx.salesOrderLine.updateMany({
-        where: { id: { in: partialLineIds }, salesOrderId: input.salesOrderId },
-        data: { mailroomLane: 'PARTIAL_DISPATCHED' },
-      });
-    }
+      if (updated.count !== lines.length) {
+        throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+      }
+      if (partialLineIds.length) {
+        await tx.salesOrderLine.updateMany({
+          where: { id: { in: partialLineIds }, salesOrderId: input.salesOrderId },
+          data: { mailroomLane: 'PARTIAL_DISPATCHED' },
+        });
+        await applyPartialHoldsForLines(companyId, userId, reasons, tx);
+      }
+      if (fullyShippedLineIds.length) {
+        await tx.salesOrderLinePartialHold.updateMany({
+          where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
+          data: { active: false, clearedAt: dispatchedAt },
+        });
+      }
+    },
   });
-  if (partialLineIds.length) await applyPartialHoldsForLines(companyId, userId, reasons);
-  if (fullyShippedLineIds.length) await clearActivePartialHolds(companyId, fullyShippedLineIds);
-
-  return run;
 }
 
 /** @deprecated Use confirmMailroomDispatch */
