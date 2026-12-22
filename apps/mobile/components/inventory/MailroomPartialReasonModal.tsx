@@ -60,7 +60,7 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
           <View className="px-4 py-3 border-b border-border">
             <Text className="text-base font-bold text-text">Outstanding item reasons</Text>
             <Text className="text-xs text-muted mt-1">
-              Every balance line needs a reason before Partially Dispatched.
+              Every balance line needs a reason before Partial Dispatched.
             </Text>
           </View>
           <ScrollView className="max-h-[60vh] px-4 py-3">

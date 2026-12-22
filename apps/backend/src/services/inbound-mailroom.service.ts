@@ -216,7 +216,8 @@ export function mailroomLineInBoardColumn(
     case 'PARTIAL_DISPATCHED':
       return line.mailroomLane === 'PARTIAL_DISPATCHED' && remainingQty > 0;
     case 'DISPATCHED':
-      return delivered > 0 && remainingQty <= 0.0001;
+      // Partial ships: same line can appear here (shipped qty) and in PARTIAL_DISPATCHED (balance).
+      return delivered > 0;
     default:
       return false;
   }

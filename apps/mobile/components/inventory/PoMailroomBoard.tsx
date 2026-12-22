@@ -109,7 +109,7 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
         <SummaryCard label="To be Dispatched" value={summary.toBeDispatchedCount ?? summary.openPoCount} />
         <SummaryCard label="Packing" value={summary.packingCount ?? summary.packagingPoCount} />
         <SummaryCard label="Dispatched" value={summary.dispatchedPoCount} />
-        <SummaryCard label="Partially Dispatched" value={summary.partialDispatchedCount ?? 0} />
+        <SummaryCard label="Partial Dispatched" value={summary.partialDispatchedCount ?? 0} />
         <SummaryCard label="Overdue Items" value={summary.overduePartialItems ?? 0} tone="danger" />
       </ScrollView>
     </View>
@@ -505,7 +505,7 @@ export function PoMailroomBoard() {
         })
         .then(() => {
           setPartialPreset(null);
-          toast.success('Moved to Partially Dispatched');
+          toast.success('Moved to Partial Dispatched');
         })
         .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not save reasons')));
     },
