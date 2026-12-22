@@ -664,19 +664,35 @@ export async function patchMailroomLane(
   }
 
   if (input.lane === 'PARTIAL_DISPATCHED') {
-    const reasons = input.partialReasons ?? [];
+    const reasons = input.partialReason
+      ? ids.map((salesOrderLineId) => ({ salesOrderLineId, ...input.partialReason! }))
+      : input.partialReasons ?? [];
     const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
     if (reasonIds.length !== ids.length || new Set(reasonIds).size !== ids.length ||
         ids.some((id) => !reasonIds.includes(id))) {
-      throw ApiError.badRequest('Provide exactly one partial-dispatch reason for each selected line');
+      throw ApiError.badRequest('Provide one dispatch-level reason and note for the selected lines');
     }
-    await applyPartialHoldsForLines(companyId, userId, reasons);
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.salesOrderLine.updateMany({
+        where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: fromLane },
+        data: { mailroomLane: input.lane },
+      });
+      if (updated.count !== ids.length) {
+        throw ApiError.conflict('One or more PO lines changed. Refresh and retry.');
+      }
+      await applyPartialHoldsForLines(companyId, userId, reasons, tx);
+    });
+    return { updated: ids.length, lane: input.lane };
   }
 
-  await prisma.salesOrderLine.updateMany({
-    where: { id: { in: ids }, salesOrder: { companyId } },
+  const updated = await prisma.salesOrderLine.updateMany({
+    where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: fromLane },
     data: { mailroomLane: input.lane },
   });
+  if (updated.count !== ids.length) {
+    throw ApiError.conflict('One or more PO lines changed. Refresh and retry.');
+  }
   return { updated: ids.length, lane: input.lane };
 }
 
