@@ -10,6 +10,7 @@ import {
   type MailroomColumnDisplayMode,
   type MailroomBoardFlow,
   defaultColumnPositionsForOrder,
+  enforceMailroomWorkflowColumnOrder,
   MAILROOM_COLUMN_BODY_MIN_PX,
   MAILROOM_COLUMN_BODY_MAX_PX,
 } from '@/components/inventory/mailroom-board-layout';
@@ -67,7 +68,11 @@ export function useMailroomBoardLayout() {
       const [moved] = order.splice(fromIndex, 1);
       const insertAt = toIndex > fromIndex ? toIndex - 1 : toIndex;
       order.splice(insertAt, 0, moved!);
-      persist({ ...layout, columnOrder: order });
+      const columnOrder =
+        (layout.boardFlow ?? 'horizontal') === 'free'
+          ? order
+          : enforceMailroomWorkflowColumnOrder(order);
+      persist({ ...layout, columnOrder });
     },
     [layout, persist],
   );
@@ -130,6 +135,10 @@ export function useMailroomBoardLayout() {
     (boardFlow: MailroomBoardFlow, seedStack: 'vertical' | 'horizontal' | 'auto' = 'auto') => {
       const prevFlow = layout.boardFlow ?? 'horizontal';
       let columnPositions = layout.columnPositions;
+      const columnOrder =
+        boardFlow === 'free'
+          ? layout.columnOrder
+          : enforceMailroomWorkflowColumnOrder(layout.columnOrder);
       if (boardFlow === 'free') {
         const stackFrom =
           seedStack === 'auto'
@@ -138,13 +147,13 @@ export function useMailroomBoardLayout() {
               : 'horizontal'
             : seedStack;
         const seeded = defaultColumnPositionsForOrder(
-          layout.columnOrder,
+          columnOrder,
           layout.columns,
           stackFrom,
         );
         columnPositions = { ...seeded, ...columnPositions };
       }
-      persist({ ...layout, boardFlow, columnPositions });
+      persist({ ...layout, boardFlow, columnOrder, columnPositions });
     },
     [layout, persist],
   );

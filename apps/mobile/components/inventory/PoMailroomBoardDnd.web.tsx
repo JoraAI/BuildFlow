@@ -89,14 +89,15 @@ function buildColumnDraggables(cards: MailroomPoCard[]): FlatDrag[] {
   return cards.map((card) => ({ kind: 'po', card, id: poDraggableId(card.salesOrderId) }));
 }
 
-function droppableBodyStyle(bodyLoose: boolean, bodyHeightPx: number): React.CSSProperties {
-  if (bodyLoose) return { overflowY: 'visible', minHeight: 120 };
+function droppableBodyStyle(bodyHeightPx: number): React.CSSProperties {
   return {
     height: bodyHeightPx,
     maxHeight: bodyHeightPx,
     minHeight: 160,
     overflowY: 'auto',
+    overflowX: 'hidden',
     flexShrink: 0,
+    flexGrow: 0,
   };
 }
 
@@ -213,17 +214,17 @@ function IncomingColumn({
   droppableId,
   rows,
   onOpenReview,
-  bodyLoose,
   gripOnly,
   wide,
+  stackedSection,
 }: {
   chrome: ColumnChromeProps;
   droppableId: string;
   rows: MailroomIncomingRow[];
   onOpenReview: (inboundId: string) => void;
-  bodyLoose: boolean;
   gripOnly: boolean;
   wide: boolean;
+  stackedSection?: boolean;
 }) {
   const mode = chrome.layoutColumns?.[chrome.columnId]?.mode ?? 'normal';
   const collapsed = mode === 'collapsed';
@@ -249,7 +250,9 @@ function IncomingColumn({
 
   return (
     <View
-      className={`mailroom-kanban-column relative rounded-2xl border-2 min-w-0 flex flex-col ${chrome.borderClass}`}
+      className={`mailroom-kanban-column relative rounded-2xl border-2 min-w-0 flex flex-col overflow-hidden shrink-0 ${chrome.borderClass} ${
+        stackedSection ? 'w-full' : ''
+      }`}
       style={mailroomCardShadowStyle()}
     >
       <ColumnResizeHandle columnId={chrome.columnId} onResize={chrome.onColumnResize} />
@@ -280,8 +283,8 @@ function IncomingColumn({
             ref={provided.innerRef}
             {...provided.droppableProps}
             {...mailroomColumnDropHandlers(chrome.columnId, chrome.onColumnReorder)}
-            className="p-2 mailroom-kanban-droppable flex-1 min-h-0"
-            style={droppableBodyStyle(bodyLoose, bodyHeightPx)}
+            className="p-2 mailroom-kanban-droppable min-h-0"
+            style={droppableBodyStyle(bodyHeightPx)}
           >
             {rows.length === 0 ? (
               <Text className="text-[11px] text-muted text-center py-6 px-2">
@@ -330,13 +333,11 @@ function IncomingColumn({
           </div>
         )}
       </Droppable>
-      {!bodyLoose ? (
-        <ColumnBodyResizeHandle
-          columnId={chrome.columnId}
-          startHeightPx={bodyHeightPx}
-          onResize={chrome.onColumnBodyResize}
-        />
-      ) : null}
+      <ColumnBodyResizeHandle
+        columnId={chrome.columnId}
+        startHeightPx={bodyHeightPx}
+        onResize={chrome.onColumnBodyResize}
+      />
     </View>
   );
 }
@@ -349,9 +350,9 @@ function PoColumn({
   expandedIds,
   onToggleExpand,
   allowDrag,
-  bodyLoose,
   gripOnly,
   wide,
+  stackedSection,
   onOpenPoDetail,
 }: {
   chrome: ColumnChromeProps;
@@ -361,9 +362,9 @@ function PoColumn({
   expandedIds: Set<string>;
   onToggleExpand: (salesOrderId: string) => void;
   allowDrag: boolean;
-  bodyLoose: boolean;
   gripOnly: boolean;
   wide: boolean;
+  stackedSection?: boolean;
   onOpenPoDetail?: (salesOrderId: string) => void;
 }) {
   const columnId = chrome.columnId;
@@ -392,7 +393,9 @@ function PoColumn({
 
   return (
     <View
-      className={`mailroom-kanban-column relative rounded-2xl border-2 min-w-0 flex flex-col ${chrome.borderClass}`}
+      className={`mailroom-kanban-column relative rounded-2xl border-2 min-w-0 flex flex-col overflow-hidden shrink-0 ${chrome.borderClass} ${
+        stackedSection ? 'w-full' : ''
+      }`}
       style={mailroomCardShadowStyle()}
     >
       <ColumnResizeHandle columnId={columnId} onResize={chrome.onColumnResize} />
@@ -421,8 +424,8 @@ function PoColumn({
             ref={provided.innerRef}
             {...provided.droppableProps}
             {...mailroomColumnDropHandlers(columnId, chrome.onColumnReorder)}
-            className={`p-2 mailroom-kanban-droppable flex-1 min-h-0 ${snapshot.isDraggingOver ? 'bg-primary/5' : ''}`}
-            style={droppableBodyStyle(bodyLoose, bodyHeightPx)}
+            className={`p-2 mailroom-kanban-droppable min-h-0 ${snapshot.isDraggingOver ? 'bg-primary/5' : ''}`}
+            style={droppableBodyStyle(bodyHeightPx)}
           >
             {cards.length === 0 ? (
               <Text className="text-[11px] text-muted text-center py-6 px-2">
@@ -569,13 +572,11 @@ function PoColumn({
           </div>
         )}
       </Droppable>
-      {!bodyLoose ? (
-        <ColumnBodyResizeHandle
-          columnId={columnId}
-          startHeightPx={bodyHeightPx}
-          onResize={chrome.onColumnBodyResize}
-        />
-      ) : null}
+      <ColumnBodyResizeHandle
+        columnId={columnId}
+        startHeightPx={bodyHeightPx}
+        onResize={chrome.onColumnBodyResize}
+      />
     </View>
   );
 }
@@ -634,7 +635,6 @@ export function PoMailroomBoardWebDnD({
   const row = layout === 'row';
   const gripOnly = layout === 'single';
   const { width: viewportWidth, isPhone: viewportPhone } = useViewport();
-  const bodyLoose = layout === 'column' && boardFlow !== 'vertical' && boardFlow !== 'free';
   const freeCanvas = boardFlow === 'free';
   const columnWidthOnBoard = useCallback(
     (id: MailroomColumnId) =>
@@ -706,6 +706,7 @@ export function PoMailroomBoardWebDnD({
       onColumnBodyResize,
     };
 
+    const stackedSection = boardFlow === 'vertical';
     const inner =
       col.column === 'po' ? (
         <IncomingColumn
@@ -713,9 +714,9 @@ export function PoMailroomBoardWebDnD({
           droppableId={col.droppableId}
           rows={needsReview}
           onOpenReview={onReviewPo}
-          bodyLoose={bodyLoose}
           gripOnly={gripOnly}
           wide={wide}
+          stackedSection={stackedSection}
         />
       ) : (
         <PoColumn
@@ -726,9 +727,9 @@ export function PoMailroomBoardWebDnD({
           expandedIds={expandedIds}
           onToggleExpand={toggleExpand}
           allowDrag={col.column !== 'dispatched'}
-          bodyLoose={bodyLoose}
           gripOnly={gripOnly}
           wide={wide}
+          stackedSection={stackedSection}
           onOpenPoDetail={onOpenPoDetail}
         />
       );
@@ -808,7 +809,13 @@ export function PoMailroomBoardWebDnD({
         ) : layout === 'single' ? (
           <View className="pb-6">{columnNodes}</View>
         ) : boardFlow === 'vertical' ? (
-          <View className="flex-col gap-3 pb-6 w-full max-w-4xl">{columnNodes}</View>
+          <View className="flex-col gap-3 pb-6 w-full max-w-4xl">
+            {visibleColumns.map((col, i) => (
+              <View key={col.column} className="w-full overflow-hidden shrink-0">
+                {columnNodes?.[i]}
+              </View>
+            ))}
+          </View>
         ) : (
           <ScrollView
             horizontal={row}

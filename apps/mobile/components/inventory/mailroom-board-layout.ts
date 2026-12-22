@@ -36,6 +36,24 @@ export const DEFAULT_MAILROOM_COLUMN_ORDER: MailroomColumnId[] = [
   'partial_dispatched',
 ];
 
+/** Clerk workflow: lane order left-to-right / top-to-bottom. */
+export const MAILROOM_WORKFLOW_COLUMN_RANK: Record<MailroomColumnId, number> = {
+  po: 0,
+  to_be_dispatched: 1,
+  packing: 2,
+  dispatched: 3,
+  partial_dispatched: 4,
+};
+
+/** Keep lanes in workflow order (partial after dispatched, etc.). */
+export function enforceMailroomWorkflowColumnOrder(order: MailroomColumnId[]): MailroomColumnId[] {
+  const unique = [...new Set(order.filter((id) => DEFAULT_MAILROOM_COLUMN_ORDER.includes(id)))];
+  for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
+    if (!unique.includes(id)) unique.push(id);
+  }
+  return unique.sort((a, b) => MAILROOM_WORKFLOW_COLUMN_RANK[a] - MAILROOM_WORKFLOW_COLUMN_RANK[b]);
+}
+
 export const MAILROOM_COLUMN_MIN_PX = 260;
 export const MAILROOM_COLUMN_COLLAPSED_PX = 52;
 export const MAILROOM_COLUMN_EXPANDED_PX = 360;
@@ -70,6 +88,12 @@ export function normalizeMailroomBoardLayout(
   for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
     if (!unique.has(id)) columnOrder.push(id);
   }
+  const boardFlowNorm: MailroomBoardFlow =
+    o.boardFlow === 'vertical' || o.boardFlow === 'free' ? o.boardFlow : 'horizontal';
+  const columnOrderSorted =
+    boardFlowNorm === 'free'
+      ? columnOrder
+      : enforceMailroomWorkflowColumnOrder(columnOrder);
   const columns: MailroomBoardLayoutPrefs['columns'] = {};
   if (o.columns && typeof o.columns === 'object') {
     for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
@@ -95,8 +119,7 @@ export function normalizeMailroomBoardLayout(
       };
     }
   }
-  const boardFlow: MailroomBoardFlow =
-    o.boardFlow === 'vertical' || o.boardFlow === 'free' ? o.boardFlow : 'horizontal';
+  const boardFlow = boardFlowNorm;
 
   const columnPositions: MailroomBoardLayoutPrefs['columnPositions'] = {};
   if (o.columnPositions && typeof o.columnPositions === 'object') {
@@ -113,7 +136,7 @@ export function normalizeMailroomBoardLayout(
 
   return {
     version: 1,
-    columnOrder,
+    columnOrder: columnOrderSorted,
     columns,
     boardFlow,
     ...(Object.keys(columnPositions).length > 0 ? { columnPositions } : {}),

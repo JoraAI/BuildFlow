@@ -558,8 +558,15 @@ export function PoMailroomBoard() {
     return (
       <View
         key="incoming"
-        className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
-        style={{ width: widthPx, minWidth: 260, maxWidth: '100%', flexShrink: 0 }}
+        className={`rounded-2xl border-2 overflow-hidden mb-3 relative shrink-0 ${meta.borderClass} ${
+          boardFlow === 'vertical' ? 'w-full' : ''
+        }`}
+        style={{
+          width: boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: '100%',
+          flexShrink: 0,
+        }}
       >
         {Platform.OS !== 'web' ? (
           <MailroomColumnResizeHandle
@@ -640,8 +647,15 @@ export function PoMailroomBoard() {
     return (
       <View
         key={columnId}
-        className={`rounded-2xl border-2 overflow-hidden mb-3 relative ${meta.borderClass}`}
-        style={{ width: widthPx, minWidth: 260, maxWidth: '100%', flexShrink: 0 }}
+        className={`rounded-2xl border-2 overflow-hidden mb-3 relative shrink-0 ${meta.borderClass} ${
+          boardFlow === 'vertical' ? 'w-full' : ''
+        }`}
+        style={{
+          width: boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: '100%',
+          flexShrink: 0,
+        }}
       >
         {Platform.OS !== 'web' ? (
           <MailroomColumnResizeHandle
@@ -758,6 +772,19 @@ export function PoMailroomBoard() {
               childrenByColumnId={nativeFreeChildrenById}
             />
           </View>
+        ) : boardFlow === 'vertical' ? (
+          <ScrollView
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            className="flex-1 w-full"
+            contentContainerStyle={{ gap: 12, paddingBottom: 12 }}
+          >
+            {visibleMailroomColumns.map((col, i) => (
+              <View key={col.column} className="w-full overflow-hidden shrink-0">
+                {renderColumn(col.column, col, i)}
+              </View>
+            ))}
+          </ScrollView>
         ) : (
           <ScrollView
             horizontal={visibleMailroomColumns.length > 1}
