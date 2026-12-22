@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable, PanResponder, Dimensions, Animated, Easing } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
@@ -1118,7 +1118,8 @@ export function PoMailroomBoard() {
               const meta = MAILROOM_COLUMNS.find((column) => column.column === target);
               const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
               const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
-              const active = mobileDrag.y >= Dimensions.get('window').height - 245;
+              const bounds = mobileTargetBounds[target];
+              const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
               const bounds = mobileTargetBounds[target];
               const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
               return (
