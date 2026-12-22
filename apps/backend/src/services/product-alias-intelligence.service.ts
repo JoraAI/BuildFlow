@@ -404,18 +404,34 @@ export async function patchProductAlias(
 }
 
 export async function approveCompanyAlias(companyId: string, userId: string, id: string) {
-  const row = await prisma.inboundCatalogAlias.findFirst({ where: { id, companyId } });
-  if (!row) throw ApiError.notFound('Alias not found');
-  if (row.status !== 'PENDING_REVIEW' || row.scope !== 'COMPANY') {
-    throw ApiError.badRequest('Only pending company-wide aliases can be approved here');
-  }
-  const updated = await prisma.inboundCatalogAlias.update({
-    where: { id },
-    data: { status: 'ACTIVE', updatedByUserId: userId },
-    include: aliasInclude,
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.inboundCatalogAlias.findFirst({ where: { id, companyId } });
+    if (!row) throw ApiError.notFound('Alias not found');
+    if (row.status !== 'PENDING_REVIEW' || row.scope !== 'COMPANY') {
+      throw ApiError.badRequest('Only pending company-wide aliases can be approved here');
+    }
+    const claimed = await tx.inboundCatalogAlias.updateMany({
+      where: { id, companyId, status: 'PENDING_REVIEW', scope: 'COMPANY' },
+      data: { status: 'ACTIVE', updatedByUserId: userId },
+    });
+    if (claimed.count !== 1) {
+      throw ApiError.conflict('Alias status changed during approval. Refresh and retry.');
+    }
+    await tx.inboundCatalogAliasEvent.create({
+      data: {
+        id: randomUUID(),
+        companyId,
+        aliasId: id,
+        eventType: 'APPROVED',
+        payload: {} as Prisma.InputJsonValue,
+        actorUserId: userId,
+      },
+    });
+    return tx.inboundCatalogAlias.findUniqueOrThrow({
+      where: { id },
+      include: aliasInclude,
+    });
   });
-  await writeEvent(companyId, id, 'APPROVED', {}, userId);
-  return updated;
 }
 
 export async function promoteCustomerAliasToCompany(
