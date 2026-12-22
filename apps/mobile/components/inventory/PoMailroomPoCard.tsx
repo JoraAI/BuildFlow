@@ -301,12 +301,13 @@ export function PoMailroomDragGrip({
 
   return (
     <Pressable
+      onPress={onLongPress}
       onLongPress={onLongPress}
       delayLongPress={350}
       className={`px-2.5 justify-center border-r border-border/60 bg-surface/60 ${
         compact ? 'py-2' : 'min-h-[72px]'
       }`}
-      accessibilityLabel={`${label}. Long-press to plan dispatch`}
+      accessibilityLabel={`${label}. Tap or long-press to choose a destination`}
     >
       {icon}
     </Pressable>
