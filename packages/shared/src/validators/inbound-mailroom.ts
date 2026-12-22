@@ -80,7 +80,16 @@ export const confirmMailroomDispatchSchema = z.object({
   transportMode: z.enum(['OWN', 'THIRD_PARTY']).optional(),
   transporterName: z.string().max(120).optional().nullable(),
   matches: z.array(dispatchMatchLineSchema).min(1),
-  /** Required for lines that remain outstanding after this dispatch. */
+  /** One operation-level reason/note applies to every line left outstanding by this dispatch. */
+  partialReason: z
+    .object({
+      reasonCategory: mailroomPartialReasonSchema,
+      explanation: z.string().trim().min(1).max(4000),
+      expectedResolutionAt: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional().nullable(),
+      assignedTo: z.string().max(120).optional().nullable(),
+    })
+    .optional(),
+  /** @deprecated Legacy clients may still send per-line reasons. */
   partialReasons: z.array(mailroomLinePartialReasonInputSchema).optional(),
 });
 
