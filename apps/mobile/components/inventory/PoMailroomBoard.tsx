@@ -74,6 +74,7 @@ import {
 import { MailroomFreeBoardCanvas } from '@/components/inventory/MailroomFreeBoardCanvas';
 import { MailroomColumnBodyResizeHandle } from '@/components/inventory/MailroomColumnBodyResizeHandle';
 import { countVisibleMailroomCards } from '@/components/inventory/mailroom-board-client-filters';
+import { downloadMailroomBoardCsv } from '@/services/report-download';
 import {
   mailroomColumnHeaderStats,
   type MailroomColumnHeaderStats,
@@ -599,6 +600,14 @@ export function PoMailroomBoard() {
           mode={mode}
           {...columnHeaderExtras(meta.column, reorderIndex)}
         />
+        <View className="px-2 pt-2">
+          <Button
+            label="Download this section"
+            size="sm"
+            variant="secondary"
+            onPress={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, meta.column)}
+          />
+        </View>
         <ScrollView
           className="p-2"
           nestedScrollEnabled
@@ -688,6 +697,14 @@ export function PoMailroomBoard() {
           mode={mode}
           {...columnHeaderExtras(columnId, reorderIndex)}
         />
+        <View className="px-2 pt-2">
+          <Button
+            label="Download this section"
+            size="sm"
+            variant="secondary"
+            onPress={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, columnId)}
+          />
+        </View>
         <ScrollView
           className="p-2"
           nestedScrollEnabled
