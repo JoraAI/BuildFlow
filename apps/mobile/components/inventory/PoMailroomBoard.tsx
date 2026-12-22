@@ -901,7 +901,7 @@ export function PoMailroomBoard() {
     <>
       {!hasConfirmedPo && !needsReview.length ? emptyQueue : null}
       {hasConfirmedPo || needsReview.length > 0 ? (
-        boardFlow === 'free' ? (
+        boardFlow === 'free' && !isPhone ? (
           <View className="flex-1 min-h-[280px]">
             <MailroomFreeBoardCanvas
               columnIds={visibleMailroomColumns.map((c) => c.column)}
