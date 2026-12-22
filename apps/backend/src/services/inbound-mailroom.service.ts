@@ -114,6 +114,7 @@ type BoardLine = {
   mailroomLane: MailroomLane;
   deliveredQty: number;
   orderedQty: number;
+  rate: number;
   partialHold?: PartialHoldView;
 };
 
@@ -221,6 +222,7 @@ function buildCardsForLane(
         mailroomLane: sol.mailroomLane,
         deliveredQty: Number(sol.deliveredQty),
         orderedQty: Number(sol.quantity),
+        rate: Number(sol.rate),
         partialHold: holdByLineId.get(sol.id),
       };
       lines.push(boardLine);
@@ -574,18 +576,21 @@ export async function exportMailroomBoardCsv(
         rows.push([
           section, card.externalPoNumber ?? '', card.soNumber, card.customerName,
           card.receivedAt, line.itemName, line.orderedQty, line.deliveredQty,
-          line.remainingQty, line.unit, '', line.shipBy,
+          line.remainingQty, line.unit, line.rate, line.shipBy,
           line.partialHold?.reasonCategory ?? '', line.partialHold?.explanation ?? '',
         ]);
       }
     }
   };
-  appendCards('To be Dispatched', board.openPos);
-  appendCards('Packing', board.yetToDispatch);
-  appendCards('Partial Dispatched', board.partialDispatched);
-  appendCards('Dispatched', board.dispatched);
-  for (const row of board.needsReview) {
-    rows.push(['PO', row.externalPoNumber ?? '', '', row.customerName ?? '', row.receivedAt, (row.itemPreview ?? []).join('; '), row.lineCount ?? '', '', '', '', '', '', '', '']);
+  const stage = filters?.stage;
+  if (!stage || stage === 'to_be_dispatched') appendCards('To be Dispatched', board.openPos);
+  if (!stage || stage === 'packing') appendCards('Packing', board.yetToDispatch);
+  if (!stage || stage === 'partial_dispatched') appendCards('Partial Dispatched', board.partialDispatched);
+  if (!stage || stage === 'dispatched') appendCards('Dispatched', board.dispatched);
+  if (!stage || stage === 'po') {
+    for (const row of board.needsReview) {
+      rows.push(['PO', row.externalPoNumber ?? '', '', row.customerName ?? '', row.receivedAt, (row.itemPreview ?? []).join('; '), row.lineCount ?? '', '', '', '', '', '', '', '']);
+    }
   }
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
