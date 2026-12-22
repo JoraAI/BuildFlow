@@ -121,9 +121,10 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
 export function PoMailroomBoard() {
   const router = useRouter();
   const { isPhone, isDesktop, width: viewportWidth } = useViewport();
-  const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(
-    DEFAULT_MAILROOM_BOARD_FILTERS,
-  );
+  const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
+    ...DEFAULT_MAILROOM_BOARD_FILTERS,
+    stage: isPhone ? 'po' : 'all',
+  }));
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(boardFilters.q.trim()), 300);
@@ -699,16 +700,9 @@ export function PoMailroomBoard() {
           accentClass={meta.accentClass}
           stats={stats}
           mode={mode}
+          onDownload={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, meta.column)}
           {...columnHeaderExtras(meta.column, reorderIndex)}
         />
-        <View className="px-2 pt-2">
-          <Button
-            label="Download this section"
-            size="sm"
-            variant="secondary"
-            onPress={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, meta.column)}
-          />
-        </View>
         <ScrollView
           className="p-2"
           nestedScrollEnabled
@@ -804,16 +798,9 @@ export function PoMailroomBoard() {
           accentClass={meta.accentClass}
           stats={stats}
           mode={mode}
+          onDownload={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, columnId)}
           {...columnHeaderExtras(columnId, reorderIndex)}
         />
-        <View className="px-2 pt-2">
-          <Button
-            label="Download this section"
-            size="sm"
-            variant="secondary"
-            onPress={() => void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, columnId)}
-          />
-        </View>
         <ScrollView
           className="p-2"
           nestedScrollEnabled
