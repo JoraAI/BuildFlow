@@ -223,7 +223,11 @@ export async function getMasterSkuAliasInsights(companyId: string, resourceId: s
   });
   if (!resource) throw ApiError.notFound('Catalog item not found');
 
-  const aliasWhere = { companyId, resourceId, status: { in: ['ACTIVE', 'PENDING_REVIEW'] as const } };
+  const aliasWhere = {
+    companyId,
+    resourceId,
+    status: { in: ['ACTIVE', 'PENDING_REVIEW'] as ('ACTIVE' | 'PENDING_REVIEW')[] },
+  };
   const [aliasCount, aliases] = await prisma.$transaction([
     prisma.inboundCatalogAlias.count({ where: aliasWhere }),
     prisma.inboundCatalogAlias.findMany({

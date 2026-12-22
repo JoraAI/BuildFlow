@@ -92,7 +92,7 @@ export const confirmMailroomDispatchSchema = z.object({
     .object({
       reasonCategory: mailroomPartialReasonSchema,
       explanation: z.string().trim().min(1).max(4000),
-      expectedResolutionAt: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional().nullable(),
+      expectedResolutionAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
       assignedTo: z.string().max(120).optional().nullable(),
     })
     .optional(),

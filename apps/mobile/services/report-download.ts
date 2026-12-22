@@ -50,11 +50,13 @@ export async function downloadMailroomBoardCsv(
 ): Promise<void> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries({ ...filters, stage })) {
-    if (value == null || value === '' || value === false) continue;
+    if (value == null || value === '') continue;
+    if (typeof value === 'boolean') {
+      if (value) params.set(key, 'true');
+      continue;
+    }
     if (Array.isArray(value)) {
       for (const item of value) params.append(key, String(item));
-    } else if (value === true) {
-      params.set(key, 'true');
     } else {
       params.set(key, String(value));
     }

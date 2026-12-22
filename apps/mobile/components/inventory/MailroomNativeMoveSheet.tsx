@@ -45,7 +45,7 @@ export function MailroomNativeMoveSheet({
     po: { icon: 'document-text-outline', tone: '#0284c7', detail: 'Review and confirm incoming customer orders' },
     to_be_dispatched: { icon: 'clipboard-outline', tone: '#d97706', detail: 'Keep the confirmed order in the dispatch queue' },
     packing: { icon: 'cube-outline', tone: '#7c3aed', detail: 'Move outstanding quantities back to packing' },
-    dispatched: { icon: 'truck-outline', tone: '#059669', detail: 'Record shipped quantities and vehicle details' },
+    dispatched: { icon: 'car-outline', tone: '#059669', detail: 'Record shipped quantities and vehicle details' },
     partial_dispatched: { icon: 'time-outline', tone: '#d97706', detail: 'Record a partial shipment and its outstanding balance' },
   };
 

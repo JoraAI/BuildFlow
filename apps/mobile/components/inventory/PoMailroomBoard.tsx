@@ -182,6 +182,16 @@ export function PoMailroomBoard() {
   }, [boardLayout.orderedColumnIds]);
 
   const [mobileStage, setMobileStage] = useState<MailroomColumnId>('po');
+  useEffect(() => {
+    if (boardFilters.stage !== 'all') {
+      setMobileStage(boardFilters.stage);
+      return;
+    }
+    setMobileStage((prev) => {
+      if (orderedColumnMetas.some((c) => c.column === prev)) return prev;
+      return orderedColumnMetas[0]?.column ?? 'po';
+    });
+  }, [boardFilters.stage, orderedColumnMetas]);
   const mobileStageIndex = orderedColumnMetas.findIndex((c) => c.column === mobileStage);
   const mobileStagePan = useMemo(
     () =>

@@ -1,4 +1,10 @@
-import { addCalendarDays, parseDateOnlyToDate, shipBySla, worstSla } from '@buildflow/shared';
+import {
+  addCalendarDays,
+  confirmMailroomDispatchSchema,
+  parseDateOnlyToDate,
+  shipBySla,
+  worstSla,
+} from '@buildflow/shared';
 import {
   buildDispatchInvoiceMatchRows,
   invoiceLineMatchScore,
@@ -14,6 +20,37 @@ import {
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
  * alongside packages/shared mailroom-sla tests.
  */
+describe('confirmMailroomDispatchSchema', () => {
+  const base = {
+    fleetVehicleId: '00000000-0000-4000-8000-000000000001',
+    matches: [{ salesOrderLineId: '00000000-0000-4000-8000-000000000002', quantity: 1 }],
+  };
+
+  it('accepts operation-level partial reason with ISO date-only expectedResolutionAt', () => {
+    const parsed = confirmMailroomDispatchSchema.safeParse({
+      ...base,
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Balance outstanding',
+        expectedResolutionAt: '2026-12-22',
+      },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it('rejects malformed expectedResolutionAt on partialReason', () => {
+    const parsed = confirmMailroomDispatchSchema.safeParse({
+      ...base,
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Balance outstanding',
+        expectedResolutionAt: '22-12-2026',
+      },
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
 describe('mailroom PO catalogue price validation', () => {
   it('accepts matching rates within the one-paisa tolerance', () => {
     expect(isMailroomPoPriceAligned(125.009, 125)).toBe(true);

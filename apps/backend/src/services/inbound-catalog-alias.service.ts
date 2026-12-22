@@ -5,6 +5,7 @@ import type { InboundOrderLine } from '@buildflow/shared';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
+import { ApiError } from '../utils/errors';
 import {
   normalizeKey,
   emptyInboundAliasLookup,

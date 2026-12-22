@@ -23,7 +23,6 @@ import {
 import {
   applyPartialHoldsForLines,
   assertMailroomLaneTransition,
-  clearActivePartialHolds,
   partialHoldToView,
   patchPartialReasonForLine,
   type PartialHoldView,
@@ -758,7 +757,6 @@ export async function patchMailroomLane(
         ids.some((id) => !reasonIds.includes(id))) {
       throw ApiError.badRequest('Provide one dispatch-level reason and note for the selected lines');
     }
-    const now = new Date();
     await prisma.$transaction(async (tx) => {
       const updated = await tx.salesOrderLine.updateMany({
         where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: fromLane },
