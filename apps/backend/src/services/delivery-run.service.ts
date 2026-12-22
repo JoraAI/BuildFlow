@@ -434,7 +434,7 @@ export async function dispatchDeliveryRun(
   opts?: {
     locationId?: string;
     dispatchedAt?: Date;
-    onDispatchTransaction?: (tx: Prisma.TransactionClient) => Promise<void>;
+    onDispatchTransaction?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
   },
 ) {
   const projectId = await resolveProject(companyId, userId, role);
@@ -566,7 +566,7 @@ export async function dispatchDeliveryRun(
       data: { status: 'DISPATCHED', dispatchedAt },
       include: runInclude,
     });
-    if (opts?.onDispatchTransaction) await opts.onDispatchTransaction(tx);
+    if (opts?.onDispatchTransaction) await opts.onDispatchTransaction(tx, run.id);
     return dispatchedRun;
   });
 
