@@ -543,16 +543,19 @@ export function PoMailroomBoard() {
       setMobileTargetBounds({});
       return;
     }
-    const measured: typeof mobileTargetBounds = {};
-    let remaining = mobileDropTargets.length;
-    if (!remaining) return;
-    mobileDropTargets.forEach((target) => {
-      mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
-        measured[target] = { left, top, right: left + width, bottom: top + height };
-        remaining -= 1;
-        if (remaining === 0) setMobileTargetBounds(measured);
+    const frame = requestAnimationFrame(() => {
+      const measured: typeof mobileTargetBounds = {};
+      let remaining = mobileDropTargets.length;
+      if (!remaining) return;
+      mobileDropTargets.forEach((target) => {
+        mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
+          measured[target] = { left, top, right: left + width, bottom: top + height };
+          remaining -= 1;
+          if (remaining === 0) setMobileTargetBounds(measured);
+        });
       });
     });
+    return () => cancelAnimationFrame(frame);
   }, [mobileDrag, mobileDropTargets]);
 
   useEffect(() => {
@@ -560,10 +563,13 @@ export function PoMailroomBoard() {
       setMobileIncomingTargetBounds(null);
       return;
     }
-    mobileIncomingTargetRef.current?.measureInWindow((left, top, width, height) => {
-      setMobileIncomingTargetBounds({ left, top, right: left + width, bottom: top + height });
+    const frame = requestAnimationFrame(() => {
+      mobileIncomingTargetRef.current?.measureInWindow((left, top, width, height) => {
+        setMobileIncomingTargetBounds({ left, top, right: left + width, bottom: top + height });
+      });
     });
-  }, [mobileIncomingDrag != null]);
+    return () => cancelAnimationFrame(frame);
+  }, [mobileIncomingDrag]);
 
   const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
     if (!mobileDrag) return;
@@ -1123,11 +1129,17 @@ export function PoMailroomBoard() {
               return (
                 <Animated.View
                   key={target}
-                  ref={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }}
                   className="flex-1 items-center"
                   style={{ transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) }] }}
                 >
-                  <View className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`} style={{ shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 14, elevation: 10 }}>
+                  <View
+                    ref={(node) => {
+                      if (node) mobileTargetRefs.current.set(target, node);
+                      else mobileTargetRefs.current.delete(target);
+                    }}
+                    className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`}
+                    style={{ shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 14, elevation: 10 }}
+                  >
                     <Animated.View className="absolute w-[58px] h-[58px] rounded-full border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.72] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.18] }) }] }} />
                     <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
                   </View>
