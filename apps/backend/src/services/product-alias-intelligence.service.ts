@@ -189,16 +189,22 @@ export async function getCustomerAliasInsights(companyId: string, customerId: st
   });
   if (!customer) throw ApiError.notFound('Customer not found');
 
-  const aliases = await prisma.inboundCatalogAlias.findMany({
-    where: { companyId, customerId, status: 'ACTIVE' },
-    include: aliasInclude,
-    orderBy: { usageCount: 'desc' },
-    take: 100,
-  });
+  const aliasWhere = { companyId, customerId, status: 'ACTIVE' as const };
+  const [totalAliasesLearned, aliases] = await prisma.$transaction([
+    prisma.inboundCatalogAlias.count({ where: aliasWhere }),
+    prisma.inboundCatalogAlias.findMany({
+      where: aliasWhere,
+      include: aliasInclude,
+      orderBy: [{ usageCount: 'desc' }, { id: 'asc' }],
+      take: 100,
+    }),
+  ]);
 
   return {
     customer,
-    totalAliasesLearned: aliases.length,
+    totalAliasesLearned,
+    returnedAliases: aliases.length,
+    truncated: totalAliasesLearned > aliases.length,
     aliases: aliases.map((a) => ({
       id: a.id,
       displayDescription: a.displayDescription ?? a.normalizedKey,
@@ -217,11 +223,15 @@ export async function getMasterSkuAliasInsights(companyId: string, resourceId: s
   });
   if (!resource) throw ApiError.notFound('Catalog item not found');
 
-  const aliases = await prisma.inboundCatalogAlias.findMany({
-    where: { companyId, resourceId, status: { in: ['ACTIVE', 'PENDING_REVIEW'] } },
-    include: { customer: { select: { id: true, name: true } } },
-    orderBy: { usageCount: 'desc' },
-  });
+  const aliasWhere = { companyId, resourceId, status: { in: ['ACTIVE', 'PENDING_REVIEW'] as const } };
+  const [aliasCount, aliases] = await prisma.$transaction([
+    prisma.inboundCatalogAlias.count({ where: aliasWhere }),
+    prisma.inboundCatalogAlias.findMany({
+      where: aliasWhere,
+      include: { customer: { select: { id: true, name: true } } },
+      orderBy: [{ usageCount: 'desc' }, { id: 'asc' }],
+    }),
+  ]);
 
   const customerCount = new Set(
     aliases.filter((a) => a.customerId).map((a) => a.customerId),
@@ -229,7 +239,7 @@ export async function getMasterSkuAliasInsights(companyId: string, resourceId: s
 
   return {
     resource,
-    aliasCount: aliases.length,
+    aliasCount,
     customersUsingAliases: customerCount,
     aliases: aliases.map((a) => ({
       id: a.id,
@@ -244,20 +254,27 @@ export async function getMasterSkuAliasInsights(companyId: string, resourceId: s
 }
 
 export async function listAliasConflicts(companyId: string) {
-  const specConflicts = await prisma.inboundCatalogAliasEvent.findMany({
-    where: { companyId, eventType: 'SPEC_CONFLICT' },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-    include: { alias: { include: aliasInclude } },
-  });
-  const pending = await prisma.inboundCatalogAlias.findMany({
-    where: { companyId, status: 'PENDING_REVIEW' },
-    include: aliasInclude,
-    orderBy: { updatedAt: 'desc' },
-  });
+  const [specConflictCount, specConflicts, pendingReviewCount, pending] = await prisma.$transaction([
+    prisma.inboundCatalogAliasEvent.count({ where: { companyId, eventType: 'SPEC_CONFLICT' } }),
+    prisma.inboundCatalogAliasEvent.findMany({
+      where: { companyId, eventType: 'SPEC_CONFLICT' },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { alias: { include: aliasInclude } },
+    }),
+    prisma.inboundCatalogAlias.count({ where: { companyId, status: 'PENDING_REVIEW' } }),
+    prisma.inboundCatalogAlias.findMany({
+      where: { companyId, status: 'PENDING_REVIEW' },
+      include: aliasInclude,
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    }),
+  ]);
   return {
     specConflictEvents: specConflicts,
+    specConflictCount,
+    specConflictsTruncated: specConflictCount > specConflicts.length,
     pendingReview: pending,
+    pendingReviewCount,
   };
 }
 
