@@ -60,7 +60,7 @@ export function useProductAliasList(params: {
     queryFn: async () => {
       const res = await apiFetch<{
         success: boolean;
-        data: { total: number; items: ProductAliasRow[] };
+        data: { total: number; page: number; pageSize: number; items: ProductAliasRow[] };
       }>(`/inventory/product-aliases?${qs.toString()}`);
       return res.data;
     },
