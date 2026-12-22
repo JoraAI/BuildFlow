@@ -57,10 +57,19 @@ export function MailroomNativeMoveSheet({
                   onPress={() => onPickTarget(target)}
                   className="py-3 border-b border-border/60 active:opacity-80"
                 >
-                  <Text className="text-sm font-semibold text-text">{meta?.title ?? target}</Text>
-                  {meta?.subtitle ? (
+                  <View className="flex-row items-center gap-3">
+                    <View className="w-9 h-9 rounded-xl bg-muted/20 items-center justify-center">
+                      <Text className="text-lg">
+                        {target === 'dispatched' ? '🚚' : target === 'partial_dispatched' ? '◷' : target === 'packing' ? '📦' : '📋'}
+                      </Text>
+                    </View>
+                    <View className="flex-1">
+                      <Text className="text-sm font-semibold text-text">{meta?.title ?? target}</Text>
+                      {meta?.subtitle ? (
                     <Text className="text-[11px] text-muted mt-0.5">{meta.subtitle}</Text>
-                  ) : null}
+                      ) : null}
+                    </View>
+                  </View>
                 </Pressable>
               );
             })
