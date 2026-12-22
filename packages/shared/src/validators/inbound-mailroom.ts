@@ -35,7 +35,14 @@ export type PatchMailroomShipByInput = z.infer<typeof patchMailroomShipBySchema>
 export const patchMailroomLaneSchema = z.object({
   salesOrderLineIds: z.array(z.string().uuid()).min(1),
   lane: mailroomLaneSchema,
-  /** Required when moving to PARTIAL_DISPATCHED — one reason per line in the payload. */
+  /** One operation-level reason applies to every selected line left outstanding. */
+  partialReason: z.object({
+    reasonCategory: mailroomPartialReasonSchema,
+    explanation: z.string().trim().min(1).max(4000),
+    expectedResolutionAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+    assignedTo: z.string().max(120).optional().nullable(),
+  }).optional(),
+  /** @deprecated Legacy clients may still send one reason per line. */
   partialReasons: z.array(mailroomLinePartialReasonInputSchema).optional(),
 });
 
