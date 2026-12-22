@@ -124,13 +124,16 @@ export async function recordInboundAliasReuse(
   aliasId: string,
 ): Promise<void> {
   try {
-    await prisma.inboundCatalogAlias.update({
-      where: { id: aliasId },
+    // Scope the write by company as well as alias ID; never mutate a cross-tenant row.
+    const updated = await prisma.inboundCatalogAlias.updateMany({
+      where: { id: aliasId, companyId, status: 'ACTIVE' },
       data: { usageCount: { increment: 1 }, lastUsedAt: new Date() },
     });
-    await recordAliasEvent(companyId, aliasId, 'REUSED', {});
+    if (updated.count > 0) {
+      await recordAliasEvent(companyId, aliasId, 'REUSED', {});
+    }
   } catch {
-    /* non-fatal */
+    /* Usage telemetry must not block PO processing. */
   }
 }
 
