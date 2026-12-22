@@ -35,6 +35,7 @@ import { getDefaultProjectId } from './module-gate.service';
 import {
   createDeliveryRun,
   dispatchDeliveryRun,
+  cancelDeliveryRun,
   listOpenShipments,
 } from './delivery-run.service';
 import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
@@ -995,10 +996,20 @@ async function runVehicleDispatch(
     })),
   });
 
-  const dispatched = await dispatchDeliveryRun(companyId, userId, role, draft.id, {
-    onDispatchTransaction: opts.onDispatchTransaction,
-  });
-  return dispatched;
+  try {
+    return await dispatchDeliveryRun(companyId, userId, role, draft.id, {
+      onDispatchTransaction: opts.onDispatchTransaction,
+    });
+  } catch (error) {
+    // The draft is only a reservation. Remove it when the atomic dispatch
+    // transaction fails so it cannot strand quantities in the open-run list.
+    try {
+      await cancelDeliveryRun(companyId, userId, role, draft.id);
+    } catch {
+      // Preserve the original dispatch error; cleanup is best-effort.
+    }
+    throw error;
+  }
 }
 
 export async function confirmMailroomDispatch(
