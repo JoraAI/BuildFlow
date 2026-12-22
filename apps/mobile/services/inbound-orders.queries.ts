@@ -302,6 +302,13 @@ export function usePatchMailroomLane() {
     mutationFn: (body: {
       salesOrderLineIds: string[];
       lane: MailroomLane;
+      partialReason?: {
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+        assignedTo?: string | null;
+      };
+      /** @deprecated Legacy per-line reasons. */
       partialReasons?: Array<{
         salesOrderLineId: string;
         reasonCategory: string;
