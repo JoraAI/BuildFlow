@@ -1253,9 +1253,27 @@ export async function directVehicleDispatch(
   const lineIds = selected.map((m) => m.salesOrderLineId);
   const lines = await prisma.salesOrderLine.findMany({
     where: { id: { in: lineIds }, salesOrderId: input.salesOrderId },
-    select: { id: true, mailroomLane: true },
+    select: { id: true, mailroomLane: true, quantity: true, deliveredQty: true },
   });
   if (lines.length !== lineIds.length) throw ApiError.badRequest('Invalid line selection');
+  if (lines.some((line) => line.mailroomLane !== 'PACKAGING' && line.mailroomLane !== 'PARTIAL_DISPATCHED')) {
+    throw ApiError.badRequest('Only lines in Packing or Partial Dispatched can be dispatched');
+  }
+
+  const selectedById = new Map(selected.map((m) => [m.salesOrderLineId, m.quantity]));
+  const partialLineIds = lines.filter((line) => {
+    const remaining = Number(line.quantity) - Number(line.deliveredQty) - (selectedById.get(line.id) ?? 0);
+    if (remaining < -0.0001) throw ApiError.badRequest('Dispatched quantity exceeds the outstanding PO quantity');
+    return remaining > 0.0001;
+  }).map((line) => line.id);
+  const reasons = input.partialReason
+    ? partialLineIds.map((salesOrderLineId) => ({ salesOrderLineId, ...input.partialReason! }))
+    : input.partialReasons ?? [];
+  const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
+  if (partialLineIds.some((id) => !reasonIds.includes(id)) ||
+      reasons.some((reason) => !partialLineIds.includes(reason.salesOrderLineId))) {
+    throw ApiError.badRequest('Provide one dispatch-level reason for all outstanding quantities');
+  }
 
   const run = await runVehicleDispatch(companyId, userId, role, {
     soNumber: so.soNumber,
@@ -1269,10 +1287,23 @@ export async function directVehicleDispatch(
     })),
   });
 
-  await prisma.salesOrderLine.updateMany({
-    where: { id: { in: lineIds } },
-    data: { mailroomLane: 'DISPATCHED' },
+  const fullyShippedLineIds = lines.filter((line) => !partialLineIds.includes(line.id)).map((line) => line.id);
+  await prisma.$transaction(async (tx) => {
+    if (fullyShippedLineIds.length) {
+      await tx.salesOrderLine.updateMany({
+        where: { id: { in: fullyShippedLineIds }, salesOrderId: input.salesOrderId },
+        data: { mailroomLane: 'DISPATCHED' },
+      });
+    }
+    if (partialLineIds.length) {
+      await tx.salesOrderLine.updateMany({
+        where: { id: { in: partialLineIds }, salesOrderId: input.salesOrderId },
+        data: { mailroomLane: 'PARTIAL_DISPATCHED' },
+      });
+    }
   });
+  if (partialLineIds.length) await applyPartialHoldsForLines(companyId, userId, reasons);
+  if (fullyShippedLineIds.length) await clearActivePartialHolds(companyId, fullyShippedLineIds);
 
   return run;
 }
