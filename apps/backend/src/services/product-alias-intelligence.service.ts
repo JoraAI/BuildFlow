@@ -143,9 +143,11 @@ export async function listAliasLearningActivity(
 ) {
   const where: Prisma.InboundCatalogAliasEventWhereInput = { companyId };
   if (filters?.customerId || filters?.resourceId) {
-    where.payload = {
-      path: [],
-      equals: undefined,
+    where.alias = {
+      is: {
+        ...(filters.customerId ? { customerId: filters.customerId } : {}),
+        ...(filters.resourceId ? { resourceId: filters.resourceId } : {}),
+      },
     };
   }
   const skip = (page - 1) * pageSize;
@@ -164,13 +166,7 @@ export async function listAliasLearningActivity(
     }),
   ]);
 
-  const items = rows
-    .filter((e) => {
-      if (filters?.customerId && e.alias?.customerId !== filters.customerId) return false;
-      if (filters?.resourceId && e.alias?.resourceId !== filters.resourceId) return false;
-      return true;
-    })
-    .map((e) => ({
+  const items = rows.map((e) => ({
       id: e.id,
       eventType: e.eventType,
       createdAt: e.createdAt,
@@ -297,6 +293,13 @@ export async function createProductAlias(
   if (body.scope === 'CUSTOMER' && !body.customerId) {
     throw ApiError.badRequest('Customer is required for customer-specific aliases');
   }
+  if (body.scope === 'CUSTOMER') {
+    const customer = await prisma.customer.findFirst({
+      where: { id: body.customerId!, companyId },
+      select: { id: true },
+    });
+    if (!customer) throw ApiError.badRequest('Invalid customer for this company');
+  }
 
   const scopeKey = body.scope === 'CUSTOMER' && body.customerId ? body.customerId : 'COMPANY';
   const descKey = normalizeKey(body.displayDescription);
@@ -335,6 +338,13 @@ export async function patchProductAlias(
   if (!existing) throw ApiError.notFound('Alias not found');
 
   const prevResourceId = existing.resourceId;
+  if (body.resourceId) {
+    const resource = await prisma.resource.findFirst({
+      where: { id: body.resourceId, companyId, isDeleted: false },
+      select: { id: true },
+    });
+    if (!resource) throw ApiError.badRequest('Invalid master SKU for this company');
+  }
   const data: Prisma.InboundCatalogAliasUpdateInput = { updatedByUserId: userId };
   if (body.resourceId) data.resource = { connect: { id: body.resourceId } };
   if (body.status) data.status = body.status;
@@ -387,6 +397,21 @@ export async function promoteCustomerAliasToCompany(
   });
   if (!source) throw ApiError.notFound('Active customer alias not found');
 
+  const existingCompanyAlias = await prisma.inboundCatalogAlias.findUnique({
+    where: {
+      companyId_customerScopeKey_normalizedKey: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        normalizedKey: source.normalizedKey,
+      },
+    },
+  });
+  if (existingCompanyAlias && existingCompanyAlias.resourceId !== source.resourceId) {
+    throw ApiError.conflict(
+      'A company-wide alias with this description already points to a different catalog item. Review it manually before promotion.',
+    );
+  }
+
   const pending = await prisma.inboundCatalogAlias.upsert({
     where: {
       companyId_customerScopeKey_normalizedKey: {
@@ -412,7 +437,6 @@ export async function promoteCustomerAliasToCompany(
     },
     update: {
       status: 'PENDING_REVIEW',
-      resourceId: source.resourceId,
       updatedByUserId: userId,
     },
     include: aliasInclude,
