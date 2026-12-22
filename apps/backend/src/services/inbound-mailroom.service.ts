@@ -103,6 +103,20 @@ export async function ensureMailroomLinesOnAccept(
   });
 }
 
+/** Compare PO and catalogue unit rates without allowing NaN/Infinity to pass. */
+export function isMailroomPoPriceAligned(
+  poRate: number,
+  catalogueRate: number,
+  tolerance = 0.01,
+): boolean {
+  return (
+    Number.isFinite(poRate) &&
+    Number.isFinite(catalogueRate) &&
+    catalogueRate > 0 &&
+    Math.abs(poRate - catalogueRate) <= tolerance
+  );
+}
+
 type BoardLine = {
   salesOrderLineId: string;
   itemName: string;
@@ -668,12 +682,12 @@ export async function patchMailroomLane(
       const masterRate = customerId
         ? priceByCustomerAndResource.get(`${customerId}:${line.resourceId}`) ?? Number(resource.rate)
         : Number(resource.rate);
-      if (!(masterRate > 0)) {
+      if (!Number.isFinite(masterRate) || masterRate <= 0) {
         mismatches.push(`${line.itemName}: set a valid master catalogue price first`);
         continue;
       }
       const poRate = Number(line.rate);
-      if (Math.abs(poRate - masterRate) > 0.01) {
+      if (!isMailroomPoPriceAligned(poRate, masterRate)) {
         mismatches.push(`${line.itemName}: PO ₹${poRate.toFixed(2)} vs catalogue ₹${masterRate.toFixed(2)}`);
       }
     }
