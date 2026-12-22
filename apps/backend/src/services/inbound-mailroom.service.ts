@@ -154,6 +154,7 @@ type InboundWithSo = {
       mailroomLane: MailroomLane;
       promisedShipBy: Date | null;
       quantity: { toString(): string } | number;
+      rate: { toString(): string } | number;
       deliveredQty: { toString(): string } | number;
     }>;
   } | null;
