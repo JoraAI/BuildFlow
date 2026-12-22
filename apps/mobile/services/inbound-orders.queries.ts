@@ -350,6 +350,12 @@ export function useConfirmMailroomDispatch() {
       transportMode?: 'OWN' | 'THIRD_PARTY';
       transporterName?: string | null;
       matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
+      partialReason?: {
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+        assignedTo?: string | null;
+      };
       partialReasons?: Array<{
         salesOrderLineId: string;
         reasonCategory: string;
@@ -365,6 +371,7 @@ export function useConfirmMailroomDispatch() {
           transportMode: input.transportMode,
           transporterName: input.transporterName,
           matches: input.matches,
+          partialReason: input.partialReason,
           partialReasons: input.partialReasons,
         }),
       }),
