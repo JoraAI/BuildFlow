@@ -401,6 +401,12 @@ export function useDirectVehicleDispatch() {
       transportMode?: 'OWN' | 'THIRD_PARTY';
       transporterName?: string | null;
       matches: Array<{ salesOrderLineId: string; quantity: number; selected?: boolean }>;
+      partialReason?: {
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+        assignedTo?: string | null;
+      };
     }) =>
       apiFetch('/inventory/inbound-orders/mailroom-board/direct-dispatch', {
         method: 'POST',
