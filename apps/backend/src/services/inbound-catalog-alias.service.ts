@@ -156,116 +156,158 @@ export async function upsertInboundCatalogAliasesFromLines(
   const customerId = opts?.customerId ?? null;
   const userId = opts?.userId ?? null;
   const source = opts?.source ?? 'INBOUND_PO_ACCEPT';
-  const scope =
-    opts?.scope ?? (customerId ? 'CUSTOMER' : 'COMPANY');
-  const scopeKey = scope === 'CUSTOMER' && customerId ? customerId : 'COMPANY';
-
-  const ops: Array<ReturnType<typeof prisma.inboundCatalogAlias.upsert>> = [];
-  for (const line of lines) {
-    if (line.keep === false || !line.resourceId) continue;
-    const descKey = normalizeKey(line.description);
-    const skuRaw = line.sku?.trim();
-    const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
-    const specSnapshot = parseProductSpecs(line.description);
-    const status =
-      scope === 'COMPANY' && source === 'ADMIN_UI' ? 'PENDING_REVIEW' : 'ACTIVE';
-
-    if (descKey.length >= 2) {
-      ops.push(
-        prisma.inboundCatalogAlias.upsert({
-          where: {
-            companyId_customerScopeKey_normalizedKey: {
-              companyId,
-              customerScopeKey: scopeKey,
-              normalizedKey: descKey,
-            },
-          },
-          create: {
-            companyId,
-            customerScopeKey: scopeKey,
-            customerId: scope === 'CUSTOMER' ? customerId : null,
-            scope,
-            status,
-            normalizedKey: descKey,
-            skuKey: skuKey.length >= 1 ? skuKey : null,
-            displayDescription: line.description.trim().slice(0, 500),
-            customerProductCode: skuRaw ?? null,
-            resourceId: line.resourceId,
-            specSnapshot: specSnapshot as Prisma.InputJsonValue,
-            source,
-            createdByUserId: userId,
-            updatedByUserId: userId,
-          },
-          update: {
-            resourceId: line.resourceId,
-            displayDescription: line.description.trim().slice(0, 500),
-            customerProductCode: skuRaw ?? null,
-            specSnapshot: specSnapshot as Prisma.InputJsonValue,
-            status,
-            source,
-            updatedByUserId: userId,
-          },
-        }),
-      );
-      continue;
-    }
-
-    if (skuKey.length >= 1) {
-      ops.push(
-        prisma.inboundCatalogAlias.upsert({
-          where: {
-            companyId_customerScopeKey_skuKey: {
-              companyId,
-              customerScopeKey: scopeKey,
-              skuKey,
-            },
-          },
-          create: {
-            companyId,
-            customerScopeKey: scopeKey,
-            customerId: scope === 'CUSTOMER' ? customerId : null,
-            scope,
-            status,
-            normalizedKey: skuKey,
-            skuKey,
-            displayDescription: line.description.trim().slice(0, 500),
-            customerProductCode: skuRaw ?? null,
-            resourceId: line.resourceId,
-            specSnapshot: specSnapshot as Prisma.InputJsonValue,
-            source,
-            createdByUserId: userId,
-            updatedByUserId: userId,
-          },
-          update: {
-            resourceId: line.resourceId,
-            displayDescription: line.description.trim().slice(0, 500),
-            specSnapshot: specSnapshot as Prisma.InputJsonValue,
-            status,
-            source,
-            updatedByUserId: userId,
-          },
-        }),
-      );
-    }
+  const scope = opts?.scope ?? (customerId ? 'CUSTOMER' : 'COMPANY');
+  if (scope === 'CUSTOMER' && !customerId) {
+    throw ApiError.badRequest('Customer is required for customer-scoped catalog aliases');
   }
-  if (ops.length === 0) return;
+  if (customerId) {
+    const customer = await prisma.customer.findFirst({
+      where: { id: customerId, companyId },
+      select: { id: true },
+    });
+    if (!customer) throw ApiError.badRequest('Invalid customer for catalog alias scope');
+  }
+  const scopeKey = scope === 'CUSTOMER' ? customerId! : 'COMPANY';
+  const accepted = lines.filter((line) => line.keep !== false && !!line.resourceId);
+  if (accepted.length === 0) return;
+
   try {
-    await prisma.$transaction(ops);
-    for (const line of lines) {
-      if (line.keep === false || !line.resourceId) continue;
-      await recordAliasEvent(
-        companyId,
-        null,
-        'CREATED',
-        {
-          description: line.description,
-          resourceId: line.resourceId,
-          customerId,
-          scopeKey,
-        },
-        userId,
-      );
-    }
+    await prisma.$transaction(async (tx) => {
+      for (const line of accepted) {
+        const descKey = normalizeKey(line.description);
+        const skuRaw = line.sku?.trim();
+        const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
+        const specSnapshot = parseProductSpecs(line.description) as Prisma.InputJsonValue;
+        const status =
+          scope === 'COMPANY' && source === 'ADMIN_UI' ? 'PENDING_REVIEW' : 'ACTIVE';
+        const useDescriptionKey = descKey.length >= 2;
+        if (!useDescriptionKey && skuKey.length < 1) continue;
+
+        const existing = useDescriptionKey
+          ? await tx.inboundCatalogAlias.findUnique({
+              where: {
+                companyId_customerScopeKey_normalizedKey: {
+                  companyId,
+                  customerScopeKey: scopeKey,
+                  normalizedKey: descKey,
+                },
+              },
+              select: { id: true, resourceId: true },
+            })
+          : await tx.inboundCatalogAlias.findUnique({
+              where: {
+                companyId_customerScopeKey_skuKey: {
+                  companyId,
+                  customerScopeKey: scopeKey,
+                  skuKey,
+                },
+              },
+              select: { id: true, resourceId: true },
+            });
+
+        // A learned description/SKU must never silently retarget an established alias.
+        if (existing && existing.resourceId !== line.resourceId) {
+          await tx.inboundCatalogAliasEvent.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              aliasId: existing.id,
+              eventType: 'SPEC_CONFLICT',
+              payload: {
+                description: line.description,
+                attemptedResourceId: line.resourceId,
+                existingResourceId: existing.resourceId,
+                customerId,
+                scopeKey,
+                source,
+              } as Prisma.InputJsonValue,
+              actorUserId: userId,
+            },
+          });
+          continue;
+        }
+
+        const alias = useDescriptionKey
+          ? await tx.inboundCatalogAlias.upsert({
+              where: {
+                companyId_customerScopeKey_normalizedKey: {
+                  companyId,
+                  customerScopeKey: scopeKey,
+                  normalizedKey: descKey,
+                },
+              },
+              create: {
+                companyId,
+                customerScopeKey: scopeKey,
+                customerId: scope === 'CUSTOMER' ? customerId : null,
+                scope,
+                status,
+                normalizedKey: descKey,
+                skuKey: skuKey.length >= 1 ? skuKey : null,
+                displayDescription: line.description.trim().slice(0, 500),
+                customerProductCode: skuRaw ?? null,
+                resourceId: line.resourceId!,
+                specSnapshot,
+                source,
+                createdByUserId: userId,
+                updatedByUserId: userId,
+              },
+              update: {
+                displayDescription: line.description.trim().slice(0, 500),
+                customerProductCode: skuRaw ?? null,
+                specSnapshot,
+                updatedByUserId: userId,
+              },
+            })
+          : await tx.inboundCatalogAlias.upsert({
+              where: {
+                companyId_customerScopeKey_skuKey: {
+                  companyId,
+                  customerScopeKey: scopeKey,
+                  skuKey,
+                },
+              },
+              create: {
+                companyId,
+                customerScopeKey: scopeKey,
+                customerId: scope === 'CUSTOMER' ? customerId : null,
+                scope,
+                status,
+                normalizedKey: skuKey,
+                skuKey,
+                displayDescription: line.description.trim().slice(0, 500),
+                customerProductCode: skuRaw ?? null,
+                resourceId: line.resourceId!,
+                specSnapshot,
+                source,
+                createdByUserId: userId,
+                updatedByUserId: userId,
+              },
+              update: {
+                displayDescription: line.description.trim().slice(0, 500),
+                specSnapshot,
+                updatedByUserId: userId,
+              },
+            });
+
+        await tx.inboundCatalogAliasEvent.create({
+          data: {
+            id: randomUUID(),
+            companyId,
+            aliasId: alias.id,
+            eventType: existing ? 'REUSED' : 'CREATED',
+            payload: {
+              description: line.description,
+              resourceId: line.resourceId,
+              customerId,
+              scopeKey,
+              source,
+            } as Prisma.InputJsonValue,
+            actorUserId: userId,
+          },
+        });
+      }
+    });
   } catch (err) {
     if (isInboundAliasTableMissing(err)) {
       logger.warn('inbound_catalog_aliases table missing; could not save learned mappings.');
