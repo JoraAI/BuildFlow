@@ -49,6 +49,12 @@ inboundOrderRouter.post('/whatsapp/disconnect', ownerOnly, ctrl.waDisconnect);
 
 inboundOrderRouter.post('/upload', canManage, validate({ body: inboundOrderUploadSchema }), ctrl.upload);
 inboundOrderRouter.get(
+  '/mailroom-board/export.csv',
+  canManage,
+  validate({ query: mailroomBoardFilterSchema.partial() }),
+  ctrl.exportMailroomBoard,
+);
+inboundOrderRouter.get(
   '/mailroom-board',
   canManage,
   validate({ query: mailroomBoardFilterSchema.partial() }),
