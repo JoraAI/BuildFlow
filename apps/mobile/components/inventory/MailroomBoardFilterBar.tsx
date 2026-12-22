@@ -15,6 +15,7 @@ import {
   type MailroomPartialReasonCategory,
 } from '@buildflow/shared';
 import type { MailroomBoardFilters } from '@/services/inbound-orders.queries';
+import type { MailroomBoardFlow } from '@/components/inventory/mailroom-board-layout';
 
 export type MailroomBoardFilterState = {
   q: string;
@@ -141,6 +142,8 @@ export function MailroomBoardFilterBar({
   resultCount,
   customerOptions,
   onResetLayout,
+  boardFlow,
+  onBoardFlowChange,
 }: {
   value: MailroomBoardFilterState;
   onChange: (next: MailroomBoardFilterState) => void;
@@ -148,6 +151,8 @@ export function MailroomBoardFilterBar({
   resultCount?: { shown: number; total: number };
   customerOptions: string[];
   onResetLayout?: () => void;
+  boardFlow?: MailroomBoardFlow;
+  onBoardFlowChange?: (flow: MailroomBoardFlow) => void;
 }) {
   const { isPhone, isDesktop } = useViewport();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -226,6 +231,19 @@ export function MailroomBoardFilterBar({
           <Text className="text-xs font-semibold text-text">Filters</Text>
           {filtered ? <View className="w-2 h-2 rounded-full bg-primary" /> : null}
         </Pressable>
+        {onBoardFlowChange ? (
+          <Pressable
+            onPress={() =>
+              onBoardFlowChange(boardFlow === 'vertical' ? 'horizontal' : 'vertical')
+            }
+            className="px-3 py-2 rounded-xl border border-border bg-card"
+            accessibilityRole="button"
+          >
+            <Text className="text-xs font-semibold text-text">
+              {boardFlow === 'vertical' ? 'Side by side' : 'Stack vertically'}
+            </Text>
+          </Pressable>
+        ) : null}
         {onResetLayout ? (
           <Pressable
             onPress={onResetLayout}
@@ -236,6 +254,10 @@ export function MailroomBoardFilterBar({
           </Pressable>
         ) : null}
       </View>
+      <Text className="text-[10px] text-muted px-0.5">
+        Drag the ⇄ grip, then drop on a lane to move your lane below it (or click ⇄ to pick Move below). Use stack
+        mode for vertical sections.
+      </Text>
 
       {advancedOpen ? (
         <View className={`gap-2 pt-1 ${isDesktop && !isPhone ? 'flex-row flex-wrap items-end' : ''}`}>

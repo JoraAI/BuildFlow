@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { MailroomColumnId } from '@/components/inventory/mailroom-queue-lanes';
 import type { MailroomColumnDisplayMode } from '@/components/inventory/mailroom-board-layout';
 import type { MailroomColumnHeaderStats } from '@/components/inventory/mailroom-column-stats';
+import { MAILROOM_COLUMN_DRAG_MIME } from '@/components/inventory/mailroom-board-layout';
 
 type Props = {
   columnId: MailroomColumnId;
@@ -22,7 +23,7 @@ type Props = {
   onExpandFromCollapsed?: () => void;
   onColumnDragStart?: (columnId: MailroomColumnId, index: number) => void;
   onColumnDragOver?: (e: unknown) => void;
-  onColumnDrop?: (targetColumnId: MailroomColumnId, targetIndex: number) => void;
+  onColumnDrop?: (draggedColumnId: MailroomColumnId, targetColumnId: MailroomColumnId) => void;
   onNativeReorderPress?: () => void;
 };
 
@@ -108,18 +109,24 @@ export function MailroomColumnHeader({
     ) : null;
 
   const reorderHandle =
-    Platform.OS === 'web' && onColumnDragStart ? (
+    Platform.OS === 'web' ? (
       <div
         draggable
         onDragStart={(e) => {
           e.stopPropagation();
-          e.dataTransfer.setData('application/x-mailroom-column', columnId);
+          e.dataTransfer.setData(MAILROOM_COLUMN_DRAG_MIME, columnId);
           e.dataTransfer.effectAllowed = 'move';
-          onColumnDragStart(columnId, reorderIndex);
+          onColumnDragStart?.(columnId, reorderIndex);
         }}
-        className="px-1 py-1 cursor-grab active:cursor-grabbing select-none touch-none shrink-0"
+        onClick={(e) => {
+          if (onNativeReorderPress) {
+            e.stopPropagation();
+            onNativeReorderPress();
+          }
+        }}
+        className="px-2 py-2 cursor-grab active:cursor-grabbing select-none touch-none shrink-0 rounded-md hover:bg-black/5"
         aria-label={`Reorder ${title} column`}
-        title="Drag to reorder column"
+        title="Drag onto another lane to move below it, or click to pick position"
       >
         <Ionicons name="swap-horizontal" size={16} color="#94a3b8" />
       </div>
@@ -176,8 +183,8 @@ export function MailroomColumnHeader({
         }}
         onDrop={(e) => {
           e.preventDefault();
-          const dragged = e.dataTransfer.getData('application/x-mailroom-column') as MailroomColumnId;
-          if (dragged && dragged !== columnId) onColumnDrop(dragged, reorderIndex);
+          const dragged = e.dataTransfer.getData(MAILROOM_COLUMN_DRAG_MIME) as MailroomColumnId;
+          if (dragged && dragged !== columnId) onColumnDrop(dragged, columnId);
         }}
       >
         {headerBody}

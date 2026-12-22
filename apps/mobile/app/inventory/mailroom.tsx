@@ -22,7 +22,7 @@ export default function InventoryMailroomScreen() {
   };
 
   const board = (
-    <View className="flex-1 min-h-0 w-full">
+    <View className="w-full">
       <PoMailroomBoard />
     </View>
   );
@@ -34,21 +34,22 @@ export default function InventoryMailroomScreen() {
       .finally(() => setPullRefreshing(false));
   };
 
-  // Web: fixed workspace — toolbar at top, kanban fills remaining viewport height.
+  // Web: outer ScrollView grows with board height; sticky filters live inside PoMailroomBoard.
   if (Platform.OS === 'web') {
     return (
-      <View
-        className="flex-1 bg-surface min-h-0 w-full"
-        style={{
-          ...pagePadding,
-          paddingBottom: pagePadding.paddingBottom,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          minHeight: 0,
-        }}
-      >
-        {board}
+      <View className="flex-1 bg-surface min-h-0 w-full">
+        <ScrollView
+          className="flex-1 w-full"
+          contentContainerStyle={{
+            ...pagePadding,
+            paddingBottom: pagePadding.paddingBottom,
+            flexGrow: 1,
+          }}
+          nestedScrollEnabled
+          style={({ WebkitOverflowScrolling: 'touch' } as object)}
+        >
+          {board}
+        </ScrollView>
       </View>
     );
   }

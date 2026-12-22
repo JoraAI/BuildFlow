@@ -8,6 +8,7 @@ import {
   normalizeMailroomBoardLayout,
   type MailroomBoardLayoutPrefs,
   type MailroomColumnDisplayMode,
+  type MailroomBoardFlow,
   MAILROOM_COLUMN_BODY_MIN_PX,
   MAILROOM_COLUMN_BODY_MAX_PX,
 } from '@/components/inventory/mailroom-board-layout';
@@ -124,6 +125,13 @@ export function useMailroomBoardLayout() {
     [layout, persist],
   );
 
+  const setBoardFlow = useCallback(
+    (boardFlow: MailroomBoardFlow) => {
+      persist({ ...layout, boardFlow });
+    },
+    [layout, persist],
+  );
+
   const resetLayout = useCallback(() => {
     persist(defaultMailroomBoardLayout());
   }, [persist]);
@@ -131,11 +139,13 @@ export function useMailroomBoardLayout() {
   return {
     ready,
     layout,
+    boardFlow: layout.boardFlow ?? 'horizontal',
     orderedColumnIds,
     reorderColumn,
     setColumnMode,
     setColumnWidth,
     setColumnBodyHeight,
+    setBoardFlow,
     resetLayout,
     defaultOrder: DEFAULT_MAILROOM_COLUMN_ORDER,
   };

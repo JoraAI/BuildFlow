@@ -14,6 +14,7 @@ type Props = {
   orderedColumnIds: MailroomColumnId[];
   onClose: () => void;
   onMoveBefore: (draggedId: MailroomColumnId, beforeColumnId: MailroomColumnId) => void;
+  onMoveBelow: (draggedId: MailroomColumnId, belowColumnId: MailroomColumnId) => void;
   onMoveToEnd: (draggedId: MailroomColumnId) => void;
 };
 
@@ -23,6 +24,7 @@ export function MailroomColumnReorderSheet({
   orderedColumnIds,
   onClose,
   onMoveBefore,
+  onMoveBelow,
   onMoveToEnd,
 }: Props) {
   if (!columnId) return null;
@@ -35,7 +37,7 @@ export function MailroomColumnReorderSheet({
         <Pressable className="bg-card rounded-t-2xl border-t border-border px-4 pt-4 pb-8" onPress={() => {}}>
           <Text className="text-base font-bold text-text mb-1">Reorder column</Text>
           <Text className="text-xs text-muted mb-4">{meta?.title ?? columnId}</Text>
-          <Text className="text-[11px] text-muted mb-2">Move before:</Text>
+          <Text className="text-[11px] text-muted mb-2">Move above:</Text>
           {others.map((targetId) => {
             const t = MAILROOM_COLUMNS.find((c) => c.column === targetId);
             return (
@@ -43,6 +45,22 @@ export function MailroomColumnReorderSheet({
                 key={targetId}
                 onPress={() => {
                   onMoveBefore(columnId, targetId);
+                  onClose();
+                }}
+                className="py-3 border-b border-border/60 active:opacity-80"
+              >
+                <Text className="text-sm font-semibold text-text">{t?.title ?? targetId}</Text>
+              </Pressable>
+            );
+          })}
+          <Text className="text-[11px] text-muted mb-2 mt-2">Move below:</Text>
+          {others.map((targetId) => {
+            const t = MAILROOM_COLUMNS.find((c) => c.column === targetId);
+            return (
+              <Pressable
+                key={`below-${targetId}`}
+                onPress={() => {
+                  onMoveBelow(columnId, targetId);
                   onClose();
                 }}
                 className="py-3 border-b border-border/60 active:opacity-80"

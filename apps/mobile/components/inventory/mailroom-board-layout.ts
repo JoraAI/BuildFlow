@@ -10,11 +10,17 @@ export type MailroomColumnLayoutPrefs = {
   bodyHeightPx?: number;
 };
 
+export type MailroomBoardFlow = 'horizontal' | 'vertical';
+
 export type MailroomBoardLayoutPrefs = {
   version: 1;
   columnOrder: MailroomColumnId[];
   columns: Partial<Record<MailroomColumnId, MailroomColumnLayoutPrefs>>;
+  /** Horizontal = side-by-side lanes; vertical = stacked sections (move below/above). */
+  boardFlow?: MailroomBoardFlow;
 };
+
+export const MAILROOM_COLUMN_DRAG_MIME = 'application/x-mailroom-column';
 
 export const DEFAULT_MAILROOM_COLUMN_ORDER: MailroomColumnId[] = [
   'po',
@@ -83,7 +89,9 @@ export function normalizeMailroomBoardLayout(
       };
     }
   }
-  return { version: 1, columnOrder, columns };
+  const boardFlow: MailroomBoardFlow =
+    o.boardFlow === 'vertical' ? 'vertical' : 'horizontal';
+  return { version: 1, columnOrder, columns, boardFlow };
 }
 
 export function mailroomColumnWidthPx(

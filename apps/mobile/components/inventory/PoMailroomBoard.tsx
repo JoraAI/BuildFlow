@@ -207,16 +207,18 @@ export function PoMailroomBoard() {
     [visibleMailroomColumns, boardLayout.layout.columns],
   );
 
+  /** Drop lane onto another lane = move immediately below that lane (horizontal: to its right). */
   const handleColumnReorder = useCallback(
-    (draggedId: MailroomColumnId, targetIndex: number) => {
-      const fromIndex = boardLayout.orderedColumnIds.indexOf(draggedId);
-      const targetCol = visibleMailroomColumns[targetIndex]?.column;
-      if (fromIndex < 0 || !targetCol) return;
-      const toIndex = boardLayout.orderedColumnIds.indexOf(targetCol);
-      if (toIndex < 0) return;
-      boardLayout.reorderColumn(fromIndex, toIndex);
+    (draggedId: MailroomColumnId, targetColumnId: MailroomColumnId) => {
+      const order = boardLayout.orderedColumnIds;
+      const fromIndex = order.indexOf(draggedId);
+      const belowIndex = order.indexOf(targetColumnId);
+      if (fromIndex < 0 || belowIndex < 0 || fromIndex === belowIndex) return;
+      let toIndex = belowIndex + 1;
+      if (fromIndex < toIndex) toIndex -= 1;
+      boardLayout.reorderColumn(fromIndex, Math.min(toIndex, order.length - 1));
     },
-    [boardLayout, visibleMailroomColumns],
+    [boardLayout],
   );
 
   const handleToggleExpandedWidth = useCallback(
@@ -247,11 +249,20 @@ export function PoMailroomBoard() {
 
   const handleMoveColumnBefore = useCallback(
     (draggedId: MailroomColumnId, beforeColumnId: MailroomColumnId) => {
+      handleColumnReorder(draggedId, beforeColumnId);
+    },
+    [handleColumnReorder],
+  );
+
+  const handleMoveColumnBelow = useCallback(
+    (draggedId: MailroomColumnId, belowColumnId: MailroomColumnId) => {
       const order = boardLayout.orderedColumnIds;
       const fromIndex = order.indexOf(draggedId);
-      const toIndex = order.indexOf(beforeColumnId);
-      if (fromIndex < 0 || toIndex < 0) return;
-      boardLayout.reorderColumn(fromIndex, toIndex);
+      const belowIndex = order.indexOf(belowColumnId);
+      if (fromIndex < 0 || belowIndex < 0) return;
+      let toIndex = belowIndex + 1;
+      if (fromIndex < toIndex) toIndex -= 1;
+      boardLayout.reorderColumn(fromIndex, Math.min(toIndex, order.length - 1));
     },
     [boardLayout],
   );
@@ -271,8 +282,7 @@ export function PoMailroomBoard() {
     onToggleExpandedWidth: () => handleToggleExpandedWidth(columnId),
     onCollapseToRail: () => handleCollapseToRail(columnId),
     onExpandFromCollapsed: () => handleExpandFromCollapsed(columnId),
-    onNativeReorderPress:
-      Platform.OS !== 'web' ? () => setColumnReorderId(columnId) : undefined,
+    onNativeReorderPress: () => setColumnReorderId(columnId),
   });
 
   useEffect(() => {
@@ -462,8 +472,9 @@ export function PoMailroomBoard() {
       : null;
 
   const useWebDnD = Platform.OS === 'web' && WebDnD;
+  const boardFlow = boardLayout.boardFlow;
   const dndLayout: 'row' | 'column' | 'single' =
-    isPhone ? 'single' : isDesktop ? 'row' : 'column';
+    isPhone ? 'single' : boardFlow === 'vertical' ? 'column' : isDesktop ? 'row' : 'column';
 
   const submitPartialReasons = useCallback(
     (rows: PartialReasonRow[]) => {
@@ -745,8 +756,10 @@ export function PoMailroomBoard() {
       ? ({ position: 'sticky' as const, top: 0, zIndex: 30, backgroundColor: 'var(--surface, #f8fafc)' } as object)
       : undefined;
 
+  const webPageGrow = Platform.OS === 'web';
+
   return (
-    <View className="flex-1 min-h-0 flex flex-col">
+    <View className={webPageGrow ? 'w-full' : 'flex-1 min-h-0 flex flex-col'}>
       <View className="shrink-0 bg-surface pb-2" style={stickyToolbarStyle}>
       <MailroomBoardFilterBar
         value={boardFilters}
@@ -755,6 +768,8 @@ export function PoMailroomBoard() {
         resultCount={{ shown: filteredPoCardCount, total: totalPoCardCount }}
         customerOptions={boardData?.filterOptions?.customers ?? []}
         onResetLayout={boardLayout.resetLayout}
+        boardFlow={boardFlow}
+        onBoardFlowChange={boardLayout.setBoardFlow}
       />
       {isPhone || (!isDesktop && Platform.OS === 'web') ? (
         <ScrollView
@@ -782,7 +797,7 @@ export function PoMailroomBoard() {
         </ScrollView>
       ) : null}
       </View>
-      <View className="flex-1 min-h-0 min-h-[320px]">
+      <View className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}>
       {useWebDnD ? (
         <WebDnD
           board={columns}
@@ -794,8 +809,10 @@ export function PoMailroomBoard() {
           onRefresh={refreshBoard}
           visibleColumns={visibleMailroomColumns}
           gridTemplateColumns={dndLayout === 'row' ? gridTemplateColumns : undefined}
+          boardFlow={boardFlow}
           boardLayoutColumns={boardLayout.layout.columns}
           onColumnReorder={handleColumnReorder}
+          onOpenColumnReorder={setColumnReorderId}
           onToggleExpandedWidth={handleToggleExpandedWidth}
           onCollapseToRail={handleCollapseToRail}
           onExpandFromCollapsed={handleExpandFromCollapsed}
@@ -854,6 +871,7 @@ export function PoMailroomBoard() {
         orderedColumnIds={boardLayout.orderedColumnIds}
         onClose={() => setColumnReorderId(null)}
         onMoveBefore={handleMoveColumnBefore}
+        onMoveBelow={handleMoveColumnBelow}
         onMoveToEnd={handleMoveColumnToEnd}
       />
 
