@@ -14,14 +14,39 @@ export type MailroomBoardFlow = 'horizontal' | 'vertical' | 'free';
 
 export type MailroomColumnPosition = { x: number; y: number };
 
+export type MailroomColumnsMap = Partial<Record<MailroomColumnId, MailroomColumnLayoutPrefs>>;
+
+export type MailroomColumnsByFlow = Record<MailroomBoardFlow, MailroomColumnsMap>;
+
 export type MailroomBoardLayoutPrefs = {
-  version: 1;
+  version: 2;
   columnOrder: MailroomColumnId[];
-  columns: Partial<Record<MailroomColumnId, MailroomColumnLayoutPrefs>>;
+  /** Per layout mode — side-by-side, stacked, and free each keep their own sizes. */
+  columnsByFlow: MailroomColumnsByFlow;
   /** Horizontal / vertical flow, or free x/y canvas (web). */
   boardFlow?: MailroomBoardFlow;
   columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
 };
+
+/** @deprecated v1 field; migrated into {@link columnsByFlow} on load. */
+type MailroomBoardLayoutPrefsV1 = {
+  version?: 1;
+  columnOrder?: MailroomColumnId[];
+  columns?: MailroomColumnsMap;
+  boardFlow?: MailroomBoardFlow;
+  columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
+};
+
+export function emptyMailroomColumnsByFlow(): MailroomColumnsByFlow {
+  return { horizontal: {}, vertical: {}, free: {} };
+}
+
+export function columnsForBoardFlow(
+  prefs: MailroomBoardLayoutPrefs,
+  flow: MailroomBoardFlow = prefs.boardFlow ?? 'horizontal',
+): MailroomColumnsMap {
+  return prefs.columnsByFlow?.[flow] ?? {};
+}
 
 export const MAILROOM_CANVAS_GAP_PX = 16;
 export const MAILROOM_CANVAS_HEADER_CHROME_PX = 88;
@@ -63,9 +88,65 @@ export const MAILROOM_COLUMN_BODY_DEFAULT_PX = 480;
 
 export function defaultMailroomBoardLayout(): MailroomBoardLayoutPrefs {
   return {
-    version: 1,
+    version: 2,
     columnOrder: [...DEFAULT_MAILROOM_COLUMN_ORDER],
-    columns: {},
+    columnsByFlow: emptyMailroomColumnsByFlow(),
+  };
+}
+
+function normalizeMailroomColumnsMap(raw: unknown): MailroomColumnsMap {
+  const columns: MailroomColumnsMap = {};
+  if (!raw || typeof raw !== 'object') return columns;
+  for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
+    const c = (raw as Record<string, MailroomColumnLayoutPrefs>)[id];
+    if (!c || typeof c !== 'object') continue;
+    const mode =
+      c.mode === 'expanded' || c.mode === 'collapsed' || c.mode === 'normal' ? c.mode : 'normal';
+    columns[id] = {
+      mode,
+      ...(typeof c.widthPx === 'number' && c.widthPx > MAILROOM_COLUMN_COLLAPSED_PX
+        ? { widthPx: Math.min(640, Math.round(c.widthPx)) }
+        : {}),
+      ...(typeof c.bodyHeightPx === 'number'
+        ? {
+            bodyHeightPx: Math.min(
+              MAILROOM_COLUMN_BODY_MAX_PX,
+              Math.max(MAILROOM_COLUMN_BODY_MIN_PX, Math.round(c.bodyHeightPx)),
+            ),
+          }
+        : {}),
+    };
+  }
+  return columns;
+}
+
+function cloneColumnsMap(source: MailroomColumnsMap): MailroomColumnsMap {
+  const out: MailroomColumnsMap = {};
+  for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
+    const c = source[id];
+    if (c) out[id] = { ...c };
+  }
+  return out;
+}
+
+function normalizeColumnsByFlow(
+  raw: Partial<MailroomBoardLayoutPrefsV1> & Pick<Partial<MailroomBoardLayoutPrefs>, 'columnsByFlow'>,
+): MailroomColumnsByFlow {
+  const base = emptyMailroomColumnsByFlow();
+  if (raw.columnsByFlow && typeof raw.columnsByFlow === 'object') {
+    const by = raw.columnsByFlow;
+    return {
+      horizontal: normalizeMailroomColumnsMap(by.horizontal),
+      vertical: normalizeMailroomColumnsMap(by.vertical),
+      free: normalizeMailroomColumnsMap(by.free),
+    };
+  }
+  const legacy = normalizeMailroomColumnsMap(raw.columns);
+  if (Object.keys(legacy).length === 0) return base;
+  return {
+    horizontal: cloneColumnsMap(legacy),
+    vertical: cloneColumnsMap(legacy),
+    free: cloneColumnsMap(legacy),
   };
 }
 
@@ -74,7 +155,7 @@ export function normalizeMailroomBoardLayout(
 ): MailroomBoardLayoutPrefs {
   const base = defaultMailroomBoardLayout();
   if (!raw || typeof raw !== 'object') return base;
-  const o = raw as Partial<MailroomBoardLayoutPrefs>;
+  const o = raw as Partial<MailroomBoardLayoutPrefs> & MailroomBoardLayoutPrefsV1;
   const order = Array.isArray(o.columnOrder) ? o.columnOrder.filter(Boolean) : [];
   const unique = new Set<MailroomColumnId>();
   const columnOrder: MailroomColumnId[] = [];
@@ -94,31 +175,7 @@ export function normalizeMailroomBoardLayout(
     boardFlowNorm === 'free'
       ? columnOrder
       : enforceMailroomWorkflowColumnOrder(columnOrder);
-  const columns: MailroomBoardLayoutPrefs['columns'] = {};
-  if (o.columns && typeof o.columns === 'object') {
-    for (const id of DEFAULT_MAILROOM_COLUMN_ORDER) {
-      const c = (o.columns as Record<string, MailroomColumnLayoutPrefs>)[id];
-      if (!c || typeof c !== 'object') continue;
-      const mode =
-        c.mode === 'expanded' || c.mode === 'collapsed' || c.mode === 'normal'
-          ? c.mode
-          : 'normal';
-      columns[id] = {
-        mode,
-        ...(typeof c.widthPx === 'number' && c.widthPx > MAILROOM_COLUMN_COLLAPSED_PX
-          ? { widthPx: Math.min(640, Math.round(c.widthPx)) }
-          : {}),
-        ...(typeof c.bodyHeightPx === 'number'
-          ? {
-              bodyHeightPx: Math.min(
-                MAILROOM_COLUMN_BODY_MAX_PX,
-                Math.max(MAILROOM_COLUMN_BODY_MIN_PX, Math.round(c.bodyHeightPx)),
-              ),
-            }
-          : {}),
-      };
-    }
-  }
+  const columnsByFlow = normalizeColumnsByFlow(o);
   const boardFlow = boardFlowNorm;
 
   const columnPositions: MailroomBoardLayoutPrefs['columnPositions'] = {};
@@ -135,9 +192,9 @@ export function normalizeMailroomBoardLayout(
   }
 
   return {
-    version: 1,
+    version: 2,
     columnOrder: columnOrderSorted,
-    columns,
+    columnsByFlow,
     boardFlow,
     ...(Object.keys(columnPositions).length > 0 ? { columnPositions } : {}),
   };
@@ -146,7 +203,7 @@ export function normalizeMailroomBoardLayout(
 /** Cap lane width on narrow viewports so the board stays scrollable and readable. */
 export function mailroomColumnWidthForViewport(
   columnId: MailroomColumnId,
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
   viewportWidth: number,
   narrow = false,
 ): number {
@@ -158,7 +215,7 @@ export function mailroomColumnWidthForViewport(
 
 export function mailroomColumnWidthPx(
   columnId: MailroomColumnId,
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
 ): number {
   const pref = columns?.[columnId];
   if (pref?.mode === 'collapsed') return MAILROOM_COLUMN_COLLAPSED_PX;
@@ -169,7 +226,7 @@ export function mailroomColumnWidthPx(
 
 export function mailroomColumnBodyHeightPx(
   columnId: MailroomColumnId,
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
 ): number {
   const h = columns?.[columnId]?.bodyHeightPx;
   if (typeof h === 'number') return h;
@@ -179,7 +236,7 @@ export function mailroomColumnBodyHeightPx(
 /** Grid track size: fixed px when user set width, else flexible minmax. */
 export function mailroomColumnCanvasHeightEstimate(
   columnId: MailroomColumnId,
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
 ): number {
   return MAILROOM_CANVAS_HEADER_CHROME_PX + mailroomColumnBodyHeightPx(columnId, columns) + 28;
 }
@@ -187,7 +244,7 @@ export function mailroomColumnCanvasHeightEstimate(
 /** Seed canvas coords from current lane order (row or stack). */
 export function defaultColumnPositionsForOrder(
   order: MailroomColumnId[],
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
   fromFlow: MailroomBoardFlow = 'horizontal',
 ): Partial<Record<MailroomColumnId, MailroomColumnPosition>> {
   const out: Partial<Record<MailroomColumnId, MailroomColumnPosition>> = {};
@@ -209,7 +266,7 @@ export function defaultColumnPositionsForOrder(
 
 export function gridTemplateForColumns(
   order: MailroomColumnId[],
-  columns: MailroomBoardLayoutPrefs['columns'],
+  columns: MailroomColumnsMap,
 ): string {
   const parts = order.map((id) => {
     const pref = columns?.[id];

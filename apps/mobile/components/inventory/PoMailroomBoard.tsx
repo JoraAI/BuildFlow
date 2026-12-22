@@ -209,9 +209,9 @@ export function PoMailroomBoard() {
     () =>
       gridTemplateForColumns(
         visibleMailroomColumns.map((c) => c.column),
-        boardLayout.layout.columns,
+        boardLayout.columnsForFlow,
       ),
-    [visibleMailroomColumns, boardLayout.layout.columns],
+    [visibleMailroomColumns, boardLayout.columnsForFlow],
   );
 
   /** Drop lane onto another lane = move immediately below that lane (horizontal: to its right). */
@@ -230,7 +230,7 @@ export function PoMailroomBoard() {
 
   const handleToggleExpandedWidth = useCallback(
     (columnId: MailroomColumnId) => {
-      const mode = boardLayout.layout.columns[columnId]?.mode ?? 'normal';
+      const mode = boardLayout.columnsForFlow[columnId]?.mode ?? 'normal';
       if (mode === 'expanded') {
         boardLayout.setColumnMode(columnId, 'normal');
       } else {
@@ -533,7 +533,7 @@ export function PoMailroomBoard() {
 
   const renderIncomingColumn = (meta: (typeof MAILROOM_COLUMNS)[number], reorderIndex: number) => {
     const rows = needsReview;
-    const mode = boardLayout.layout.columns[meta.column]?.mode ?? 'normal';
+    const mode = boardLayout.columnsForFlow[meta.column]?.mode ?? 'normal';
     const stats = nativeColumnStats('po');
     if (mode === 'collapsed') {
       return (
@@ -553,8 +553,8 @@ export function PoMailroomBoard() {
     }
     const widthPx =
       boardFlow === 'free'
-        ? mailroomColumnWidthForViewport(meta.column, boardLayout.layout.columns, viewportWidth, isPhone)
-        : mailroomColumnWidthPx(meta.column, boardLayout.layout.columns);
+        ? mailroomColumnWidthForViewport(meta.column, boardLayout.columnsForFlow, viewportWidth, isPhone)
+        : mailroomColumnWidthPx(meta.column, boardLayout.columnsForFlow);
     return (
       <View
         key="incoming"
@@ -588,7 +588,7 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: mailroomColumnBodyHeightPx(meta.column, boardLayout.layout.columns) }}
+          style={{ maxHeight: mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow) }}
         >
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
@@ -606,7 +606,7 @@ export function PoMailroomBoard() {
         </ScrollView>
         <MailroomColumnBodyResizeHandle
           columnId={meta.column}
-          currentHeightPx={mailroomColumnBodyHeightPx(meta.column, boardLayout.layout.columns)}
+          currentHeightPx={mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow)}
           onResize={boardLayout.setColumnBodyHeight}
         />
       </View>
@@ -621,7 +621,7 @@ export function PoMailroomBoard() {
     if (columnId === 'po') return renderIncomingColumn(meta, reorderIndex);
     const cards = cardsForColumn(columnId, columns);
     const allowDrag = columnId !== 'dispatched';
-    const mode = boardLayout.layout.columns[columnId]?.mode ?? 'normal';
+    const mode = boardLayout.columnsForFlow[columnId]?.mode ?? 'normal';
     const stats = nativeColumnStats(columnId);
     if (mode === 'collapsed') {
       return (
@@ -642,8 +642,8 @@ export function PoMailroomBoard() {
     const wide = mode === 'expanded';
     const widthPx =
       boardFlow === 'free'
-        ? mailroomColumnWidthForViewport(columnId, boardLayout.layout.columns, viewportWidth, isPhone)
-        : mailroomColumnWidthPx(columnId, boardLayout.layout.columns);
+        ? mailroomColumnWidthForViewport(columnId, boardLayout.columnsForFlow, viewportWidth, isPhone)
+        : mailroomColumnWidthPx(columnId, boardLayout.columnsForFlow);
     return (
       <View
         key={columnId}
@@ -677,7 +677,7 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: mailroomColumnBodyHeightPx(columnId, boardLayout.layout.columns) }}
+          style={{ maxHeight: mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow) }}
         >
           {cards.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
@@ -714,7 +714,7 @@ export function PoMailroomBoard() {
         </ScrollView>
         <MailroomColumnBodyResizeHandle
           columnId={columnId}
-          currentHeightPx={mailroomColumnBodyHeightPx(columnId, boardLayout.layout.columns)}
+          currentHeightPx={mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow)}
           onResize={boardLayout.setColumnBodyHeight}
         />
       </View>
@@ -737,23 +737,23 @@ export function PoMailroomBoard() {
     const order = visibleMailroomColumns.map((c) => c.column);
     const seed = defaultColumnPositionsForOrder(
       order,
-      boardLayout.layout.columns,
+      boardLayout.columnsForFlow,
       boardFlow === 'vertical' ? 'vertical' : 'horizontal',
     );
     return { ...seed, ...boardLayout.columnPositions };
-  }, [visibleMailroomColumns, boardLayout.layout.columns, boardLayout.columnPositions, boardFlow]);
+  }, [visibleMailroomColumns, boardLayout.columnsForFlow, boardLayout.columnPositions, boardFlow]);
 
   const nativeColumnWidthOnBoard = useCallback(
     (id: MailroomColumnId) =>
-      mailroomColumnWidthForViewport(id, boardLayout.layout.columns, viewportWidth, isPhone),
-    [boardLayout.layout.columns, viewportWidth, isPhone],
+      mailroomColumnWidthForViewport(id, boardLayout.columnsForFlow, viewportWidth, isPhone),
+    [boardLayout.columnsForFlow, viewportWidth, isPhone],
   );
 
   const nativeFreeChildrenById = useMemo(() => {
     return Object.fromEntries(
       visibleMailroomColumns.map((col, i) => [col.column, renderColumn(col.column, col, i)]),
     ) as Record<MailroomColumnId, React.ReactNode>;
-  }, [visibleMailroomColumns, columns, needsReview, expandedPoIds, boardLayout.layout.columns]);
+  }, [visibleMailroomColumns, columns, needsReview, expandedPoIds, boardLayout.columnsForFlow]);
 
   const nativeQueueSection = (
     <>
@@ -766,7 +766,7 @@ export function PoMailroomBoard() {
               positions={resolvedNativeCanvasPositions}
               widthForColumn={nativeColumnWidthOnBoard}
               heightEstimateForColumn={(id) =>
-                mailroomColumnCanvasHeightEstimate(id, boardLayout.layout.columns)
+                mailroomColumnCanvasHeightEstimate(id, boardLayout.columnsForFlow)
               }
               onPositionCommit={boardLayout.setColumnPosition}
               childrenByColumnId={nativeFreeChildrenById}
@@ -899,7 +899,7 @@ export function PoMailroomBoard() {
           boardFlow={boardFlow}
           columnPositions={boardLayout.columnPositions}
           onColumnPositionChange={boardLayout.setColumnPosition}
-          boardLayoutColumns={boardLayout.layout.columns}
+          boardLayoutColumns={boardLayout.columnsForFlow}
           onColumnReorder={handleColumnReorder}
           onOpenColumnReorder={setColumnReorderId}
           onToggleExpandedWidth={handleToggleExpandedWidth}

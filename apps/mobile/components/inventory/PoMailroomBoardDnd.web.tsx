@@ -29,7 +29,7 @@ import {
   MailroomColumnHeader,
 } from '@/components/inventory/MailroomColumnHeader';
 import { mailroomColumnHeaderStats } from '@/components/inventory/mailroom-column-stats';
-import type { MailroomBoardLayoutPrefs } from '@/components/inventory/mailroom-board-layout';
+import type { MailroomColumnsMap } from '@/components/inventory/mailroom-board-layout';
 import {
   MAILROOM_COLUMN_MIN_PX,
   MAILROOM_COLUMN_DRAG_MIME,
@@ -134,7 +134,7 @@ type ColumnChromeProps = {
   reorderIndex: number;
   board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'>;
   incoming: MailroomIncomingRow[];
-  layoutColumns: MailroomBoardLayoutPrefs['columns'];
+  layoutColumns: MailroomColumnsMap;
   onToggleExpandedWidth: (columnId: MailroomColumnId) => void;
   onCollapseToRail: (columnId: MailroomColumnId) => void;
   onExpandFromCollapsed: (columnId: MailroomColumnId) => void;
@@ -619,7 +619,7 @@ export function PoMailroomBoardWebDnD({
   onRefresh?: () => void;
   visibleColumns: typeof MAILROOM_COLUMNS;
   gridTemplateColumns?: string;
-  boardLayoutColumns: MailroomBoardLayoutPrefs['columns'];
+  boardLayoutColumns: MailroomColumnsMap;
   boardFlow?: MailroomBoardFlow;
   columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
   onColumnPositionChange?: (columnId: MailroomColumnId, x: number, y: number) => void;
