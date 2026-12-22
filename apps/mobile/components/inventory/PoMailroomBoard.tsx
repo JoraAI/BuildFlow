@@ -51,7 +51,6 @@ import { MailroomColumnReorderSheet } from '@/components/inventory/MailroomColum
 import { MailroomColumnResizeHandle } from '@/components/inventory/MailroomColumnResizeHandle';
 import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
 import { mailroomLineIdsForPoDrag } from '@/components/inventory/mailroom-line-ids';
-import { MailroomNativeMoveSheet } from '@/components/inventory/MailroomNativeMoveSheet';
 import {
   DEFAULT_MAILROOM_BOARD_FILTERS,
   MailroomBoardFilterBar,
