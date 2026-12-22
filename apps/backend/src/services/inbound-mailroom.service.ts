@@ -1263,8 +1263,14 @@ export async function directVehicleDispatch(
 
   const selected = input.matches.filter((m) => m.selected !== false);
   if (selected.length === 0) throw ApiError.badRequest('Select at least one line');
+  if (selected.some((m) => !Number.isFinite(m.quantity) || m.quantity <= 0)) {
+    throw ApiError.badRequest('Every dispatched quantity must be a positive number');
+  }
 
   const lineIds = selected.map((m) => m.salesOrderLineId);
+  if (new Set(lineIds).size !== lineIds.length) {
+    throw ApiError.badRequest('A sales order line can only be selected once per dispatch');
+  }
   const lines = await prisma.salesOrderLine.findMany({
     where: { id: { in: lineIds }, salesOrderId: input.salesOrderId },
     select: { id: true, mailroomLane: true, quantity: true, deliveredQty: true },
