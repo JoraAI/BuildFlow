@@ -1120,8 +1120,6 @@ export function PoMailroomBoard() {
               const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
               const bounds = mobileTargetBounds[target];
               const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
-              const bounds = mobileTargetBounds[target];
-              const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
               return (
                 <Animated.View
                   key={target}
