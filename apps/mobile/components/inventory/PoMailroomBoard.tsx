@@ -1019,6 +1019,9 @@ export function PoMailroomBoard() {
           onColumnResize={boardLayout.setColumnWidth}
           onColumnBodyResize={boardLayout.setColumnBodyHeight}
           onOpenPoDetail={setDetailSalesOrderId}
+          onDownloadColumn={(columnId) =>
+            void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, columnId)
+          }
         />
       ) : (
         nativeQueueSection

@@ -142,6 +142,7 @@ type ColumnChromeProps = {
   onOpenColumnReorder?: (columnId: MailroomColumnId) => void;
   onColumnResize: (columnId: MailroomColumnId, widthPx: number) => void;
   onColumnBodyResize: (columnId: MailroomColumnId, bodyHeightPx: number) => void;
+  onDownload?: () => void;
 };
 
 function ColumnResizeHandle({
@@ -276,6 +277,7 @@ function IncomingColumn({
             ? () => chrome.onOpenColumnReorder!(chrome.columnId)
             : undefined
         }
+        onDownload={chrome.onDownload}
       />
       <Droppable droppableId={droppableId} isDropDisabled>
         {(provided) => (
@@ -417,6 +419,7 @@ function PoColumn({
         onNativeReorderPress={
           chrome.onOpenColumnReorder ? () => chrome.onOpenColumnReorder!(columnId) : undefined
         }
+        onDownload={chrome.onDownload}
       />
       <Droppable droppableId={droppableId}>
         {(provided, snapshot) => (
@@ -610,6 +613,7 @@ export function PoMailroomBoardWebDnD({
   onColumnResize,
   onColumnBodyResize,
   onOpenPoDetail,
+  onDownloadColumn,
 }: {
   board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'>;
   needsReview: MailroomBoard['needsReview'];
@@ -633,6 +637,7 @@ export function PoMailroomBoardWebDnD({
   onColumnResize: (columnId: MailroomColumnId, widthPx: number) => void;
   onColumnBodyResize: (columnId: MailroomColumnId, bodyHeightPx: number) => void;
   onOpenPoDetail?: (salesOrderId: string) => void;
+  onDownloadColumn?: (columnId: MailroomColumnId) => void;
 }) {
   const row = layout === 'row';
   const gripOnly = layout === 'single';
@@ -706,6 +711,7 @@ export function PoMailroomBoardWebDnD({
       onOpenColumnReorder,
       onColumnResize,
       onColumnBodyResize,
+      onDownload: onDownloadColumn ? () => onDownloadColumn(col.column) : undefined,
     };
 
     const stackedSection = boardFlow === 'vertical';
