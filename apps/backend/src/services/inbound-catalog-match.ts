@@ -2,6 +2,7 @@
  * Catalog matching for inbound PO lines (exported for unit tests).
  */
 import type { Prisma } from '@prisma/client';
+import { productSpecsConflict, type ProductSpecSnapshot } from './product-spec-parse';
 
 export type CatalogRow = {
   id: string;
@@ -16,8 +17,62 @@ export type CatalogRow = {
 
 export type CatalogCandidate = { id: string; name: string; score: number };
 
+export type InboundMatchBand = 'HIGH' | 'MEDIUM' | 'LOW';
+
+export type InboundMatchMethod =
+  | 'EXACT_SKU'
+  | 'CUSTOMER_ALIAS'
+  | 'COMPANY_ALIAS'
+  | 'NORMALIZED_NAME'
+  | 'FUZZY'
+  | 'UNMATCHED';
+
+export type CatalogMatchResult = {
+  resourceId: string | null;
+  resourceName: string | null;
+  confidence: number;
+  unmatchedReason: string | null;
+  catalogCandidates: CatalogCandidate[];
+  matchMethod?: InboundMatchMethod;
+  matchBand?: InboundMatchBand;
+  matchedViaAlias?: boolean;
+  specConflict?: boolean;
+};
+
 export function normalizeKey(v: string): string {
   return v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+export type InboundAliasLookup = {
+  companyByDescription: Map<string, string>;
+  companyBySku: Map<string, string>;
+  customerByDescription: Map<string, string>;
+  customerBySku: Map<string, string>;
+  aliasSpecByKey: Map<string, ProductSpecSnapshot | null>;
+};
+
+/** @deprecated use InboundAliasLookup — kept for unit tests */
+export type InboundAliasMaps = {
+  byDescription: Map<string, string>;
+  bySku: Map<string, string>;
+};
+
+export function emptyInboundAliasLookup(): InboundAliasLookup {
+  return {
+    companyByDescription: new Map(),
+    companyBySku: new Map(),
+    customerByDescription: new Map(),
+    customerBySku: new Map(),
+    aliasSpecByKey: new Map(),
+  };
+}
+
+export function aliasLookupFromLegacy(legacy?: InboundAliasMaps): InboundAliasLookup {
+  const lookup = emptyInboundAliasLookup();
+  if (!legacy) return lookup;
+  for (const [k, v] of legacy.byDescription) lookup.companyByDescription.set(k, v);
+  for (const [k, v] of legacy.bySku) lookup.companyBySku.set(k, v);
+  return lookup;
 }
 
 export function scoreMatch(line: { description: string; sku?: string | null }, r: CatalogRow): number {
@@ -51,64 +106,147 @@ export function rankCatalogCandidates(
   return scored.slice(0, k);
 }
 
-export type CatalogMatchResult = {
-  resourceId: string | null;
-  resourceName: string | null;
-  confidence: number;
-  unmatchedReason: string | null;
-  catalogCandidates: CatalogCandidate[];
-};
-
-export type InboundAliasMaps = {
-  byDescription: Map<string, string>;
-  bySku: Map<string, string>;
-};
-
 export function resolveAliasResourceId(
   line: { description: string; sku?: string | null },
-  aliases?: InboundAliasMaps,
-): string | null {
-  if (!aliases) return null;
-  const sku = normalizeKey(line.sku ?? '');
-  if (sku && aliases.bySku.has(sku)) return aliases.bySku.get(sku) ?? null;
-  const desc = normalizeKey(line.description);
-  if (desc && aliases.byDescription.has(desc)) return aliases.byDescription.get(desc) ?? null;
-  return null;
+  lookup: InboundAliasLookup,
+  customerId?: string | null,
+): { resourceId: string | null; method: InboundMatchMethod | null; aliasKey: string | null } {
+  const descKey = normalizeKey(line.description);
+  const skuRaw = line.sku?.trim();
+  const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
+
+  if (customerId) {
+    if (skuKey && lookup.customerBySku.has(skuKey)) {
+      return {
+        resourceId: lookup.customerBySku.get(skuKey)!,
+        method: 'CUSTOMER_ALIAS',
+        aliasKey: `sku:${skuKey}`,
+      };
+    }
+    if (descKey.length >= 2 && lookup.customerByDescription.has(descKey)) {
+      return {
+        resourceId: lookup.customerByDescription.get(descKey)!,
+        method: 'CUSTOMER_ALIAS',
+        aliasKey: `desc:${descKey}`,
+      };
+    }
+  }
+
+  if (skuKey && lookup.companyBySku.has(skuKey)) {
+    return {
+      resourceId: lookup.companyBySku.get(skuKey)!,
+      method: 'COMPANY_ALIAS',
+      aliasKey: `sku:${skuKey}`,
+    };
+  }
+  if (descKey.length >= 2 && lookup.companyByDescription.has(descKey)) {
+    return {
+      resourceId: lookup.companyByDescription.get(descKey)!,
+      method: 'COMPANY_ALIAS',
+      aliasKey: `desc:${descKey}`,
+    };
+  }
+  return { resourceId: null, method: null, aliasKey: null };
+}
+
+function bandFromScore(score: number, method: InboundMatchMethod): InboundMatchBand {
+  if (method === 'EXACT_SKU' || method === 'CUSTOMER_ALIAS' || method === 'COMPANY_ALIAS') {
+    return 'HIGH';
+  }
+  if (score >= 0.9) return 'HIGH';
+  if (score >= 0.7) return 'MEDIUM';
+  return 'LOW';
 }
 
 /** Auto-pick when top >= 0.9 and gap to #2 >= 0.1; ambiguous when close scores and top < 0.9. */
 export function matchLineToCatalogTopK(
   line: { description: string; sku?: string | null },
   resources: CatalogRow[],
-  aliases?: InboundAliasMaps,
+  aliases?: InboundAliasMaps | InboundAliasLookup,
+  customerId?: string | null,
 ): CatalogMatchResult {
-  const aliasId = resolveAliasResourceId(line, aliases);
-  if (aliasId) {
-    const catalog = resources.find((r) => r.id === aliasId);
+  const lookup: InboundAliasLookup =
+    aliases && 'companyByDescription' in aliases
+      ? aliases
+      : aliasLookupFromLegacy(aliases as InboundAliasMaps | undefined);
+
+  const skuNorm = normalizeKey(line.sku ?? '');
+  if (skuNorm) {
+    const exact = resources.find((r) => {
+      const codes = [r.sku, r.itemCode, r.barcode].filter(Boolean).map((c) => normalizeKey(String(c)));
+      return codes.includes(skuNorm);
+    });
+    if (exact) {
+      return {
+        resourceId: exact.id,
+        resourceName: exact.name,
+        confidence: 1,
+        unmatchedReason: null,
+        catalogCandidates: rankCatalogCandidates(line, resources, 8),
+        matchMethod: 'EXACT_SKU',
+        matchBand: 'HIGH',
+      };
+    }
+  }
+
+  const aliasHit = resolveAliasResourceId(line, lookup, customerId);
+  if (aliasHit.resourceId && aliasHit.method) {
+    const catalog = resources.find((r) => r.id === aliasHit.resourceId);
     if (catalog) {
-      const candidates = rankCatalogCandidates(line, resources, 8);
+      const specStored = aliasHit.aliasKey
+        ? lookup.aliasSpecByKey.get(aliasHit.aliasKey)
+        : undefined;
+      if (productSpecsConflict(line.description, catalog.name, specStored ?? undefined)) {
+        return {
+          resourceId: null,
+          resourceName: null,
+          confidence: 0.5,
+          unmatchedReason: 'Specification conflict with verified alias — pick manually',
+          catalogCandidates: rankCatalogCandidates(line, resources, 8),
+          matchMethod: aliasHit.method,
+          matchBand: 'LOW',
+          matchedViaAlias: true,
+          specConflict: true,
+        };
+      }
       return {
         resourceId: catalog.id,
         resourceName: catalog.name,
         confidence: 1,
         unmatchedReason: null,
-        catalogCandidates: candidates,
+        catalogCandidates: rankCatalogCandidates(line, resources, 8),
+        matchMethod: aliasHit.method,
+        matchBand: 'HIGH',
+        matchedViaAlias: true,
       };
     }
   }
 
+  const descKey = normalizeKey(line.description);
+  const normalizedNameHit = resources.find((r) => normalizeKey(r.name) === descKey && descKey.length >= 2);
+  if (normalizedNameHit) {
+    return {
+      resourceId: normalizedNameHit.id,
+      resourceName: normalizedNameHit.name,
+      confidence: 0.95,
+      unmatchedReason: null,
+      catalogCandidates: rankCatalogCandidates(line, resources, 8),
+      matchMethod: 'NORMALIZED_NAME',
+      matchBand: 'HIGH',
+    };
+  }
+
   const candidates = rankCatalogCandidates(line, resources, 8);
   if (candidates.length === 0) {
-    const bestScore = resources.reduce(
-      (max, r) => Math.max(max, scoreMatch(line, r)),
-      0,
-    );
+    const bestScore = resources.reduce((max, r) => Math.max(max, scoreMatch(line, r)), 0);
     return {
       resourceId: null,
       resourceName: null,
       confidence: bestScore,
       unmatchedReason: 'Not in master',
       catalogCandidates: [],
+      matchMethod: 'UNMATCHED',
+      matchBand: 'LOW',
     };
   }
 
@@ -117,12 +255,26 @@ export function matchLineToCatalogTopK(
   const close = candidates.filter((c) => top.score - c.score <= 0.05 && c.score >= 0.55);
 
   if (top.score >= 0.9 && (!second || top.score - second.score >= 0.1)) {
+    if (productSpecsConflict(line.description, top.name)) {
+      return {
+        resourceId: null,
+        resourceName: null,
+        confidence: top.score,
+        unmatchedReason: 'Specification conflict — confirm SKU manually',
+        catalogCandidates: candidates,
+        matchMethod: 'FUZZY',
+        matchBand: 'LOW',
+        specConflict: true,
+      };
+    }
     return {
       resourceId: top.id,
       resourceName: top.name,
       confidence: top.score,
       unmatchedReason: null,
       catalogCandidates: candidates,
+      matchMethod: 'FUZZY',
+      matchBand: bandFromScore(top.score, 'FUZZY'),
     };
   }
 
@@ -136,6 +288,8 @@ export function matchLineToCatalogTopK(
         .map((c) => c.name)
         .join(', ')}`,
       catalogCandidates: candidates,
+      matchMethod: 'FUZZY',
+      matchBand: 'LOW',
     };
   }
 
@@ -146,6 +300,8 @@ export function matchLineToCatalogTopK(
       confidence: top.score,
       unmatchedReason: 'Low confidence match — pick from suggestions',
       catalogCandidates: candidates,
+      matchMethod: 'FUZZY',
+      matchBand: 'MEDIUM',
     };
   }
 
@@ -155,5 +311,7 @@ export function matchLineToCatalogTopK(
     confidence: top.score,
     unmatchedReason: 'Not in master',
     catalogCandidates: candidates,
+    matchMethod: 'UNMATCHED',
+    matchBand: 'LOW',
   };
 }

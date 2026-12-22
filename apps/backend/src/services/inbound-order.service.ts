@@ -20,7 +20,6 @@ import { ocrImageToText } from './ocr.service';
 import {
   matchLineToCatalogTopK,
   type CatalogRow,
-  type InboundAliasMaps,
 } from './inbound-catalog-match';
 import {
   loadInboundCatalogAliasMaps,
@@ -121,7 +120,8 @@ function isValidIsoDate(v: string): boolean {
 function applyCatalogAndValidation(
   parsed: Record<string, unknown>,
   resources: CatalogRow[],
-  aliases?: InboundAliasMaps,
+  aliases?: Awaited<ReturnType<typeof loadInboundCatalogAliasMaps>>,
+  customerId?: string | null,
 ): InboundOrderExtract {
   const extract = asExtract(parsed);
   const validationWarnings: string[] = [];
@@ -133,7 +133,7 @@ function applyCatalogAndValidation(
   }
 
   extract.lines = extract.lines.map((line: InboundOrderLine) => {
-    const match = matchLineToCatalogTopK(line, resources, aliases);
+    const match = matchLineToCatalogTopK(line, resources, aliases, customerId);
     const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
     const docQty = line.docQuantity;
     const quantityMismatch =
@@ -631,6 +631,11 @@ export async function processInboundMessage(
       }
     }
 
+    if (msg.fromPhone && !tempExtract.customerPhone) tempExtract.customerPhone = msg.fromPhone;
+    if (msg.fromAddress && !tempExtract.customerEmail) tempExtract.customerEmail = msg.fromAddress;
+    const customerEarly = await resolveCustomer(msg.companyId, tempExtract);
+    const customerIdEarly = customerEarly?.id ?? null;
+
     const [resources, aliases] = await Promise.all([
       prisma.resource.findMany({
         where: { companyId: msg.companyId, isDeleted: false },
@@ -645,19 +650,20 @@ export async function processInboundMessage(
           gstRate: true,
         },
       }),
-      loadInboundCatalogAliasMaps(msg.companyId),
+      loadInboundCatalogAliasMaps(msg.companyId, customerIdEarly),
     ]);
 
-    let extract = applyCatalogAndValidation(parsed, resources as CatalogRow[], aliases);
+    let extract = applyCatalogAndValidation(
+      parsed,
+      resources as CatalogRow[],
+      aliases,
+      customerIdEarly,
+    );
     extract = await reconcileAmbiguousLines(msg.companyId, extract, resources as CatalogRow[]);
 
-    if (msg.fromPhone && !extract.customerPhone) extract.customerPhone = msg.fromPhone;
-    if (msg.fromAddress && !extract.customerEmail) extract.customerEmail = msg.fromAddress;
-
-    const customer = await resolveCustomer(msg.companyId, extract);
-    if (customer) {
-      extract.customerId = customer.id;
-      extract.customerName = extract.customerName || customer.name;
+    if (customerEarly) {
+      extract.customerId = customerEarly.id;
+      extract.customerName = extract.customerName || customerEarly.name;
     }
 
     if (!purchaseOrderAcceptedAfterAi(extract)) {
@@ -849,7 +855,10 @@ export async function patchInboundOrder(
     msg.salesOrderId,
   );
 
-  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
+    customerId: extract.customerId,
+    userId,
+  }).catch((e) => {
     logger.warn('inbound catalog alias upsert failed on patch', { error: String(e), companyId });
   });
 
@@ -892,7 +901,10 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
       select: { id: true, status: true },
     });
     if (linkedSo?.status === 'CONFIRMED') {
-      await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+      await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
+        customerId: extract.customerId,
+        userId,
+      }).catch((e) => {
         logger.warn('inbound catalog alias upsert failed on accept (linked SO already confirmed)', {
           error: String(e),
           companyId,
@@ -917,7 +929,10 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, msg.receivedAt);
   await ensureMailroomLinesOnAccept(companyId, salesOrderId, msg.receivedAt);
 
-  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines).catch((e) => {
+  await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
+    customerId: extract.customerId,
+    userId,
+  }).catch((e) => {
     logger.warn('inbound catalog alias upsert failed on accept', { error: String(e), companyId });
   });
 

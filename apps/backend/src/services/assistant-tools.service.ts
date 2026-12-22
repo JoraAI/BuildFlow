@@ -203,6 +203,29 @@ export const ASSISTANT_TOOL_SCHEMAS: Record<
     },
     required: ['packId'],
   },
+  search_product_aliases: {
+    type: 'object',
+    properties: {
+      q: { type: 'string' },
+      limit: { type: 'number' },
+    },
+    required: ['q'],
+  },
+  get_aliases_for_master_sku: {
+    type: 'object',
+    properties: {
+      resourceId: { type: 'string' },
+      sku: { type: 'string' },
+    },
+  },
+  get_alias_learning_summary: {
+    type: 'object',
+    properties: { days: { type: 'number' } },
+  },
+  get_mailroom_board_summary: {
+    type: 'object',
+    properties: {},
+  },
 };
 
 export function buildOpenAiTools(permissions: Permission[], productMode: 'inventory' | 'construction' = 'construction') {
@@ -650,6 +673,55 @@ export async function executeAssistantTool(
         path: `/api/inventory/auditor/inbox/${packId}/export?format=${fmt}`,
         offlineToolHint:
           'CSV zip contains b2b,sez,de.csv, b2cl.csv, b2cs.csv, cdnr.csv, cdnur.csv, hsn(b2b).csv, hsn(b2c).csv, docs.csv — same headers as gst_offline_tool.zip.',
+      });
+    }
+    case 'search_product_aliases': {
+      guard(identity, 'product_alias.view');
+      const { q, limit = 10 } = args as { q: string; limit?: number };
+      const { searchProductAliasesForAssistant } = await import('./product-alias-intelligence.service');
+      return serialize(
+        await searchProductAliasesForAssistant(identity.companyId, q, Math.min(Number(limit) || 10, 25)),
+      );
+    }
+    case 'get_aliases_for_master_sku': {
+      guard(identity, 'product_alias.view');
+      const { resourceId, sku } = args as { resourceId?: string; sku?: string };
+      let rid = resourceId;
+      if (!rid && sku?.trim()) {
+        const row = await prisma.resource.findFirst({
+          where: {
+            companyId: identity.companyId,
+            isDeleted: false,
+            OR: [
+              { sku: { equals: sku.trim(), mode: 'insensitive' } },
+              { itemCode: { equals: sku.trim(), mode: 'insensitive' } },
+            ],
+          },
+          select: { id: true },
+        });
+        rid = row?.id;
+      }
+      if (!rid) throw new Error('resourceId or sku is required');
+      const { getMasterSkuAliasInsights } = await import('./product-alias-intelligence.service');
+      return serialize(await getMasterSkuAliasInsights(identity.companyId, rid));
+    }
+    case 'get_alias_learning_summary': {
+      guard(identity, 'product_alias.view');
+      const { days = 30 } = args as { days?: number };
+      const { getProductAliasDashboard } = await import('./product-alias-intelligence.service');
+      return serialize(await getProductAliasDashboard(identity.companyId, Number(days) || 30));
+    }
+    case 'get_mailroom_board_summary': {
+      guard(identity, 'stock.view');
+      const { getMailroomBoard } = await import('./inbound-mailroom.service');
+      const board = await getMailroomBoard(identity.companyId, identity.userId, identity.role, {});
+      return serialize({
+        openPos: board.openPos?.length ?? 0,
+        yetToDispatch: board.yetToDispatch?.length ?? 0,
+        partialDispatched: board.partialDispatched?.length ?? 0,
+        dispatched: board.dispatched?.length ?? 0,
+        needsReview: board.needsReview?.length ?? 0,
+        summary: board.summary ?? null,
       });
     }
     default:

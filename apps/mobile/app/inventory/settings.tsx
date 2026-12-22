@@ -1141,6 +1141,21 @@ export default function InventorySettingsScreen() {
 
         {enterpriseIm ? (
           <Card className="p-5 mb-4">
+            <Text className="text-base font-bold text-text mb-1">Product Alias Intelligence</Text>
+            <Text className="text-xs text-muted mb-3">
+              Monitor learned customer product names, approve company-wide synonyms, and review matching history.
+            </Text>
+            <Button
+              label="Open alias intelligence"
+              variant="secondary"
+              size="sm"
+              onPress={() => router.push('/inventory/product-aliases' as never)}
+            />
+          </Card>
+        ) : null}
+
+        {enterpriseIm ? (
+          <Card className="p-5 mb-4">
             <Text className="text-base font-bold text-text mb-1">Fleet & lorries</Text>
             <Text className="text-xs text-muted mb-3">
               Register own vehicles and standing-hire lorries. Dispatch picks from this list and warns when the

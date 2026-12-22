@@ -1,16 +1,19 @@
 /**
- * Learned PO line → catalog mappings for repeat uploads.
+ * Learned PO line → catalog mappings (customer-specific and company-wide).
  */
 import type { InboundOrderLine } from '@buildflow/shared';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
-import { normalizeKey, type InboundAliasMaps } from './inbound-catalog-match';
+import {
+  normalizeKey,
+  emptyInboundAliasLookup,
+  type InboundAliasLookup,
+} from './inbound-catalog-match';
+import { parseProductSpecs } from './product-spec-parse';
+import { randomUUID } from 'crypto';
 
-const EMPTY_ALIASES: InboundAliasMaps = {
-  byDescription: new Map(),
-  bySku: new Map(),
-};
+const EMPTY_LOOKUP = emptyInboundAliasLookup();
 
 function isInboundAliasTableMissing(err: unknown): boolean {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
@@ -20,61 +23,184 @@ function isInboundAliasTableMissing(err: unknown): boolean {
   return msg.includes('inbound_catalog_aliases') && msg.includes('does not exist');
 }
 
-export async function loadInboundCatalogAliasMaps(companyId: string): Promise<InboundAliasMaps> {
+function isAliasUniqueConflict(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+}
+
+export async function loadInboundCatalogAliasMaps(
+  companyId: string,
+  customerId?: string | null,
+): Promise<InboundAliasLookup> {
   try {
     const rows = await prisma.inboundCatalogAlias.findMany({
-      where: { companyId },
-      select: { normalizedKey: true, skuKey: true, resourceId: true },
+      where: { companyId, status: 'ACTIVE' },
+      select: {
+        customerScopeKey: true,
+        normalizedKey: true,
+        skuKey: true,
+        resourceId: true,
+        specSnapshot: true,
+      },
     });
-    const byDescription = new Map<string, string>();
-    const bySku = new Map<string, string>();
+    const lookup = emptyInboundAliasLookup();
     for (const row of rows) {
-      if (row.normalizedKey) byDescription.set(row.normalizedKey, row.resourceId);
-      if (row.skuKey) bySku.set(row.skuKey, row.resourceId);
+      const spec =
+        row.specSnapshot && typeof row.specSnapshot === 'object'
+          ? (row.specSnapshot as ReturnType<typeof parseProductSpecs>)
+          : null;
+      const isCompany = row.customerScopeKey === 'COMPANY';
+      const isForCustomer = customerId && row.customerScopeKey === customerId;
+      if (row.normalizedKey) {
+        if (isCompany) {
+          lookup.companyByDescription.set(row.normalizedKey, row.resourceId);
+          lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
+        }
+        if (isForCustomer) {
+          lookup.customerByDescription.set(row.normalizedKey, row.resourceId);
+          lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
+        }
+      }
+      if (row.skuKey) {
+        if (isCompany) {
+          lookup.companyBySku.set(row.skuKey, row.resourceId);
+          lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
+        }
+        if (isForCustomer) {
+          lookup.customerBySku.set(row.skuKey, row.resourceId);
+          lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
+        }
+      }
     }
-    return { byDescription, bySku };
+    return lookup;
   } catch (err) {
     if (isInboundAliasTableMissing(err)) {
       logger.warn('inbound_catalog_aliases table missing; run DB migrations. Skipping learned mappings.');
-      return EMPTY_ALIASES;
+      return EMPTY_LOOKUP;
     }
     throw err;
   }
 }
 
-function isAliasUniqueConflict(err: unknown): boolean {
-  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
+/** @deprecated use loadInboundCatalogAliasMaps */
+export type InboundAliasMaps = {
+  byDescription: Map<string, string>;
+  bySku: Map<string, string>;
+};
+
+async function recordAliasEvent(
+  companyId: string,
+  aliasId: string | null,
+  eventType:
+    | 'CREATED'
+    | 'CORRECTED'
+    | 'REUSED'
+    | 'DEACTIVATED'
+    | 'REACTIVATED'
+    | 'PROMOTED_COMPANY'
+    | 'REJECTED'
+    | 'SPEC_CONFLICT'
+    | 'APPROVED',
+  payload: Record<string, unknown>,
+  actorUserId?: string | null,
+) {
+  try {
+    await prisma.inboundCatalogAliasEvent.create({
+      data: {
+        id: randomUUID(),
+        companyId,
+        aliasId,
+        eventType,
+        payload: payload as Prisma.InputJsonValue,
+        actorUserId: actorUserId ?? null,
+      },
+    });
+  } catch (err) {
+    logger.warn('inbound catalog alias event write failed', { error: String(err), companyId });
+  }
 }
 
-/** One learned row per line: description key when possible, otherwise SKU key (avoids duplicate normalized_key rows). */
+export async function recordInboundAliasReuse(
+  companyId: string,
+  aliasId: string,
+): Promise<void> {
+  try {
+    await prisma.inboundCatalogAlias.update({
+      where: { id: aliasId },
+      data: { usageCount: { increment: 1 }, lastUsedAt: new Date() },
+    });
+    await recordAliasEvent(companyId, aliasId, 'REUSED', {});
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export type LearnAliasFromLineOpts = {
+  companyId: string;
+  customerId?: string | null;
+  userId?: string | null;
+  lines: InboundOrderLine[];
+  /** Prefer customer-specific aliases when customer is known. */
+  scope?: 'CUSTOMER' | 'COMPANY';
+  source?: 'INBOUND_PO_ACCEPT' | 'MANUAL' | 'ADMIN_UI';
+};
+
+/** Persist verified mappings from human-approved lines (customer scope when customerId set). */
 export async function upsertInboundCatalogAliasesFromLines(
   companyId: string,
   lines: InboundOrderLine[],
+  opts?: Omit<LearnAliasFromLineOpts, 'companyId' | 'lines'>,
 ): Promise<void> {
+  const customerId = opts?.customerId ?? null;
+  const userId = opts?.userId ?? null;
+  const source = opts?.source ?? 'INBOUND_PO_ACCEPT';
+  const scope =
+    opts?.scope ?? (customerId ? 'CUSTOMER' : 'COMPANY');
+  const scopeKey = scope === 'CUSTOMER' && customerId ? customerId : 'COMPANY';
+
   const ops: Array<ReturnType<typeof prisma.inboundCatalogAlias.upsert>> = [];
   for (const line of lines) {
     if (line.keep === false || !line.resourceId) continue;
     const descKey = normalizeKey(line.description);
     const skuRaw = line.sku?.trim();
     const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
+    const specSnapshot = parseProductSpecs(line.description);
+    const status =
+      scope === 'COMPANY' && source === 'ADMIN_UI' ? 'PENDING_REVIEW' : 'ACTIVE';
 
     if (descKey.length >= 2) {
       ops.push(
         prisma.inboundCatalogAlias.upsert({
           where: {
-            companyId_normalizedKey: { companyId, normalizedKey: descKey },
+            companyId_customerScopeKey_normalizedKey: {
+              companyId,
+              customerScopeKey: scopeKey,
+              normalizedKey: descKey,
+            },
           },
           create: {
             companyId,
+            customerScopeKey: scopeKey,
+            customerId: scope === 'CUSTOMER' ? customerId : null,
+            scope,
+            status,
             normalizedKey: descKey,
             skuKey: skuKey.length >= 1 ? skuKey : null,
+            displayDescription: line.description.trim().slice(0, 500),
+            customerProductCode: skuRaw ?? null,
             resourceId: line.resourceId,
-            source: 'INBOUND_PO_ACCEPT',
+            specSnapshot: specSnapshot as Prisma.InputJsonValue,
+            source,
+            createdByUserId: userId,
+            updatedByUserId: userId,
           },
           update: {
             resourceId: line.resourceId,
-            ...(skuKey.length >= 1 ? { skuKey } : {}),
-            source: 'INBOUND_PO_ACCEPT',
+            displayDescription: line.description.trim().slice(0, 500),
+            customerProductCode: skuRaw ?? null,
+            specSnapshot: specSnapshot as Prisma.InputJsonValue,
+            status,
+            source,
+            updatedByUserId: userId,
           },
         }),
       );
@@ -85,18 +211,35 @@ export async function upsertInboundCatalogAliasesFromLines(
       ops.push(
         prisma.inboundCatalogAlias.upsert({
           where: {
-            companyId_skuKey: { companyId, skuKey },
+            companyId_customerScopeKey_skuKey: {
+              companyId,
+              customerScopeKey: scopeKey,
+              skuKey,
+            },
           },
           create: {
             companyId,
+            customerScopeKey: scopeKey,
+            customerId: scope === 'CUSTOMER' ? customerId : null,
+            scope,
+            status,
             normalizedKey: skuKey,
             skuKey,
+            displayDescription: line.description.trim().slice(0, 500),
+            customerProductCode: skuRaw ?? null,
             resourceId: line.resourceId,
-            source: 'INBOUND_PO_ACCEPT',
+            specSnapshot: specSnapshot as Prisma.InputJsonValue,
+            source,
+            createdByUserId: userId,
+            updatedByUserId: userId,
           },
           update: {
             resourceId: line.resourceId,
-            source: 'INBOUND_PO_ACCEPT',
+            displayDescription: line.description.trim().slice(0, 500),
+            specSnapshot: specSnapshot as Prisma.InputJsonValue,
+            status,
+            source,
+            updatedByUserId: userId,
           },
         }),
       );
@@ -105,6 +248,21 @@ export async function upsertInboundCatalogAliasesFromLines(
   if (ops.length === 0) return;
   try {
     await prisma.$transaction(ops);
+    for (const line of lines) {
+      if (line.keep === false || !line.resourceId) continue;
+      await recordAliasEvent(
+        companyId,
+        null,
+        'CREATED',
+        {
+          description: line.description,
+          resourceId: line.resourceId,
+          customerId,
+          scopeKey,
+        },
+        userId,
+      );
+    }
   } catch (err) {
     if (isInboundAliasTableMissing(err)) {
       logger.warn('inbound_catalog_aliases table missing; could not save learned mappings.');

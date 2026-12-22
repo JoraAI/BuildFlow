@@ -328,6 +328,32 @@ enum InboundOrderStatus {
 enum InboundCatalogAliasSource {
   INBOUND_PO_ACCEPT
   MANUAL
+  ASSISTANT
+  ADMIN_UI
+}
+
+enum InboundCatalogAliasScope {
+  COMPANY
+  CUSTOMER
+}
+
+enum InboundCatalogAliasStatus {
+  ACTIVE
+  PENDING_REVIEW
+  DEACTIVATED
+  REJECTED
+}
+
+enum InboundCatalogAliasEventType {
+  CREATED
+  CORRECTED
+  REUSED
+  DEACTIVATED
+  REACTIVATED
+  PROMOTED_COMPANY
+  REJECTED
+  SPEC_CONFLICT
+  APPROVED
 }
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch/expiry tracking level.
@@ -494,7 +520,8 @@ model Company {
   inboundOrderMessages      InboundOrderMessage[]
   externalDispatchDocuments ExternalDispatchDocument[]
   salesOrderLinePartialHolds SalesOrderLinePartialHold[]
-  inboundCatalogAliases InboundCatalogAlias[]
+  inboundCatalogAliases      InboundCatalogAlias[]
+  inboundCatalogAliasEvents  InboundCatalogAliasEvent[]
   fleetVehicles         FleetVehicle[]
 
   @@map("companies")
@@ -586,6 +613,7 @@ model Customer {
   buyerUsers BuyerUser[]
   buyerInvites BuyerInvite[]
   cashBookEntries InventoryCashBookEntry[]
+  inboundCatalogAliases InboundCatalogAlias[]
 
   @@index([companyId])
   @@map("customers")
@@ -1435,20 +1463,57 @@ model ExternalDispatchDocument {
 model InboundCatalogAlias {
   id            String                    @id @default(uuid()) @db.Uuid
   companyId     String                    @map("company_id") @db.Uuid
+  /// `COMPANY` for company-wide aliases; customer UUID for customer-specific.
+  customerScopeKey String                 @default("COMPANY") @map("customer_scope_key")
+  customerId    String?                   @map("customer_id") @db.Uuid
+  scope         InboundCatalogAliasScope  @default(COMPANY)
+  status        InboundCatalogAliasStatus @default(ACTIVE)
   normalizedKey String                    @map("normalized_key")
   skuKey        String?                   @map("sku_key")
+  /// Original customer-facing description (audit / display).
+  displayDescription String?              @map("display_description")
+  customerProductCode String?             @map("customer_product_code")
   resourceId    String                    @map("resource_id") @db.Uuid
+  /// Parsed specification snapshot at learn time (mm, thickness, etc.).
+  specSnapshot  Json?                     @map("spec_snapshot")
   source        InboundCatalogAliasSource @default(INBOUND_PO_ACCEPT)
+  usageCount    Int                       @default(0) @map("usage_count")
+  lastUsedAt    DateTime?                 @map("last_used_at") @db.Timestamptz
+  createdByUserId String?                 @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?                 @map("updated_by_user_id") @db.Uuid
   createdAt     DateTime                  @default(now()) @map("created_at")
   updatedAt     DateTime                  @updatedAt @map("updated_at")
 
-  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  resource Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  events   InboundCatalogAliasEvent[]
 
-  @@unique([companyId, normalizedKey])
-  @@unique([companyId, skuKey])
-  @@index([companyId])
+  @@unique([companyId, customerScopeKey, normalizedKey])
+  @@unique([companyId, customerScopeKey, skuKey])
+  @@index([companyId, status])
+  @@index([companyId, customerId])
+  @@index([companyId, resourceId])
+  @@index([companyId, lastUsedAt])
   @@map("inbound_catalog_aliases")
+}
+
+model InboundCatalogAliasEvent {
+  id         String                       @id @default(uuid()) @db.Uuid
+  companyId  String                       @map("company_id") @db.Uuid
+  aliasId    String?                      @map("alias_id") @db.Uuid
+  eventType  InboundCatalogAliasEventType @map("event_type")
+  payload    Json                         @default("{}")
+  actorUserId String?                     @map("actor_user_id") @db.Uuid
+  createdAt  DateTime                     @default(now()) @map("created_at")
+
+  company Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  alias   InboundCatalogAlias? @relation(fields: [aliasId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([companyId, eventType])
+  @@index([aliasId])
+  @@map("inbound_catalog_alias_events")
 }
 
 model SalesOrderLine {

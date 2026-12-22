@@ -1,0 +1,443 @@
+/**
+ * Product Alias Intelligence — dashboard, CRUD, approvals (extends InboundCatalogAlias).
+ */
+import { randomUUID } from 'crypto';
+import { Prisma, type InboundCatalogAliasEventType } from '@prisma/client';
+import { prisma } from '../lib/prisma';
+import { ApiError } from '../utils/errors';
+import { normalizeKey } from './inbound-catalog-match';
+import { parseProductSpecs } from './product-spec-parse';
+import type {
+  ProductAliasListQuery,
+  ProductAliasPatchBody,
+  ProductAliasUpsertBody,
+} from '@buildflow/shared';
+
+const aliasInclude = {
+  resource: { select: { id: true, name: true, sku: true, itemCode: true, unit: true } },
+  customer: { select: { id: true, name: true } },
+} as const;
+
+function sortOrder(sort: string): Prisma.InboundCatalogAliasOrderByWithRelationInput {
+  switch (sort) {
+    case 'usage':
+      return { usageCount: 'desc' };
+    case 'created':
+      return { createdAt: 'desc' };
+    case 'customer':
+      return { customer: { name: 'asc' } };
+    case 'sku':
+      return { resource: { sku: 'asc' } };
+    case 'last_used':
+    default:
+      return { lastUsedAt: { sort: 'desc', nulls: 'last' } };
+  }
+}
+
+export async function getProductAliasDashboard(companyId: string, days = 30) {
+  const since = new Date(Date.now() - days * 86_400_000);
+  const [
+    totalActive,
+    customerSpecific,
+    companyWide,
+    customersCovered,
+    pendingReview,
+    deactivated,
+    correctionsInPeriod,
+    conflictEvents,
+  ] = await Promise.all([
+    prisma.inboundCatalogAlias.count({ where: { companyId, status: 'ACTIVE' } }),
+    prisma.inboundCatalogAlias.count({
+      where: { companyId, status: 'ACTIVE', scope: 'CUSTOMER' },
+    }),
+    prisma.inboundCatalogAlias.count({
+      where: { companyId, status: 'ACTIVE', scope: 'COMPANY' },
+    }),
+    prisma.inboundCatalogAlias.groupBy({
+      by: ['customerId'],
+      where: { companyId, status: 'ACTIVE', scope: 'CUSTOMER', customerId: { not: null } },
+    }),
+    prisma.inboundCatalogAlias.count({ where: { companyId, status: 'PENDING_REVIEW' } }),
+    prisma.inboundCatalogAlias.count({ where: { companyId, status: 'DEACTIVATED' } }),
+    prisma.inboundCatalogAliasEvent.count({
+      where: {
+        companyId,
+        eventType: { in: ['CORRECTED', 'CREATED'] },
+        createdAt: { gte: since },
+      },
+    }),
+    prisma.inboundCatalogAliasEvent.count({
+      where: { companyId, eventType: 'SPEC_CONFLICT', createdAt: { gte: since } },
+    }),
+  ]);
+
+  return {
+    totalVerifiedAliases: totalActive,
+    customerSpecificAliases: customerSpecific,
+    companyWideAliases: companyWide,
+    customersCovered: customersCovered.filter((g) => g.customerId).length,
+    pendingReviewAliases: pendingReview,
+    conflictingMappings: conflictEvents,
+    deactivatedAliases: deactivated,
+    correctionsInPeriod,
+    periodDays: days,
+  };
+}
+
+export async function listProductAliases(companyId: string, query: ProductAliasListQuery) {
+  const where: Prisma.InboundCatalogAliasWhereInput = { companyId };
+  if (query.status) where.status = query.status;
+  if (query.scope) where.scope = query.scope;
+  if (query.customerId) where.customerId = query.customerId;
+  if (query.resourceId) where.resourceId = query.resourceId;
+  if (query.q?.trim()) {
+    const q = query.q.trim();
+    where.OR = [
+      { displayDescription: { contains: q, mode: 'insensitive' } },
+      { normalizedKey: { contains: normalizeKey(q), mode: 'insensitive' } },
+      { resource: { name: { contains: q, mode: 'insensitive' } } },
+      { resource: { sku: { contains: q, mode: 'insensitive' } } },
+    ];
+  }
+
+  const skip = (query.page - 1) * query.pageSize;
+  const [total, rows] = await Promise.all([
+    prisma.inboundCatalogAlias.count({ where }),
+    prisma.inboundCatalogAlias.findMany({
+      where,
+      include: aliasInclude,
+      orderBy: sortOrder(query.sort),
+      skip,
+      take: query.pageSize,
+    }),
+  ]);
+
+  return {
+    total,
+    page: query.page,
+    pageSize: query.pageSize,
+    items: rows.map((r) => ({
+      id: r.id,
+      displayDescription: r.displayDescription ?? r.normalizedKey,
+      normalizedKey: r.normalizedKey,
+      masterProductName: r.resource.name,
+      masterSku: r.resource.sku ?? r.resource.itemCode,
+      customerId: r.customerId,
+      customerName: r.customer?.name ?? null,
+      scope: r.scope,
+      status: r.status,
+      usageCount: r.usageCount,
+      lastUsedAt: r.lastUsedAt,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      resourceId: r.resourceId,
+    })),
+  };
+}
+
+export async function listAliasLearningActivity(
+  companyId: string,
+  page: number,
+  pageSize: number,
+  filters?: { customerId?: string; resourceId?: string },
+) {
+  const where: Prisma.InboundCatalogAliasEventWhereInput = { companyId };
+  if (filters?.customerId || filters?.resourceId) {
+    where.payload = {
+      path: [],
+      equals: undefined,
+    };
+  }
+  const skip = (page - 1) * pageSize;
+  const [total, rows] = await prisma.$transaction([
+    prisma.inboundCatalogAliasEvent.count({ where }),
+    prisma.inboundCatalogAliasEvent.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: pageSize,
+      include: {
+        alias: {
+          include: aliasInclude,
+        },
+      },
+    }),
+  ]);
+
+  const items = rows
+    .filter((e) => {
+      if (filters?.customerId && e.alias?.customerId !== filters.customerId) return false;
+      if (filters?.resourceId && e.alias?.resourceId !== filters.resourceId) return false;
+      return true;
+    })
+    .map((e) => ({
+      id: e.id,
+      eventType: e.eventType,
+      createdAt: e.createdAt,
+      actorUserId: e.actorUserId,
+      aliasId: e.aliasId,
+      displayDescription: e.alias?.displayDescription ?? null,
+      masterSku: e.alias?.resource.sku ?? null,
+      masterProductName: e.alias?.resource.name ?? null,
+      customerName: e.alias?.customer?.name ?? null,
+      payload: e.payload,
+    }));
+
+  return { total, page, pageSize, items };
+}
+
+export async function getCustomerAliasInsights(companyId: string, customerId: string) {
+  const customer = await prisma.customer.findFirst({
+    where: { id: customerId, companyId },
+    select: { id: true, name: true },
+  });
+  if (!customer) throw ApiError.notFound('Customer not found');
+
+  const aliases = await prisma.inboundCatalogAlias.findMany({
+    where: { companyId, customerId, status: 'ACTIVE' },
+    include: aliasInclude,
+    orderBy: { usageCount: 'desc' },
+    take: 100,
+  });
+
+  return {
+    customer,
+    totalAliasesLearned: aliases.length,
+    aliases: aliases.map((a) => ({
+      id: a.id,
+      displayDescription: a.displayDescription ?? a.normalizedKey,
+      masterProductName: a.resource.name,
+      masterSku: a.resource.sku,
+      usageCount: a.usageCount,
+      lastUsedAt: a.lastUsedAt,
+    })),
+  };
+}
+
+export async function getMasterSkuAliasInsights(companyId: string, resourceId: string) {
+  const resource = await prisma.resource.findFirst({
+    where: { id: resourceId, companyId, isDeleted: false },
+    select: { id: true, name: true, sku: true, itemCode: true, brandOrSpec: true, unit: true },
+  });
+  if (!resource) throw ApiError.notFound('Catalog item not found');
+
+  const aliases = await prisma.inboundCatalogAlias.findMany({
+    where: { companyId, resourceId, status: { in: ['ACTIVE', 'PENDING_REVIEW'] } },
+    include: { customer: { select: { id: true, name: true } } },
+    orderBy: { usageCount: 'desc' },
+  });
+
+  const customerCount = new Set(
+    aliases.filter((a) => a.customerId).map((a) => a.customerId),
+  ).size;
+
+  return {
+    resource,
+    aliasCount: aliases.length,
+    customersUsingAliases: customerCount,
+    aliases: aliases.map((a) => ({
+      id: a.id,
+      displayDescription: a.displayDescription ?? a.normalizedKey,
+      scope: a.scope,
+      status: a.status,
+      customerName: a.customer?.name ?? null,
+      usageCount: a.usageCount,
+      lastUsedAt: a.lastUsedAt,
+    })),
+  };
+}
+
+export async function listAliasConflicts(companyId: string) {
+  const specConflicts = await prisma.inboundCatalogAliasEvent.findMany({
+    where: { companyId, eventType: 'SPEC_CONFLICT' },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    include: { alias: { include: aliasInclude } },
+  });
+  const pending = await prisma.inboundCatalogAlias.findMany({
+    where: { companyId, status: 'PENDING_REVIEW' },
+    include: aliasInclude,
+    orderBy: { updatedAt: 'desc' },
+  });
+  return {
+    specConflictEvents: specConflicts,
+    pendingReview: pending,
+  };
+}
+
+async function writeEvent(
+  companyId: string,
+  aliasId: string,
+  eventType: InboundCatalogAliasEventType,
+  payload: Record<string, unknown>,
+  userId?: string,
+) {
+  await prisma.inboundCatalogAliasEvent.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      aliasId,
+      eventType,
+      payload: payload as Prisma.InputJsonValue,
+      actorUserId: userId ?? null,
+    },
+  });
+}
+
+export async function createProductAlias(
+  companyId: string,
+  userId: string,
+  body: ProductAliasUpsertBody,
+) {
+  const resource = await prisma.resource.findFirst({
+    where: { id: body.resourceId, companyId, isDeleted: false },
+  });
+  if (!resource) throw ApiError.badRequest('Invalid master SKU');
+
+  if (body.scope === 'CUSTOMER' && !body.customerId) {
+    throw ApiError.badRequest('Customer is required for customer-specific aliases');
+  }
+
+  const scopeKey = body.scope === 'CUSTOMER' && body.customerId ? body.customerId : 'COMPANY';
+  const descKey = normalizeKey(body.displayDescription);
+
+  const row = await prisma.inboundCatalogAlias.create({
+    data: {
+      companyId,
+      customerScopeKey: scopeKey,
+      customerId: body.scope === 'CUSTOMER' ? body.customerId : null,
+      scope: body.scope,
+      status: body.scope === 'COMPANY' ? 'PENDING_REVIEW' : 'ACTIVE',
+      normalizedKey: descKey,
+      skuKey: body.customerProductCode ? normalizeKey(body.customerProductCode) : null,
+      displayDescription: body.displayDescription,
+      customerProductCode: body.customerProductCode ?? null,
+      resourceId: body.resourceId,
+      specSnapshot: parseProductSpecs(body.displayDescription) as Prisma.InputJsonValue,
+      source: 'ADMIN_UI',
+      createdByUserId: userId,
+      updatedByUserId: userId,
+    },
+    include: aliasInclude,
+  });
+
+  await writeEvent(companyId, row.id, 'CREATED', { manual: true }, userId);
+  return row;
+}
+
+export async function patchProductAlias(
+  companyId: string,
+  userId: string,
+  id: string,
+  body: ProductAliasPatchBody,
+) {
+  const existing = await prisma.inboundCatalogAlias.findFirst({ where: { id, companyId } });
+  if (!existing) throw ApiError.notFound('Alias not found');
+
+  const prevResourceId = existing.resourceId;
+  const data: Prisma.InboundCatalogAliasUpdateInput = { updatedByUserId: userId };
+  if (body.resourceId) data.resource = { connect: { id: body.resourceId } };
+  if (body.status) data.status = body.status;
+  if (body.displayDescription) {
+    data.displayDescription = body.displayDescription;
+    data.normalizedKey = normalizeKey(body.displayDescription);
+    data.specSnapshot = parseProductSpecs(body.displayDescription) as Prisma.InputJsonValue;
+  }
+
+  const row = await prisma.inboundCatalogAlias.update({
+    where: { id },
+    data,
+    include: aliasInclude,
+  });
+
+  if (body.resourceId && body.resourceId !== prevResourceId) {
+    await writeEvent(
+      companyId,
+      id,
+      'CORRECTED',
+      { previousResourceId: prevResourceId, newResourceId: body.resourceId },
+      userId,
+    );
+  }
+  return row;
+}
+
+export async function approveCompanyAlias(companyId: string, userId: string, id: string) {
+  const row = await prisma.inboundCatalogAlias.findFirst({ where: { id, companyId } });
+  if (!row) throw ApiError.notFound('Alias not found');
+  if (row.status !== 'PENDING_REVIEW' || row.scope !== 'COMPANY') {
+    throw ApiError.badRequest('Only pending company-wide aliases can be approved here');
+  }
+  const updated = await prisma.inboundCatalogAlias.update({
+    where: { id },
+    data: { status: 'ACTIVE', updatedByUserId: userId },
+    include: aliasInclude,
+  });
+  await writeEvent(companyId, id, 'APPROVED', {}, userId);
+  return updated;
+}
+
+export async function promoteCustomerAliasToCompany(
+  companyId: string,
+  userId: string,
+  aliasId: string,
+) {
+  const source = await prisma.inboundCatalogAlias.findFirst({
+    where: { id: aliasId, companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
+  });
+  if (!source) throw ApiError.notFound('Active customer alias not found');
+
+  const pending = await prisma.inboundCatalogAlias.upsert({
+    where: {
+      companyId_customerScopeKey_normalizedKey: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        normalizedKey: source.normalizedKey,
+      },
+    },
+    create: {
+      companyId,
+      customerScopeKey: 'COMPANY',
+      scope: 'COMPANY',
+      status: 'PENDING_REVIEW',
+      normalizedKey: source.normalizedKey,
+      skuKey: source.skuKey,
+      displayDescription: source.displayDescription,
+      customerProductCode: source.customerProductCode,
+      resourceId: source.resourceId,
+      specSnapshot: source.specSnapshot ?? undefined,
+      source: 'ADMIN_UI',
+      createdByUserId: userId,
+      updatedByUserId: userId,
+    },
+    update: {
+      status: 'PENDING_REVIEW',
+      resourceId: source.resourceId,
+      updatedByUserId: userId,
+    },
+    include: aliasInclude,
+  });
+
+  await writeEvent(
+    companyId,
+    pending.id,
+    'PROMOTED_COMPANY',
+    { fromCustomerAliasId: aliasId },
+    userId,
+  );
+  return pending;
+}
+
+export async function searchProductAliasesForAssistant(
+  companyId: string,
+  q: string,
+  limit = 10,
+) {
+  return listProductAliases(companyId, {
+    q,
+    page: 1,
+    pageSize: limit,
+    sort: 'usage',
+    status: 'ACTIVE',
+  });
+}

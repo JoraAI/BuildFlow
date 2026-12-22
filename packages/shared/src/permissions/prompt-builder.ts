@@ -69,6 +69,30 @@ export const TOOL_CAPABILITIES: ToolCapability[] = [
   { id: 'get_low_stock', description: 'List items with on-hand below their reorder point, grouped by warehouse', requires: 'stock.view', module: 'Stock' },
   { id: 'get_stock_health', description: 'Classify inventory items as ACTIVE/SLOW/DEAD by last outward movement and show on-hand value per warehouse', requires: 'stock.view', module: 'Stock' },
   { id: 'get_vendor_purchases', description: 'Show vendor bills and GRN receipts from a vendor in a given month', requires: 'procurement.view', module: 'Procurement' },
+  {
+    id: 'search_product_aliases',
+    description: 'Search verified customer/company product description aliases mapped to master SKUs',
+    requires: 'product_alias.view',
+    module: 'Product aliases',
+  },
+  {
+    id: 'get_aliases_for_master_sku',
+    description: 'List all known customer descriptions and aliases for a master catalog resource id or SKU code',
+    requires: 'product_alias.view',
+    module: 'Product aliases',
+  },
+  {
+    id: 'get_alias_learning_summary',
+    description: 'Summarise alias intelligence dashboard counts (verified, pending, conflicts, corrections)',
+    requires: 'product_alias.view',
+    module: 'Product aliases',
+  },
+  {
+    id: 'get_mailroom_board_summary',
+    description: 'Summarise PO mailroom kanban columns (open, packing, dispatched, partial) and SLA counts',
+    requires: 'stock.view',
+    module: 'PO mailroom',
+  },
 
   // Inventory AUDITOR GST handoff desk.
   { id: 'list_gst_packs', description: 'List GST handoff packs sent to the auditor for the active shop', requires: 'auditor.view_packs', module: 'Auditor' },
@@ -114,6 +138,10 @@ const INVENTORY_ONLY_TOOL_IDS = new Set<string>([
   'add_auditor_note',
   'update_pack_status',
   'export_gst_pack',
+  'search_product_aliases',
+  'get_aliases_for_master_sku',
+  'get_alias_learning_summary',
+  'get_mailroom_board_summary',
 ]);
 
 /**

@@ -55,6 +55,9 @@ export const PERMISSIONS = {
   'stock.view': 'View stock levels & movements',
   'stock.manage': 'Manage stock movements (in / out / transfer)',
   'stock.adjust': 'Perform manual stock adjustments',
+  'product_alias.view': 'View product alias intelligence and learning history',
+  'product_alias.manage': 'Create and edit product aliases from corrections',
+  'product_alias.approve': 'Approve company-wide aliases and resolve conflicts',
 
   // ── Subcontracting ─────────────────────────────────────────────────
   'subcontract.view': 'View subcontractor work orders',

@@ -12,6 +12,7 @@ import {
   rankCatalogCandidates,
   scoreMatch,
   normalizeKey,
+  emptyInboundAliasLookup,
 } from '../../services/inbound-catalog-match';
 
 const CATALOG = [
@@ -115,7 +116,11 @@ describe('inbound-catalog-match', () => {
       byDescription: new Map([[normalizeKey('Philips LED Bulb'), CATALOG[0]!.id]]),
       bySku: new Map<string, string>(),
     };
-    const match = matchLineToCatalogTopK({ description: 'Philips LED Bulb', sku: null }, CATALOG, aliases);
+    const match = matchLineToCatalogTopK(
+      { description: 'Philips LED Bulb', sku: null },
+      CATALOG,
+      aliases,
+    );
     expect(match.resourceId).toBe(CATALOG[0]!.id);
     expect(match.confidence).toBe(1);
     expect(match.unmatchedReason).toBeNull();
@@ -129,6 +134,20 @@ describe('inbound-catalog-match', () => {
     const match = matchLineToCatalogTopK({ description: 'some bulb', sku: 'PL12W' }, CATALOG, aliases);
     expect(match.resourceId).toBe(CATALOG[1]!.id);
     expect(match.confidence).toBe(1);
+  });
+
+  it('prefers customer-specific alias over company alias', () => {
+    const lookup = emptyInboundAliasLookup();
+    lookup.companyByDescription.set(normalizeKey('MS PIPE 40MM'), CATALOG[1]!.id);
+    lookup.customerByDescription.set(normalizeKey('MS PIPE 40MM'), CATALOG[0]!.id);
+    const match = matchLineToCatalogTopK(
+      { description: 'MS PIPE 40MM', sku: null },
+      CATALOG,
+      lookup,
+      'cust-1',
+    );
+    expect(match.resourceId).toBe(CATALOG[0]!.id);
+    expect(match.matchMethod).toBe('CUSTOMER_ALIAS');
   });
 });
 
