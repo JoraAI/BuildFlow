@@ -15,6 +15,9 @@ type Props = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   dragHandleProps?: any;
   showConfirmButton?: boolean;
+  onMobileDragStart?: (x: number, y: number) => void;
+  onMobileDragMove?: (x: number, y: number) => void;
+  onMobileDragEnd?: (x: number, y: number, dragged: boolean) => void;
 };
 
 function titleForRow(row: MailroomIncomingRow): string {
@@ -24,7 +27,7 @@ function titleForRow(row: MailroomIncomingRow): string {
   return row.fromPhone || row.fromAddress || 'Customer PO';
 }
 
-export function PoMailroomIncomingCard({ row, onOpenReview, dragHandleProps, showConfirmButton }: Props) {
+export function PoMailroomIncomingCard({ row, onOpenReview, dragHandleProps, showConfirmButton, onMobileDragStart, onMobileDragMove, onMobileDragEnd }: Props) {
   const preview =
     row.itemPreview && row.itemPreview.length > 0
       ? row.itemPreview.join(', ')
