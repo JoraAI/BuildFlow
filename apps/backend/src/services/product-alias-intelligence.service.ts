@@ -106,7 +106,7 @@ export async function listProductAliases(companyId: string, query: ProductAliasL
     prisma.inboundCatalogAlias.findMany({
       where,
       include: aliasInclude,
-      orderBy: sortOrder(query.sort),
+      orderBy: [sortOrder(query.sort), { id: 'asc' }],
       skip,
       take: query.pageSize,
     }),
@@ -155,7 +155,7 @@ export async function listAliasLearningActivity(
     prisma.inboundCatalogAliasEvent.count({ where }),
     prisma.inboundCatalogAliasEvent.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip,
       take: pageSize,
       include: {
@@ -258,7 +258,7 @@ export async function listAliasConflicts(companyId: string) {
     prisma.inboundCatalogAliasEvent.count({ where: { companyId, eventType: 'SPEC_CONFLICT' } }),
     prisma.inboundCatalogAliasEvent.findMany({
       where: { companyId, eventType: 'SPEC_CONFLICT' },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 50,
       include: { alias: { include: aliasInclude } },
     }),
