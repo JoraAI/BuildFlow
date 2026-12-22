@@ -16,7 +16,7 @@ export default function InventoryMailroomScreen() {
   const pagePadding = {
     padding: isDesktop ? 24 : 16,
     paddingBottom: isPhone ? inventoryPageListPadding() + 24 : 32,
-    maxWidth: isDesktop ? 1680 : undefined,
+    maxWidth: isDesktop ? 1920 : undefined,
     width: '100%' as const,
     alignSelf: 'center' as const,
   };

@@ -7,20 +7,36 @@ import { Ionicons } from '@expo/vector-icons';
 import { Badge } from '@/components/ui';
 import type { MailroomBoardLine, MailroomPoCard } from '@/services/inbound-orders.queries';
 import { inboundChannelLabel } from '@/utils/inbound-po-labels';
+import { partialAgingTier } from '@/components/inventory/mailroom-column-stats';
+import { MAILROOM_PARTIAL_REASON_LABELS, type MailroomPartialReasonCategory } from '@buildflow/shared';
 
 export function poLabelFromCard(card: MailroomPoCard): string {
   return card.externalPoNumber ? `PO ${card.externalPoNumber}` : card.soNumber;
 }
 
-function slaBadge(sla: string): { label: string; color: 'danger' | 'warning' | 'neutral' } | null {
-  if (sla === 'overdue') return { label: 'Overdue', color: 'danger' };
+type UrgencyBadge = { label: string; color: 'danger' | 'warning' | 'neutral' | 'success' };
+
+export function mailroomCardUrgencyBadge(card: MailroomPoCard): UrgencyBadge | null {
+  const remaining = card.remainingLineQty ?? 0;
+  if (remaining <= 0.0001 && (card.dispatchedLineQty ?? 0) > 0) {
+    return { label: 'Completed', color: 'success' };
+  }
+  if (card.sla === 'overdue' && remaining > 0.0001) return { label: 'Overdue', color: 'danger' };
+  if (card.sla === 'due_soon') return { label: 'Due soon', color: 'warning' };
+  return null;
+}
+
+function slaBadge(sla: string, remainingQty: number): UrgencyBadge | null {
+  if (sla === 'overdue' && remainingQty > 0.0001) return { label: 'Overdue', color: 'danger' };
   if (sla === 'due_soon') return { label: 'Due soon', color: 'warning' };
   return null;
 }
 
-export function mailroomPoSlaBorder(sla: string): string {
-  if (sla === 'overdue') return 'border-danger';
-  if (sla === 'due_soon') return 'border-amber-500';
+export function mailroomPoSlaBorder(card: MailroomPoCard): string {
+  const urgency = mailroomCardUrgencyBadge(card);
+  if (urgency?.color === 'danger') return 'border-danger';
+  if (urgency?.color === 'warning') return 'border-amber-500';
+  if (card.hasDelayedLine) return 'border-danger/50';
   return 'border-border';
 }
 
@@ -51,13 +67,34 @@ function mailroomLineQtyLabel(line: MailroomBoardLine, showDispatchedQty: boolea
   return `${shipped} ${line.unit} dispatched`;
 }
 
+function partialLineBadge(line: MailroomBoardLine): UrgencyBadge | null {
+  const hold = line.partialHold;
+  if (!hold || line.remainingQty <= 0.0001) return null;
+  const tier = partialAgingTier(hold.outstandingDays);
+  if (hold.delayed || tier === 'delayed') {
+    return { label: `Delayed · ${hold.outstandingDays}d`, color: 'danger' };
+  }
+  if (tier === 'aging') return { label: 'Aging', color: 'warning' };
+  return null;
+}
+
+function partialReasonLabel(category: string): string {
+  return (
+    MAILROOM_PARTIAL_REASON_LABELS[category as MailroomPartialReasonCategory] ?? category
+  );
+}
+
 export function PoMailroomLineRow({ line, dragHandle, nested, showDispatchedQty }: LineRowProps) {
-  const lineSla = slaBadge(line.sla);
+  const lineSla = slaBadge(line.sla, line.remainingQty);
+  const partialBadge = partialLineBadge(line);
   const qtyText = mailroomLineQtyLabel(line, showDispatchedQty === true);
+  const hold = line.partialHold;
   return (
     <View
       className={`flex-row items-center gap-2 py-2.5 px-3 ${
-        nested ? 'border-t border-border/70 bg-surface/80' : 'rounded-xl border border-border bg-card mb-2'
+        nested
+          ? `border-t border-border/70 bg-surface/80 ${partialBadge?.color === 'danger' ? 'border-l-2 border-l-danger' : ''}`
+          : 'rounded-xl border border-border bg-card mb-2'
       }`}
     >
       {dragHandle}
@@ -71,8 +108,15 @@ export function PoMailroomLineRow({ line, dragHandle, nested, showDispatchedQty 
         <View className="flex-row flex-wrap items-center gap-1 mt-0.5">
           <Text className="text-[11px] text-muted">{qtyText}</Text>
           {lineSla ? <Badge label={lineSla.label} color={lineSla.color} /> : null}
+          {partialBadge ? <Badge label={partialBadge.label} color={partialBadge.color} /> : null}
           <Text className="text-[10px] text-muted">· ship {line.shipBy}</Text>
         </View>
+        {hold && line.remainingQty > 0.0001 ? (
+          <Text className="text-[10px] text-muted mt-1" numberOfLines={2}>
+            Hold: {partialReasonLabel(hold.reasonCategory)}
+            {hold.explanation ? ` — ${hold.explanation}` : ''}
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -83,74 +127,87 @@ export function PoMailroomPoCardHeader({
   expanded,
   onToggleExpand,
   leading,
+  wide,
+  onOpenDetails,
 }: {
   card: MailroomPoCard;
   expanded: boolean;
   onToggleExpand: () => void;
   leading?: React.ReactNode;
+  wide?: boolean;
+  onOpenDetails?: () => void;
 }) {
   const poLabel = poLabelFromCard(card);
-  const badge = slaBadge(card.sla);
-  const itemPreview = card.lines
-    .map((line) => line.itemName?.trim())
-    .filter((name): name is string => Boolean(name));
-  const previewLine =
-    itemPreview.length > 0
-      ? itemPreview.length <= 3
-        ? itemPreview.join(', ')
-        : `${itemPreview.slice(0, 3).join(', ')} +${itemPreview.length - 3} more`
-      : null;
+  const urgency = mailroomCardUrgencyBadge(card);
   const fulfillment = card.fulfillmentPercent ?? 0;
   const delayed = card.hasDelayedLine === true;
+  const orderedQty = card.lines.reduce((n, l) => n + (l.orderedQty ?? 0), 0);
+  const dispatchedQty = card.dispatchedLineQty ?? 0;
+  const remainingQty = card.remainingLineQty ?? 0;
 
   return (
     <View className="flex-row items-stretch flex-1 min-w-0">
       {leading}
       <Pressable
         onPress={onToggleExpand}
-        className="flex-1 px-3 py-3 active:opacity-90"
+        onLongPress={onOpenDetails}
+        className="flex-1 px-3 py-2.5 active:opacity-90"
         accessibilityRole="button"
         accessibilityState={{ expanded }}
       >
         <View className="flex-row items-start justify-between gap-2">
           <View className="flex-1 min-w-0">
-            <View className="flex-row flex-wrap items-center gap-1 mb-1.5">
-              <Badge label={inboundChannelLabel(card.channel as never)} color="neutral" />
-              {badge ? <Badge label={badge.label} color={badge.color} /> : null}
-            </View>
-            <Text className="text-base font-bold text-text" numberOfLines={1}>
+            <Text
+              className={`font-bold text-text ${wide ? 'text-base' : 'text-sm'}`}
+              numberOfLines={wide ? 2 : 1}
+            >
               {poLabel}
             </Text>
-            <Text className="text-sm text-muted mt-0.5" numberOfLines={1}>
+            <Text className={`text-muted mt-0.5 ${wide ? 'text-sm' : 'text-xs'}`} numberOfLines={wide ? 2 : 1}>
               {card.customerName}
             </Text>
-            {fulfillment > 0 || (card.remainingLineQty ?? 0) > 0 ? (
-              <View className="mt-2 mb-1">
-                <View className="h-1.5 rounded-full bg-surface overflow-hidden">
-                  <View
-                    className={`h-full rounded-full ${delayed ? 'bg-danger' : 'bg-primary'}`}
-                    style={{ width: `${Math.min(100, fulfillment)}%` }}
-                  />
-                </View>
-                <Text className="text-[10px] text-muted mt-0.5">
-                  {fulfillment}% fulfilled
-                  {(card.remainingLineQty ?? 0) > 0 ? ` · ${card.remainingLineQty} remaining` : ''}
-                </Text>
+            <View className="flex-row flex-wrap items-center gap-1 mt-1.5">
+              <Badge label={inboundChannelLabel(card.channel as never)} color="neutral" />
+              {urgency ? <Badge label={urgency.label} color={urgency.color} /> : null}
+              {delayed && urgency?.color !== 'danger' ? (
+                <Badge label="Partial delay" color="danger" />
+              ) : null}
+            </View>
+            <View className="mt-2 mb-0.5">
+              <View className="h-1.5 rounded-full bg-surface overflow-hidden">
+                <View
+                  className={`h-full rounded-full ${delayed && urgency?.color !== 'success' ? 'bg-danger/80' : 'bg-primary'}`}
+                  style={{ width: `${Math.min(100, fulfillment)}%` }}
+                />
               </View>
-            ) : null}
-            <Text className="text-xs text-muted mt-1">
-              {card.lines.length} item{card.lines.length === 1 ? '' : 's'} · Ship by {card.shipBy}
-            </Text>
-            {!expanded && previewLine ? (
-              <Text className="text-[11px] text-muted mt-1" numberOfLines={2}>
-                {previewLine}
+              <Text className="text-[10px] text-muted mt-0.5">
+                {fulfillment}% fulfilled
               </Text>
-            ) : null}
+            </View>
+            <Text className="text-[10px] text-muted" numberOfLines={wide ? 3 : 2}>
+              Ordered {Math.round(orderedQty)} · Dispatched {Math.round(dispatchedQty)}
+              {remainingQty > 0.0001 ? ` · Outstanding ${Math.round(remainingQty)}` : ''}
+            </Text>
+            <Text className="text-[10px] text-muted mt-0.5">
+              Ship by {card.shipBy} · {card.lines.length} line{card.lines.length === 1 ? '' : 's'}
+            </Text>
           </View>
-          <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={22} color="#64748b" />
+          <View className="items-center gap-1">
+            {onOpenDetails ? (
+              <Pressable
+                onPress={onOpenDetails}
+                hitSlop={8}
+                accessibilityLabel="Open PO details"
+                className="p-1"
+              >
+                <Ionicons name="document-text-outline" size={18} color="#64748b" />
+              </Pressable>
+            ) : null}
+            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color="#64748b" />
+          </View>
         </View>
         {!expanded ? (
-          <Text className="text-[11px] text-muted mt-2">Tap to expand line items · drag from ≡ handle</Text>
+          <Text className="text-[10px] text-muted mt-1.5">Expand items · drag ≡ to move stage</Text>
         ) : null}
       </Pressable>
     </View>
@@ -163,6 +220,8 @@ type PoCardProps = {
   onToggleExpand: () => void;
   poDragHandle?: React.ReactNode;
   renderLine?: (line: MailroomBoardLine) => React.ReactNode;
+  wide?: boolean;
+  onOpenDetails?: () => void;
 };
 
 export function PoMailroomPoCard({
@@ -171,10 +230,12 @@ export function PoMailroomPoCard({
   onToggleExpand,
   poDragHandle,
   renderLine,
+  wide,
+  onOpenDetails,
 }: PoCardProps) {
   return (
     <View
-      className={`rounded-2xl border-2 bg-card overflow-hidden mb-3 ${mailroomPoSlaBorder(card.sla)}`}
+      className={`rounded-2xl border-2 bg-card overflow-hidden mb-3 ${mailroomPoSlaBorder(card)}`}
       style={mailroomCardShadowStyle()}
     >
       <PoMailroomPoCardHeader
@@ -182,6 +243,8 @@ export function PoMailroomPoCard({
         expanded={expanded}
         onToggleExpand={onToggleExpand}
         leading={poDragHandle}
+        wide={wide}
+        onOpenDetails={onOpenDetails}
       />
       {expanded ? (
         <View className="border-t border-border/80">

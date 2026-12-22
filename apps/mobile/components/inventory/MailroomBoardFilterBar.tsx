@@ -1,8 +1,9 @@
 /**
- * Dropdown-style filters for the enterprise PO mailroom board.
+ * Compact enterprise filter toolbar for the PO mailroom board.
  */
-import React, { useMemo } from 'react';
+import React, { useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Input, Select, MultiSelect, DateField, type SelectOption } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
@@ -22,6 +23,11 @@ export type MailroomBoardFilterState = {
   customers: string[];
   receivedFrom: string;
   receivedTo: string;
+  shipByFrom: string;
+  shipByTo: string;
+  dueSoonOnly: boolean;
+  overdueOnly: boolean;
+  partialAgingOnly: boolean;
   delayedOnly: boolean;
   reasonCategory: '' | MailroomPartialReasonCategory;
 };
@@ -33,6 +39,11 @@ export const DEFAULT_MAILROOM_BOARD_FILTERS: MailroomBoardFilterState = {
   customers: [],
   receivedFrom: '',
   receivedTo: '',
+  shipByFrom: '',
+  shipByTo: '',
+  dueSoonOnly: false,
+  overdueOnly: false,
+  partialAgingOnly: false,
   delayedOnly: false,
   reasonCategory: '',
 };
@@ -50,7 +61,8 @@ const CHANNEL_OPTIONS: SelectOption[] = [
 
 const DELAYED_OPTIONS: SelectOption[] = [
   { value: 'any', title: 'Any partial delay' },
-  { value: 'delayed', title: 'Delayed partial items only' },
+  { value: 'delayed', title: 'Delayed (>4d)' },
+  { value: 'aging', title: 'Aging (3–4d)' },
 ];
 
 const REASON_OPTIONS: SelectOption[] = [
@@ -87,9 +99,34 @@ export function isMailroomBoardFiltered(
     state.customers.length > 0 ||
     !!state.receivedFrom ||
     !!state.receivedTo ||
+    !!state.shipByFrom ||
+    !!state.shipByTo ||
+    state.dueSoonOnly ||
+    state.overdueOnly ||
+    state.partialAgingOnly ||
     state.delayedOnly ||
     state.reasonCategory !== ''
   );
+}
+
+function filterSummaryChips(state: MailroomBoardFilterState, debouncedQ: string): string[] {
+  const chips: string[] = [];
+  const q = debouncedQ.trim();
+  if (q) chips.push(`Search: ${q}`);
+  if (state.stage !== 'all') {
+    const t = MAILROOM_COLUMNS.find((c) => c.column === state.stage)?.title;
+    if (t) chips.push(`Stage: ${t}`);
+  }
+  if (state.customers.length) chips.push(`${state.customers.length} customer(s)`);
+  if (state.channel !== 'ALL') chips.push(state.channel);
+  if (state.dueSoonOnly) chips.push('Due soon');
+  if (state.overdueOnly) chips.push('Overdue');
+  if (state.partialAgingOnly) chips.push('Partial aging');
+  if (state.delayedOnly) chips.push('Partial delayed');
+  if (state.reasonCategory) chips.push('Hold reason');
+  if (state.receivedFrom || state.receivedTo) chips.push('Received dates');
+  if (state.shipByFrom || state.shipByTo) chips.push('Ship-by dates');
+  return chips;
 }
 
 export function MailroomBoardFilterBar({
@@ -98,17 +135,21 @@ export function MailroomBoardFilterBar({
   onClear,
   resultCount,
   customerOptions,
+  onResetLayout,
 }: {
   value: MailroomBoardFilterState;
   onChange: (next: MailroomBoardFilterState) => void;
   onClear: () => void;
   resultCount?: { shown: number; total: number };
   customerOptions: string[];
+  onResetLayout?: () => void;
 }) {
   const { isPhone, isDesktop } = useViewport();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const filtered = isMailroomBoardFiltered(value, value.q);
+  const chips = filterSummaryChips(value, value.q);
 
-  const customerSelectOptions = useMemo(
+  const customerSelectOptions = React.useMemo(
     () =>
       customerOptions.map((name) => ({
         value: name,
@@ -117,34 +158,39 @@ export function MailroomBoardFilterBar({
     [customerOptions],
   );
 
-  const filterCell = isDesktop && !isPhone ? 'flex-1 min-w-[160px] max-w-[280px]' : 'w-full';
+  const compactCell = isDesktop && !isPhone ? 'min-w-[140px] max-w-[220px] flex-1' : 'w-full';
 
-  const dropdownRow = (child: React.ReactNode) => (
-    <View className={filterCell}>{child}</View>
-  );
+  const toggleUrgency = (key: 'dueSoonOnly' | 'overdueOnly' | 'partialAgingOnly') => {
+    onChange({ ...value, [key]: !value[key] });
+  };
+
+  const partialDelayValue = value.delayedOnly
+    ? 'delayed'
+    : value.partialAgingOnly
+      ? 'aging'
+      : 'any';
 
   return (
-    <View className="mb-3 gap-3 rounded-2xl border border-border bg-card/50 p-3">
-      <Input
-        label="Search"
-        compact
-        fullWidth
-        value={value.q}
-        onChangeText={(q) => onChange({ ...value, q })}
-        placeholder="PO #, customer, or item"
-        autoCapitalize="none"
-        accessibilityLabel="Search mailroom board"
-      />
-
-      <View className={`gap-3 ${isDesktop && !isPhone ? 'flex-row flex-wrap items-end' : ''}`}>
-        {dropdownRow(
+    <View className="mb-3 gap-2 border-b border-border pb-3">
+      <View className={`gap-2 ${isDesktop && !isPhone ? 'flex-row items-end' : ''}`}>
+        <View className={isDesktop && !isPhone ? 'flex-[2] min-w-[200px]' : 'w-full'}>
+          <Input
+            compact
+            fullWidth
+            value={value.q}
+            onChangeText={(q) => onChange({ ...value, q })}
+            placeholder="Search PO #, customer, item…"
+            autoCapitalize="none"
+            accessibilityLabel="Search mailroom board"
+          />
+        </View>
+        <View className={compactCell}>
           <Select
-            label="Stage"
             compact
             clearable
             value={value.stage === 'all' ? undefined : value.stage}
             options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
-            placeholder="All stages"
+            placeholder="Stage"
             title="Stage"
             onChange={(stage) =>
               onChange({
@@ -152,109 +198,182 @@ export function MailroomBoardFilterBar({
                 stage: (stage ?? 'all') as MailroomBoardFilterState['stage'],
               })
             }
-          />,
-        )}
-        {dropdownRow(
+          />
+        </View>
+        <View className={compactCell}>
           <MultiSelect
-            label="Customers"
             compact
             values={value.customers}
             options={customerSelectOptions}
-            placeholder={
-              customerSelectOptions.length ? 'All customers' : 'No customers on board'
-            }
-            title="Customers"
-            searchPlaceholder="Search customer…"
+            placeholder={customerSelectOptions.length ? 'Recipients' : 'No customers'}
+            title="Recipients"
+            searchPlaceholder="Search…"
             disabled={customerSelectOptions.length === 0}
             onChange={(customers) => onChange({ ...value, customers })}
-          />,
-        )}
-        {dropdownRow(
-          <Select
-            label="Channel"
-            compact
-            clearable
-            value={value.channel === 'ALL' ? undefined : value.channel}
-            options={CHANNEL_OPTIONS.filter((o) => o.value !== 'ALL')}
-            placeholder="All channels"
-            title="Channel"
-            onChange={(channel) =>
-              onChange({
-                ...value,
-                channel: (channel ?? 'ALL') as MailroomBoardFilterState['channel'],
-              })
-            }
-          />,
-        )}
-        {dropdownRow(
-          <Select
-            label="Partial delay"
-            compact
-            value={value.delayedOnly ? 'delayed' : 'any'}
-            options={DELAYED_OPTIONS}
-            placeholder="Any"
-            title="Partial delay"
-            onChange={(v) => onChange({ ...value, delayedOnly: v === 'delayed' })}
-          />,
-        )}
-        {dropdownRow(
-          <Select
-            label="Partial hold reason"
-            compact
-            clearable
-            value={value.reasonCategory || undefined}
-            options={REASON_OPTIONS.filter((o) => o.value !== '')}
-            placeholder="Any hold reason"
-            title="Partial hold reason"
-            onChange={(reasonCategory) =>
-              onChange({
-                ...value,
-                reasonCategory: (reasonCategory ?? '') as MailroomBoardFilterState['reasonCategory'],
-              })
-            }
-          />,
-        )}
+          />
+        </View>
+        <Pressable
+          onPress={() => setAdvancedOpen((o) => !o)}
+          className="flex-row items-center gap-1 px-3 py-2 rounded-xl border border-border bg-card"
+          accessibilityRole="button"
+        >
+          <Ionicons name="options-outline" size={18} color="#64748b" />
+          <Text className="text-xs font-semibold text-text">Filters</Text>
+          {filtered ? <View className="w-2 h-2 rounded-full bg-primary" /> : null}
+        </Pressable>
+        {onResetLayout ? (
+          <Pressable
+            onPress={onResetLayout}
+            className="px-3 py-2 rounded-xl border border-border bg-card"
+            accessibilityRole="button"
+          >
+            <Text className="text-xs font-semibold text-muted">Reset layout</Text>
+          </Pressable>
+        ) : null}
       </View>
 
-      <View className={`gap-3 ${isDesktop && !isPhone ? 'flex-row flex-wrap items-end' : ''}`}>
-        {dropdownRow(
-          <DateField
-            label="Received from"
-            compact
-            clearable
-            fullWidth
-            value={value.receivedFrom}
-            maximumDate={value.receivedTo || undefined}
-            placeholder="Any date"
-            onChange={(receivedFrom) => onChange({ ...value, receivedFrom })}
-          />,
-        )}
-        {dropdownRow(
-          <DateField
-            label="Received to"
-            compact
-            clearable
-            fullWidth
-            value={value.receivedTo}
-            minimumDate={value.receivedFrom || undefined}
-            placeholder="Any date"
-            onChange={(receivedTo) => onChange({ ...value, receivedTo })}
-          />,
-        )}
+      {advancedOpen ? (
+        <View className={`gap-2 pt-1 ${isDesktop && !isPhone ? 'flex-row flex-wrap items-end' : ''}`}>
+          <View className={compactCell}>
+            <Select
+              compact
+              clearable
+              value={value.channel === 'ALL' ? undefined : value.channel}
+              options={CHANNEL_OPTIONS.filter((o) => o.value !== 'ALL')}
+              placeholder="Channel"
+              title="Channel"
+              onChange={(channel) =>
+                onChange({
+                  ...value,
+                  channel: (channel ?? 'ALL') as MailroomBoardFilterState['channel'],
+                })
+              }
+            />
+          </View>
+          <View className={compactCell}>
+            <Select
+              compact
+              value={partialDelayValue}
+              options={DELAYED_OPTIONS}
+              placeholder="Partial delay"
+              title="Partial delay"
+              onChange={(v) =>
+                onChange({
+                  ...value,
+                  delayedOnly: v === 'delayed',
+                  partialAgingOnly: v === 'aging',
+                })
+              }
+            />
+          </View>
+          <View className={compactCell}>
+            <Select
+              compact
+              clearable
+              value={value.reasonCategory || undefined}
+              options={REASON_OPTIONS.filter((o) => o.value !== '')}
+              placeholder="Hold reason"
+              title="Partial hold reason"
+              onChange={(reasonCategory) =>
+                onChange({
+                  ...value,
+                  reasonCategory: (reasonCategory ?? '') as MailroomBoardFilterState['reasonCategory'],
+                })
+              }
+            />
+          </View>
+          <View className={compactCell}>
+            <DateField
+              compact
+              clearable
+              fullWidth
+              value={value.receivedFrom}
+              maximumDate={value.receivedTo || undefined}
+              placeholder="Received from"
+              onChange={(receivedFrom) => onChange({ ...value, receivedFrom })}
+            />
+          </View>
+          <View className={compactCell}>
+            <DateField
+              compact
+              clearable
+              fullWidth
+              value={value.receivedTo}
+              minimumDate={value.receivedFrom || undefined}
+              placeholder="Received to"
+              onChange={(receivedTo) => onChange({ ...value, receivedTo })}
+            />
+          </View>
+          <View className={compactCell}>
+            <DateField
+              compact
+              clearable
+              fullWidth
+              value={value.shipByFrom}
+              maximumDate={value.shipByTo || undefined}
+              placeholder="Ship-by from"
+              onChange={(shipByFrom) => onChange({ ...value, shipByFrom })}
+            />
+          </View>
+          <View className={compactCell}>
+            <DateField
+              compact
+              clearable
+              fullWidth
+              value={value.shipByTo}
+              minimumDate={value.shipByFrom || undefined}
+              placeholder="Ship-by to"
+              onChange={(shipByTo) => onChange({ ...value, shipByTo })}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      <View className="flex-row flex-wrap gap-2 items-center">
+        <Pressable
+          onPress={() => toggleUrgency('dueSoonOnly')}
+          className={`px-2.5 py-1 rounded-full border ${value.dueSoonOnly ? 'bg-amber-500/15 border-amber-500' : 'border-border bg-card'}`}
+        >
+          <Text className={`text-[11px] font-semibold ${value.dueSoonOnly ? 'text-amber-800' : 'text-muted'}`}>
+            Due soon
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => toggleUrgency('overdueOnly')}
+          className={`px-2.5 py-1 rounded-full border ${value.overdueOnly ? 'bg-danger/10 border-danger' : 'border-border bg-card'}`}
+        >
+          <Text className={`text-[11px] font-semibold ${value.overdueOnly ? 'text-danger' : 'text-muted'}`}>
+            Overdue
+          </Text>
+        </Pressable>
+        <Pressable
+          onPress={() => toggleUrgency('partialAgingOnly')}
+          className={`px-2.5 py-1 rounded-full border ${value.partialAgingOnly ? 'bg-amber-600/15 border-amber-600' : 'border-border bg-card'}`}
+        >
+          <Text className={`text-[11px] font-semibold ${value.partialAgingOnly ? 'text-amber-900' : 'text-muted'}`}>
+            Partial aging
+          </Text>
+        </Pressable>
+        {filtered ? (
+          <Pressable onPress={onClear} accessibilityRole="button" className="ml-auto">
+            <Text className="text-xs font-bold text-primary">Clear all</Text>
+          </Pressable>
+        ) : null}
       </View>
 
-      <View className="flex-row items-center justify-between gap-2 pt-1">
+      <View className="flex-row flex-wrap items-center justify-between gap-2">
         {resultCount ? (
           <Text className="text-[11px] text-muted">
-            Showing {resultCount.shown} of {resultCount.total} PO cards
+            {resultCount.shown} matching PO cards
+            {resultCount.total !== resultCount.shown ? ` (of ${resultCount.total} active)` : ''}
           </Text>
         ) : (
           <View />
         )}
-        {filtered ? (
-          <Pressable onPress={onClear} accessibilityRole="button">
-            <Text className="text-xs font-bold text-primary">Clear filters</Text>
-          </Pressable>
+        {chips.length > 0 ? (
+          <Text className="text-[10px] text-muted flex-1 text-right" numberOfLines={2}>
+            {chips.join(' · ')}
+          </Text>
         ) : null}
       </View>
     </View>
