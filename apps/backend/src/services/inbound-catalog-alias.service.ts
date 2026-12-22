@@ -256,6 +256,8 @@ export async function upsertInboundCatalogAliasesFromLines(
                 displayDescription: line.description.trim().slice(0, 500),
                 customerProductCode: skuRaw ?? null,
                 specSnapshot,
+                usageCount: { increment: 1 },
+                lastUsedAt: new Date(),
                 updatedByUserId: userId,
               },
             })
@@ -286,6 +288,8 @@ export async function upsertInboundCatalogAliasesFromLines(
               update: {
                 displayDescription: line.description.trim().slice(0, 500),
                 specSnapshot,
+                usageCount: { increment: 1 },
+                lastUsedAt: new Date(),
                 updatedByUserId: userId,
               },
             });
