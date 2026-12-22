@@ -108,24 +108,40 @@ export async function applyDispatchStockOut(
         });
       }
     } else {
-      await tx.stockBalance.update({
-        where: { id: balance!.id },
-        data: { quantity: { decrement: stockQtyOut } },
-      });
-      await tx.stockMovement.create({
-        data: {
-          locationId: opts.locationId,
-          resourceId: line.resourceId,
-          quantity: stockQtyOut,
-          type: 'OUT',
-          referenceType: opts.referenceType,
-          referenceId: opts.referenceId,
-          notes: opts.referenceLabel,
-          unitCost: Number(res?.avgCost ?? 0),
-          inventoryValue: Math.round(Number(res?.avgCost ?? 0) * stockQtyOut * 100) / 100,
-          batchCode: line.batchCode ?? null,
-        },
-      });
+      // Conditional decrement prevents concurrent dispatches from driving the
+      // aggregate balance negative. Stock shortage remains non-blocking: if
+      // another transaction consumed some stock, retry with the live balance.
+      let remainingOut = stockQtyOut;
+      let deducted = 0;
+      for (let attempt = 0; attempt < 3 && remainingOut > EPS; attempt += 1) {
+        const current = await tx.stockBalance.findUnique({ where: { id: balance!.id } });
+        const take = Math.min(Number(current?.quantity ?? 0), remainingOut);
+        if (take <= EPS) break;
+        const changed = await tx.stockBalance.updateMany({
+          where: { id: balance!.id, quantity: { gte: take } },
+          data: { quantity: { decrement: take } },
+        });
+        if (changed.count === 1) {
+          deducted += take;
+          remainingOut -= take;
+        }
+      }
+      if (deducted > EPS) {
+        await tx.stockMovement.create({
+          data: {
+            locationId: opts.locationId,
+            resourceId: line.resourceId,
+            quantity: deducted,
+            type: 'OUT',
+            referenceType: opts.referenceType,
+            referenceId: opts.referenceId,
+            notes: opts.referenceLabel,
+            unitCost: Number(res?.avgCost ?? 0),
+            inventoryValue: Math.round(Number(res?.avgCost ?? 0) * deducted * 100) / 100,
+            batchCode: line.batchCode ?? null,
+          },
+        });
+      }
     }
   }
 }
