@@ -43,6 +43,14 @@ export function PoMailroomIncomingCard({ row, onOpenReview, dragHandleProps, sho
       <View className="flex-row items-stretch">
         {Platform.OS === 'web' && dragHandleProps ? (
           <PoMailroomDragGrip dragHandleProps={dragHandleProps} label={`Drag incoming PO ${titleForRow(row)}`} />
+        ) : Platform.OS !== 'web' && onMobileDragStart ? (
+          <PoMailroomDragGrip
+            label={`Drag incoming PO ${titleForRow(row)}`}
+            onLongPress={onOpenReview}
+            onDragStart={onMobileDragStart}
+            onDragMove={onMobileDragMove}
+            onDragEnd={onMobileDragEnd}
+          />
         ) : null}
         <Pressable className="flex-1 px-3 py-3 active:opacity-90" onPress={onOpenReview}>
           <View className="flex-row flex-wrap items-center gap-1 mb-1">

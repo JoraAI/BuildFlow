@@ -145,7 +145,17 @@ export function PoMailroomBoard() {
     lineIds: string[];
   } | null>(null);
   const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
-  const [mobileDrag, setMobileDrag] = useState<{ sourceColumn: MailroomColumnId; card: MailroomPoCard; line: MailroomBoardLine | null; x: number; y: number } | null>(null);\n  const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(null);\n  const [nativeMove, setNativeMove] = useState<{
+  const [mobileDrag, setMobileDrag] = useState<{
+    sourceColumn: MailroomColumnId;
+    card: MailroomPoCard;
+    line: MailroomBoardLine | null;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(
+    null,
+  );
+  const [nativeMove, setNativeMove] = useState<{
     sourceColumn: MailroomColumnId;
     card: MailroomPoCard;
     line: MailroomBoardLine | null;
