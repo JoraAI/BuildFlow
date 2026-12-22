@@ -509,12 +509,13 @@ export function PoMailroomBoard() {
         .mutateAsync({
           salesOrderLineIds: partialPreset.lineIds,
           lane: 'PARTIAL_DISPATCHED',
-          partialReasons: rows.map((r) => ({
-            salesOrderLineId: r.salesOrderLineId,
-            reasonCategory: r.reasonCategory,
-            explanation: r.explanation.trim(),
-            expectedResolutionAt: r.expectedResolutionAt.trim() || null,
-          })),
+          partialReason: rows[0]
+            ? {
+                reasonCategory: rows[0].reasonCategory,
+                explanation: rows[0].explanation.trim(),
+                expectedResolutionAt: rows[0].expectedResolutionAt.trim() || null,
+              }
+            : undefined,
         })
         .then(() => {
           setPartialPreset(null);
