@@ -7,12 +7,27 @@ import {
   mailroomLineInBoardColumn,
   mailroomBoardCardPassesFiltersForTest,
   parseDispatchInvoiceLinesFromText,
+  isMailroomPoPriceAligned,
 } from '../../services/inbound-mailroom.service';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
  * alongside packages/shared mailroom-sla tests.
  */
+describe('mailroom PO catalogue price validation', () => {
+  it('accepts matching rates within the one-paisa tolerance', () => {
+    expect(isMailroomPoPriceAligned(125.009, 125)).toBe(true);
+    expect(isMailroomPoPriceAligned(125.02, 125)).toBe(false);
+  });
+
+  it('rejects missing, non-positive and non-finite catalogue or PO rates', () => {
+    expect(isMailroomPoPriceAligned(125, 0)).toBe(false);
+    expect(isMailroomPoPriceAligned(125, Number.NaN)).toBe(false);
+    expect(isMailroomPoPriceAligned(Number.NaN, 125)).toBe(false);
+    expect(isMailroomPoPriceAligned(Number.POSITIVE_INFINITY, 125)).toBe(false);
+  });
+});
+
 describe('mailroom board SLA buckets', () => {
   const today = '2026-12-19';
 
