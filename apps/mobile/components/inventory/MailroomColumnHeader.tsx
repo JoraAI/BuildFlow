@@ -26,6 +26,7 @@ type Props = {
   onColumnDragOver?: (e: unknown) => void;
   onColumnDrop?: (draggedColumnId: MailroomColumnId, targetColumnId: MailroomColumnId) => void;
   onNativeReorderPress?: () => void;
+  onDownload?: () => void;
 };
 
 function statsLines(stats: MailroomColumnHeaderStats, columnId: MailroomColumnId): string[] {
@@ -93,6 +94,7 @@ export function MailroomColumnHeader({
   onColumnDragOver,
   onColumnDrop,
   onNativeReorderPress,
+  onDownload,
 }: Props) {
   const showSubtitle = mode === 'expanded';
   const statText = statsLines(stats, columnId).join(' · ');
@@ -196,6 +198,17 @@ export function MailroomColumnHeader({
             </Text>
           </View>
         )}
+        {onDownload ? (
+          <Pressable
+            onPress={onDownload}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={`Download ${title} section`}
+            className="p-1 rounded-md active:opacity-70"
+          >
+            <Ionicons name="download-outline" size={18} color="#64748b" />
+          </Pressable>
+        ) : null}
         <Pressable
           onPress={onToggleExpandedWidth}
           hitSlop={8}
