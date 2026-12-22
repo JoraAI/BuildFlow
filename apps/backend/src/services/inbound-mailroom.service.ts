@@ -699,10 +699,13 @@ export async function patchMailroomLane(
     }
     const now = new Date();
     await prisma.$transaction(async (tx) => {
-      await tx.salesOrderLine.updateMany({
+      const updated = await tx.salesOrderLine.updateMany({
         where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: 'PARTIAL_DISPATCHED' },
         data: { mailroomLane: 'PACKAGING' },
       });
+      if (updated.count !== ids.length) {
+        throw ApiError.conflict('One or more lines changed while returning to Packing. Refresh and retry.');
+      }
       await tx.salesOrderLinePartialHold.updateMany({
         where: { companyId, salesOrderLineId: { in: ids }, active: true },
         data: { active: false, clearedAt: now },
