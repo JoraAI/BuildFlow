@@ -61,49 +61,59 @@ export async function applyPartialHoldsForLines(
   userId: string,
   reasons: MailroomLinePartialReasonInput[],
 ): Promise<void> {
+  if (reasons.length === 0) return;
+  const ids = reasons.map((reason) => reason.salesOrderLineId);
+  if (new Set(ids).size !== ids.length) {
+    throw ApiError.badRequest('A partial-dispatch reason can only be supplied once per line');
+  }
+
   const now = new Date();
-  for (const r of reasons) {
-    const line = await prisma.salesOrderLine.findFirst({
-      where: { id: r.salesOrderLineId, salesOrder: { companyId } },
+  await prisma.$transaction(async (tx) => {
+    const validLines = await tx.salesOrderLine.findMany({
+      where: { id: { in: ids }, salesOrder: { companyId } },
       select: { id: true },
     });
-    if (!line) throw ApiError.badRequest('Invalid line for partial reason');
+    if (validLines.length !== ids.length) {
+      throw ApiError.badRequest('Invalid line for partial reason');
+    }
 
-    await prisma.salesOrderLinePartialHold.updateMany({
-      where: { companyId, salesOrderLineId: r.salesOrderLineId, active: true },
-      data: { active: false, clearedAt: now },
-    });
+    for (const reason of reasons) {
+      await tx.salesOrderLinePartialHold.updateMany({
+        where: { companyId, salesOrderLineId: reason.salesOrderLineId, active: true },
+        data: { active: false, clearedAt: now },
+      });
 
-    const holdId = randomUUID();
-    await prisma.salesOrderLinePartialHold.create({
-      data: {
-        id: holdId,
-        companyId,
-        salesOrderLineId: r.salesOrderLineId,
-        active: true,
-        partialSinceAt: now,
-        reasonCategory: r.reasonCategory as MailroomPartialReasonCategory,
-        explanation: r.explanation,
-        expectedResolutionAt: r.expectedResolutionAt
-          ? new Date(`${r.expectedResolutionAt}T12:00:00.000Z`)
-          : null,
-        assignedTo: r.assignedTo ?? null,
-      },
-    });
+      const holdId = randomUUID();
+      await tx.salesOrderLinePartialHold.create({
+        data: {
+          id: holdId,
+          companyId,
+          salesOrderLineId: reason.salesOrderLineId,
+          active: true,
+          partialSinceAt: now,
+          reasonCategory: reason.reasonCategory as MailroomPartialReasonCategory,
+          explanation: reason.explanation,
+          expectedResolutionAt: reason.expectedResolutionAt
+            ? new Date(`${reason.expectedResolutionAt}T12:00:00.000Z`)
+            : null,
+          assignedTo: reason.assignedTo ?? null,
+        },
+      });
 
-    await prisma.mailroomPartialReasonAudit.create({
-      data: {
-        id: randomUUID(),
-        partialHoldId: holdId,
-        salesOrderLineId: r.salesOrderLineId,
-        previousReason: null,
-        newReason: r.reasonCategory as MailroomPartialReasonCategory,
-        previousExplanation: null,
-        newExplanation: r.explanation,
-        updatedBy: userId,
-      },
-    });
-  }
+      await tx.mailroomPartialReasonAudit.create({
+        data: {
+          id: randomUUID(),
+          partialHoldId: holdId,
+          salesOrderLineId: reason.salesOrderLineId,
+          previousReason: null,
+          newReason: reason.reasonCategory as MailroomPartialReasonCategory,
+          previousExplanation: null,
+          newExplanation: reason.explanation,
+          updatedBy: userId,
+        },
+      });
+    }
+  });
 }
 
 export async function clearActivePartialHolds(
