@@ -43,7 +43,7 @@ export function PoMailroomIncomingCard({ row, onOpenReview, dragHandleProps, sho
       <View className="flex-row items-stretch">
         {Platform.OS === 'web' && dragHandleProps ? (
           <PoMailroomDragGrip dragHandleProps={dragHandleProps} label={`Drag incoming PO ${titleForRow(row)}`} />
-        ) : Platform.OS !== 'web' && onMobileDragStart ? (
+        ) : onMobileDragStart ? (
           <PoMailroomDragGrip
             label={`Drag incoming PO ${titleForRow(row)}`}
             onLongPress={onOpenReview}
