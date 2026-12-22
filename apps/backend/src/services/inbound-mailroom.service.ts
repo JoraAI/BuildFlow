@@ -603,7 +603,28 @@ export async function exportMailroomBoardCsv(
   if (!stage || stage === 'partial_dispatched') appendCards('Partial Dispatched', board.partialDispatched);
   if (!stage || stage === 'dispatched') appendCards('Dispatched', board.dispatched);
   if (!stage || stage === 'po') {
-    for (const row of board.needsReview) {
+    const incoming = board.needsReview.filter((row) => {
+      if (filters?.channel && filters.channel !== 'ALL' && row.channel !== filters.channel) return false;
+      const receivedDate = row.receivedAt.slice(0, 10);
+      if (filters?.receivedFrom && receivedDate < filters.receivedFrom) return false;
+      if (filters?.receivedTo && receivedDate > filters.receivedTo) return false;
+      if (filters?.customers?.length) {
+        const customer = (row.customerName ?? '').toLocaleLowerCase();
+        if (!filters.customers.some((name) => name.toLocaleLowerCase() === customer)) return false;
+      }
+      const q = filters?.q?.trim().toLocaleLowerCase();
+      if (q) {
+        const haystack = [
+          row.customerName,
+          row.externalPoNumber,
+          row.subject,
+          ...(row.itemPreview ?? []),
+        ].filter(Boolean).join(' ').toLocaleLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+    for (const row of incoming) {
       rows.push(['PO', row.externalPoNumber ?? '', '', row.customerName ?? '', row.receivedAt, (row.itemPreview ?? []).join('; '), row.lineCount ?? '', '', '', '', '', '', '', '']);
     }
   }
