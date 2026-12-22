@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable, PanResponder, Dimensions } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder, Dimensions, Animated, Easing } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
@@ -155,11 +155,6 @@ export function PoMailroomBoard() {
   const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
-  const [nativeMove, setNativeMove] = useState<{
-    sourceColumn: MailroomColumnId;
-    card: MailroomPoCard;
-    line: MailroomBoardLine | null;
-  } | null>(null);
   const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
   const [columnReorderId, setColumnReorderId] = useState<MailroomColumnId | null>(null);
   const deleteInbound = useDeleteInboundOrder();
@@ -509,6 +504,23 @@ export function PoMailroomBoard() {
     [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove],
   );
 
+  const targetPulse = React.useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!mobileDrag) {
+      targetPulse.stopAnimation();
+      targetPulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(targetPulse, { toValue: 1, duration: 520, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+        Animated.timing(targetPulse, { toValue: 0, duration: 520, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [mobileDrag, targetPulse]);
+
   const mobileDropTargets = useMemo(() => {
     if (!mobileDrag) return [] as MailroomColumnId[];
     const candidates: MailroomColumnId[] =
@@ -533,30 +545,6 @@ export function PoMailroomBoard() {
     }
     setMobileDrag(null);
   }, [mobileDrag, mobileDropTargets, viewportWidth, applyMailroomMove]);
-
-  const openNativeMove = useCallback(
-    (sourceColumn: MailroomColumnId, card: MailroomPoCard, line: MailroomBoardLine | null) => {
-      if (sourceColumn === 'dispatched' || sourceColumn === 'po') return;
-      setNativeMove({ sourceColumn, card, line });
-    },
-    [],
-  );
-
-  const handleNativePickTarget = useCallback(
-    (target: MailroomColumnId) => {
-      if (!nativeMove) return;
-      const { sourceColumn, card, line } = nativeMove;
-      const dragKind = line ? 'line' : 'po';
-      const lineIds = line ? [line.salesOrderLineId] : [];
-      const payload = {
-        card,
-        lineIds: lineIds.length ? lineIds : mailroomLineIdsForPoDrag(card, sourceColumn),
-      };
-      setNativeMove(null);
-      applyMailroomMove(sourceColumn, target, payload, dragKind);
-    },
-    [nativeMove, applyMailroomMove],
-  );
 
   const WebDnD =
     Platform.OS === 'web'
@@ -803,7 +791,6 @@ export function PoMailroomBoard() {
                   allowDrag && card.lines[0]?.mailroomLane !== 'DISPATCHED' ? (
                     <PoMailroomDragGrip
                       label={`Move PO ${poLabelFromCard(card)}`}
-                      onLongPress={() => openNativeMove(columnId, card, null)}
                       onDragStart={(x, y) => setMobileDrag({ sourceColumn: columnId, card, line: null, x, y })}
                       onDragMove={(x, y) => setMobileDrag((current) => current ? { ...current, x, y } : current)}
                       onDragEnd={(x, y, dragged) => finishMobileDrag(x, y, dragged)}
@@ -987,7 +974,7 @@ export function PoMailroomBoard() {
               {Math.max(0, mobileStageIndex + 1)} / {orderedColumnMetas.length}
             </Text>
           </View>
-          <View className="flex-row items-center gap-1">
+          <View className="flex-row items-start gap-1">
             <Pressable
               onPress={() => {
                 const next = orderedColumnMetas[Math.max(0, mobileStageIndex - 1)];
@@ -999,12 +986,7 @@ export function PoMailroomBoard() {
             >
               <Ionicons name="chevron-back" size={19} color="#475569" />
             </Pressable>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="flex-1"
-              contentContainerStyle={{ gap: 6, alignItems: 'center' }}
-            >
+            <View className="flex-1 flex-row flex-wrap gap-1.5 px-1">
               {orderedColumnMetas.map((col) => {
                 const stats = mailroomColumnHeaderStats(col.column, columnsRaw, needsReview);
                 const active = mobileStage === col.column;
@@ -1014,16 +996,16 @@ export function PoMailroomBoard() {
                     onPress={() => setMobileStage(col.column)}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    className={`px-3 py-2 rounded-xl border min-w-[76px] items-center ${active ? 'border-primary bg-primary/10' : 'border-border bg-surface'}`}
+                    className={`px-2.5 py-2 rounded-xl border flex-1 min-w-[30%] items-center ${active ? 'border-primary bg-primary/10' : 'border-border bg-surface'}`}
                   >
-                    <Text className={`text-xs font-bold ${active ? 'text-primary' : 'text-text'}`}>
+                    <Text numberOfLines={1} className={`text-[11px] font-bold ${active ? 'text-primary' : 'text-text'}`}>
                       {col.title}
                     </Text>
-                    <Text className="text-[10px] text-muted">{stats.poCount} POs</Text>
+                    <Text className="text-[9px] text-muted">{stats.poCount} POs</Text>
                   </Pressable>
                 );
               })}
-            </ScrollView>
+            </View>
             <Pressable
               onPress={() => {
                 const next = orderedColumnMetas[Math.min(orderedColumnMetas.length - 1, mobileStageIndex + 1)];
@@ -1093,7 +1075,7 @@ export function PoMailroomBoard() {
       ) : null}
 
       {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
-        <View pointerEvents="box-none" className="absolute left-0 right-0 bottom-0 z-50" style={{ height: 190 }}>
+        <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 z-50" style={{ height: 190 }}>
           <View className="absolute inset-0 bg-slate-950/10" />
           <View className="flex-1 flex-row items-end justify-center gap-3 px-4 pb-5">
             {mobileDropTargets.map((target) => {
@@ -1102,12 +1084,12 @@ export function PoMailroomBoard() {
               const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
               const active = mobileDrag.y >= Dimensions.get('window').height - 245;
               return (
-                <View key={target} className="flex-1 items-center">
-                  <View className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`} style={{ shadowColor: '#0f172a', shadowOpacity: 0.18, shadowRadius: 12, elevation: 8 }}>
-                    <View className="absolute w-[58px] h-[58px] rounded-full border" style={{ borderColor: tone, opacity: 0.35 }} />
+                <Animated.View key={target} className="flex-1 items-center" style={{ transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) }] }}>
+                  <View className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`} style={{ shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 14, elevation: 10 }}>
+                    <Animated.View className="absolute w-[58px] h-[58px] rounded-full border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.72] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.18] }) }] }} />
                     <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
                   </View>
-                </View>
+                </Animated.View>
               );
             })}
           </View>
@@ -1123,14 +1105,7 @@ export function PoMailroomBoard() {
         }}
       />
 
-      <MailroomNativeMoveSheet
-        visible={nativeMove != null}
-        sourceColumn={nativeMove?.sourceColumn ?? 'to_be_dispatched'}
-        card={nativeMove?.card ?? null}
-        line={nativeMove?.line ?? null}
-        onClose={() => setNativeMove(null)}
-        onPickTarget={handleNativePickTarget}
-      />
+
 
       <MailroomPartialReasonModal
         visible={partialPreset != null}
