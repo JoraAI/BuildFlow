@@ -2,7 +2,7 @@
  * Compact enterprise filter toolbar for the PO mailroom board.
  */
 import React, { useState } from 'react';
-import { View, Text, Pressable } from 'react-native';
+import { View, Text, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Input, Select, MultiSelect, DateField, type SelectOption } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
@@ -155,6 +155,7 @@ export function MailroomBoardFilterBar({
   onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
 }) {
   const { isPhone, isDesktop } = useViewport();
+  const compactToolbar = !isDesktop;
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const filtered = isMailroomBoardFiltered(value, value.q);
   const chips = filterSummaryChips(value, value.q);
@@ -170,6 +171,35 @@ export function MailroomBoardFilterBar({
 
   const compactCell = isDesktop && !isPhone ? 'min-w-[140px] max-w-[220px] flex-1' : 'w-full';
 
+  const layoutToggle = onBoardFlowChange ? (
+    <Pressable
+      onPress={() => {
+        const current = boardFlow ?? 'horizontal';
+        const next: MailroomBoardFlow =
+          current === 'horizontal' ? 'vertical' : current === 'vertical' ? 'free' : 'horizontal';
+        onBoardFlowChange(next);
+      }}
+      className="px-3 py-2 rounded-xl border border-border bg-card shrink-0"
+      accessibilityRole="button"
+    >
+      <Text className="text-xs font-semibold text-text">
+        {boardFlow === 'free' ? 'Free' : boardFlow === 'vertical' ? 'Stacked' : 'Side by side'}
+      </Text>
+    </Pressable>
+  ) : null;
+
+  const filtersToggle = (
+    <Pressable
+      onPress={() => setAdvancedOpen((o) => !o)}
+      className="flex-row items-center gap-1 px-3 py-2 rounded-xl border border-border bg-card shrink-0"
+      accessibilityRole="button"
+    >
+      <Ionicons name="options-outline" size={18} color="#64748b" />
+      <Text className="text-xs font-semibold text-text">Filters</Text>
+      {filtered ? <View className="w-2 h-2 rounded-full bg-primary" /> : null}
+    </Pressable>
+  );
+
   const toggleUrgency = (key: 'dueSoonOnly' | 'overdueOnly' | 'partialAgingOnly') => {
     onChange({ ...value, [key]: !value[key] });
   };
@@ -179,6 +209,219 @@ export function MailroomBoardFilterBar({
     : value.partialAgingOnly
       ? 'aging'
       : 'any';
+
+  const urgencyChips = (
+    <>
+      <Pressable
+        onPress={() => toggleUrgency('dueSoonOnly')}
+        className={`px-2.5 py-1 rounded-full border shrink-0 ${value.dueSoonOnly ? 'bg-amber-500/15 border-amber-500' : 'border-border bg-card'}`}
+      >
+        <Text className={`text-[11px] font-semibold ${value.dueSoonOnly ? 'text-amber-800' : 'text-muted'}`}>
+          Due soon
+        </Text>
+      </Pressable>
+      <Pressable
+        onPress={() => toggleUrgency('overdueOnly')}
+        className={`px-2.5 py-1 rounded-full border shrink-0 ${value.overdueOnly ? 'bg-danger/10 border-danger' : 'border-border bg-card'}`}
+      >
+        <Text className={`text-[11px] font-semibold ${value.overdueOnly ? 'text-danger' : 'text-muted'}`}>
+          Overdue
+        </Text>
+      </Pressable>
+      <Pressable
+        onPress={() => toggleUrgency('partialAgingOnly')}
+        className={`px-2.5 py-1 rounded-full border shrink-0 ${value.partialAgingOnly ? 'bg-amber-600/15 border-amber-600' : 'border-border bg-card'}`}
+      >
+        <Text className={`text-[11px] font-semibold ${value.partialAgingOnly ? 'text-amber-900' : 'text-muted'}`}>
+          Partial aging
+        </Text>
+      </Pressable>
+      {filtered ? (
+        <Pressable onPress={onClear} accessibilityRole="button" className="shrink-0 px-1">
+          <Text className="text-xs font-bold text-primary">Clear</Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
+
+  if (compactToolbar) {
+    return (
+      <View className="mb-2 gap-1.5 border-b border-border pb-2">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ gap: 8, alignItems: 'center', paddingRight: 4 }}
+        >
+          <View style={{ width: isPhone ? 200 : 260 }}>
+            <Input
+              compact
+              fullWidth
+              value={value.q}
+              onChangeText={(q) => onChange({ ...value, q })}
+              placeholder="Search PO, customer…"
+              autoCapitalize="none"
+              accessibilityLabel="Search mailroom board"
+            />
+          </View>
+          <View style={{ width: isPhone ? 128 : 148 }}>
+            <Select
+              compact
+              clearable
+              value={value.stage === 'all' ? undefined : value.stage}
+              options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
+              placeholder="Stage"
+              title="Stage"
+              onChange={(stage) =>
+                onChange({
+                  ...value,
+                  stage: (stage ?? 'all') as MailroomBoardFilterState['stage'],
+                })
+              }
+            />
+          </View>
+          {filtersToggle}
+          {layoutToggle}
+          {onResetLayout ? (
+            <Pressable
+              onPress={onResetLayout}
+              className="px-3 py-2 rounded-xl border border-border bg-card shrink-0"
+              accessibilityRole="button"
+            >
+              <Text className="text-xs font-semibold text-muted">Reset</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+
+        {advancedOpen ? (
+          <View className="gap-2 pt-0.5">
+            <MultiSelect
+              compact
+              values={value.customers}
+              options={customerSelectOptions}
+              placeholder={customerSelectOptions.length ? 'Recipients' : 'No customers'}
+              title="Recipients"
+              searchPlaceholder="Search…"
+              disabled={customerSelectOptions.length === 0}
+              onChange={(customers) => onChange({ ...value, customers })}
+            />
+            <View className="flex-row flex-wrap gap-2">
+              <View className="flex-1 min-w-[140px]">
+                <Select
+                  compact
+                  clearable
+                  value={value.channel === 'ALL' ? undefined : value.channel}
+                  options={CHANNEL_OPTIONS.filter((o) => o.value !== 'ALL')}
+                  placeholder="Channel"
+                  title="Channel"
+                  onChange={(channel) =>
+                    onChange({
+                      ...value,
+                      channel: (channel ?? 'ALL') as MailroomBoardFilterState['channel'],
+                    })
+                  }
+                />
+              </View>
+              <View className="flex-1 min-w-[140px]">
+                <Select
+                  compact
+                  value={partialDelayValue}
+                  options={DELAYED_OPTIONS}
+                  placeholder="Partial delay"
+                  title="Partial delay"
+                  onChange={(v) =>
+                    onChange({
+                      ...value,
+                      delayedOnly: v === 'delayed',
+                      partialAgingOnly: v === 'aging',
+                    })
+                  }
+                />
+              </View>
+            </View>
+            <View className="flex-row flex-wrap gap-2">
+              <View className="flex-1 min-w-[140px]">
+                <DateField
+                  compact
+                  clearable
+                  fullWidth
+                  value={value.receivedFrom}
+                  maximumDate={value.receivedTo || undefined}
+                  placeholder="Received from"
+                  onChange={(receivedFrom) => onChange({ ...value, receivedFrom })}
+                />
+              </View>
+              <View className="flex-1 min-w-[140px]">
+                <DateField
+                  compact
+                  clearable
+                  fullWidth
+                  value={value.receivedTo}
+                  minimumDate={value.receivedFrom || undefined}
+                  placeholder="Received to"
+                  onChange={(receivedTo) => onChange({ ...value, receivedTo })}
+                />
+              </View>
+            </View>
+            <View className="flex-row flex-wrap gap-2">
+              <View className="flex-1 min-w-[140px]">
+                <DateField
+                  compact
+                  clearable
+                  fullWidth
+                  value={value.shipByFrom}
+                  maximumDate={value.shipByTo || undefined}
+                  placeholder="Ship-by from"
+                  onChange={(shipByFrom) => onChange({ ...value, shipByFrom })}
+                />
+              </View>
+              <View className="flex-1 min-w-[140px]">
+                <DateField
+                  compact
+                  clearable
+                  fullWidth
+                  value={value.shipByTo}
+                  minimumDate={value.shipByFrom || undefined}
+                  placeholder="Ship-by to"
+                  onChange={(shipByTo) => onChange({ ...value, shipByTo })}
+                />
+              </View>
+            </View>
+            <Select
+              compact
+              clearable
+              value={value.reasonCategory || undefined}
+              options={REASON_OPTIONS.filter((o) => o.value !== '')}
+              placeholder="Hold reason"
+              title="Partial hold reason"
+              onChange={(reasonCategory) =>
+                onChange({
+                  ...value,
+                  reasonCategory: (reasonCategory ?? '') as MailroomBoardFilterState['reasonCategory'],
+                })
+              }
+            />
+          </View>
+        ) : null}
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+        >
+          {urgencyChips}
+        </ScrollView>
+
+        {resultCount ? (
+          <Text className="text-[10px] text-muted px-0.5" numberOfLines={1}>
+            {resultCount.shown} PO cards
+            {resultCount.total !== resultCount.shown ? ` · ${resultCount.total} active` : ''}
+            {chips.length > 0 ? ` · ${chips.join(' · ')}` : ''}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View className="mb-3 gap-2 border-b border-border pb-3">
@@ -222,35 +465,8 @@ export function MailroomBoardFilterBar({
             onChange={(customers) => onChange({ ...value, customers })}
           />
         </View>
-        <Pressable
-          onPress={() => setAdvancedOpen((o) => !o)}
-          className="flex-row items-center gap-1 px-3 py-2 rounded-xl border border-border bg-card"
-          accessibilityRole="button"
-        >
-          <Ionicons name="options-outline" size={18} color="#64748b" />
-          <Text className="text-xs font-semibold text-text">Filters</Text>
-          {filtered ? <View className="w-2 h-2 rounded-full bg-primary" /> : null}
-        </Pressable>
-        {onBoardFlowChange ? (
-          <Pressable
-            onPress={() => {
-              const current = boardFlow ?? 'horizontal';
-              const next: MailroomBoardFlow =
-                current === 'horizontal' ? 'vertical' : current === 'vertical' ? 'free' : 'horizontal';
-              onBoardFlowChange(next);
-            }}
-            className="px-3 py-2 rounded-xl border border-border bg-card"
-            accessibilityRole="button"
-          >
-            <Text className="text-xs font-semibold text-text">
-              {boardFlow === 'free'
-                ? 'Free position'
-                : boardFlow === 'vertical'
-                  ? 'Stacked'
-                  : 'Side by side'}
-            </Text>
-          </Pressable>
-        ) : null}
+        {filtersToggle}
+        {layoutToggle}
         {onResetLayout ? (
           <Pressable
             onPress={onResetLayout}

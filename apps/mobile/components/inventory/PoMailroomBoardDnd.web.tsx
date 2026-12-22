@@ -597,6 +597,7 @@ export function PoMailroomBoardWebDnD({
   onRefresh,
   visibleColumns,
   gridTemplateColumns,
+  horizontalBoardMinWidthPx,
   boardLayoutColumns,
   boardFlow = 'horizontal',
   columnPositions,
@@ -619,6 +620,7 @@ export function PoMailroomBoardWebDnD({
   onRefresh?: () => void;
   visibleColumns: typeof MAILROOM_COLUMNS;
   gridTemplateColumns?: string;
+  horizontalBoardMinWidthPx?: number;
   boardLayoutColumns: MailroomColumnsMap;
   boardFlow?: MailroomBoardFlow;
   columnPositions?: Partial<Record<MailroomColumnId, MailroomColumnPosition>>;
@@ -790,21 +792,39 @@ export function PoMailroomBoardWebDnD({
           <div
             className="w-full min-w-0 flex-1"
             style={{
-              display: 'grid',
-              gridTemplateColumns,
-              gap: 12,
-              alignItems: 'start',
-              width: '100%',
-              minHeight: 360,
               overflowX: 'auto',
               overflowY: 'visible',
+              WebkitOverflowScrolling: 'touch',
+              width: '100%',
             }}
           >
-            {columnNodes.map((node, i) => (
-              <div key={visibleColumns[i]?.column ?? i} className="min-w-0 self-start w-full min-h-0">
-                {node}
-              </div>
-            ))}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns,
+                gap: 12,
+                alignItems: 'start',
+                minHeight: 360,
+                minWidth:
+                  horizontalBoardMinWidthPx && horizontalBoardMinWidthPx > 0
+                    ? horizontalBoardMinWidthPx
+                    : undefined,
+                width:
+                  horizontalBoardMinWidthPx && horizontalBoardMinWidthPx > 0
+                    ? horizontalBoardMinWidthPx
+                    : '100%',
+              }}
+            >
+              {columnNodes.map((node, i) => (
+                <div
+                  key={visibleColumns[i]?.column ?? i}
+                  className="min-w-0 self-start min-h-0"
+                  style={{ width: '100%' }}
+                >
+                  {node}
+                </div>
+              ))}
+            </div>
           </div>
         ) : layout === 'single' ? (
           <View className="pb-6">{columnNodes}</View>

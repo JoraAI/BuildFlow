@@ -68,6 +68,7 @@ import {
   mailroomColumnWidthForViewport,
   mailroomColumnBodyHeightPx,
   mailroomColumnCanvasHeightEstimate,
+  mailroomBoardHorizontalMinWidth,
   MAILROOM_COLUMN_EXPANDED_PX,
 } from '@/components/inventory/mailroom-board-layout';
 import { MailroomFreeBoardCanvas } from '@/components/inventory/MailroomFreeBoardCanvas';
@@ -188,7 +189,10 @@ export function PoMailroomBoard() {
     if ((boardLayout.boardFlow ?? 'horizontal') === 'free') {
       return cols;
     }
-    if (isPhone || (!isDesktop && Platform.OS !== 'web')) {
+    const singleLaneChrome =
+      isPhone ||
+      (Platform.OS !== 'web' && !isDesktop && (boardLayout.boardFlow ?? 'horizontal') !== 'horizontal');
+    if (singleLaneChrome) {
       const active = cols.find((c) => c.column === mobileStage) ?? cols[0];
       return active ? [active] : cols.slice(0, 1);
     }
@@ -205,13 +209,25 @@ export function PoMailroomBoard() {
 
   const totalPoCardCount = summary?.totalActivePoCount ?? filteredPoCardCount;
 
+  const boardFlow = boardLayout.boardFlow ?? 'horizontal';
+  const horizontalBoardMinWidthPx = useMemo(
+    () =>
+      mailroomBoardHorizontalMinWidth(
+        visibleMailroomColumns.map((c) => c.column),
+        boardLayout.columnsForFlow,
+      ),
+    [visibleMailroomColumns, boardLayout.columnsForFlow],
+  );
   const gridTemplateColumns = useMemo(
     () =>
       gridTemplateForColumns(
         visibleMailroomColumns.map((c) => c.column),
         boardLayout.columnsForFlow,
+        {
+          fixedTracks: boardFlow === 'horizontal' && !isDesktop,
+        },
       ),
-    [visibleMailroomColumns, boardLayout.columnsForFlow],
+    [visibleMailroomColumns, boardLayout.columnsForFlow, boardFlow, isDesktop],
   );
 
   /** Drop lane onto another lane = move immediately below that lane (horizontal: to its right). */
@@ -479,15 +495,12 @@ export function PoMailroomBoard() {
       : null;
 
   const useWebDnD = Platform.OS === 'web' && WebDnD;
-  const boardFlow = boardLayout.boardFlow ?? 'horizontal';
   const dndLayout: 'row' | 'column' | 'single' =
     isPhone && boardFlow !== 'free'
       ? 'single'
       : boardFlow === 'vertical'
         ? 'column'
-        : boardFlow === 'free' || isDesktop
-          ? 'row'
-          : 'column';
+        : 'row';
 
   const submitPartialReasons = useCallback(
     (rows: PartialReasonRow[]) => {
@@ -856,7 +869,7 @@ export function PoMailroomBoard() {
           boardLayout.setBoardFlow(next, next === 'free' && isPhone ? 'vertical' : 'auto')
         }
       />
-      {isPhone || (!isDesktop && Platform.OS === 'web') ? (
+      {isPhone ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -896,6 +909,9 @@ export function PoMailroomBoard() {
           gridTemplateColumns={
             dndLayout === 'row' && boardFlow !== 'free' ? gridTemplateColumns : undefined
           }
+          horizontalBoardMinWidthPx={
+            dndLayout === 'row' && boardFlow === 'horizontal' ? horizontalBoardMinWidthPx : undefined
+          }
           boardFlow={boardFlow}
           columnPositions={boardLayout.columnPositions}
           onColumnPositionChange={boardLayout.setColumnPosition}
@@ -914,9 +930,11 @@ export function PoMailroomBoard() {
       )}
       </View>
 
-      <View className="shrink-0 pt-2 pb-1">
-      <DashboardSummary summary={summary} />
-      </View>
+      {isDesktop ? (
+        <View className="shrink-0 pt-2 pb-1">
+          <DashboardSummary summary={summary} />
+        </View>
+      ) : null}
 
       <MailroomDispatchConfirmModal
         visible={dispatchPreset != null}

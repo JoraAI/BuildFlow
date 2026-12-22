@@ -264,21 +264,54 @@ export function defaultColumnPositionsForOrder(
   return out;
 }
 
+function mailroomColumnTrackWidthPx(
+  id: MailroomColumnId,
+  columns: MailroomColumnsMap,
+): number {
+  const pref = columns?.[id];
+  if (pref?.mode === 'collapsed') return MAILROOM_COLUMN_COLLAPSED_PX;
+  const explicitW =
+    typeof pref?.widthPx === 'number'
+      ? pref.widthPx
+      : pref?.mode === 'expanded'
+        ? MAILROOM_COLUMN_EXPANDED_PX
+        : null;
+  if (explicitW != null) {
+    return Math.max(MAILROOM_COLUMN_MIN_PX, Math.min(640, explicitW));
+  }
+  return MAILROOM_COLUMN_MIN_PX;
+}
+
+/** Minimum scroll width for a horizontal side-by-side lane row (px tracks + gaps). */
+export function mailroomBoardHorizontalMinWidth(
+  order: MailroomColumnId[],
+  columns: MailroomColumnsMap,
+  gapPx = 12,
+): number {
+  if (order.length === 0) return 0;
+  const tracks = order.reduce((sum, id) => sum + mailroomColumnTrackWidthPx(id, columns), 0);
+  return tracks + gapPx * Math.max(0, order.length - 1);
+}
+
 export function gridTemplateForColumns(
   order: MailroomColumnId[],
   columns: MailroomColumnsMap,
+  opts?: { fixedTracks?: boolean },
 ): string {
   const parts = order.map((id) => {
+    const w = mailroomColumnTrackWidthPx(id, columns);
+    if (opts?.fixedTracks) {
+      return `${w}px`;
+    }
     const pref = columns?.[id];
-    if (pref?.mode === 'collapsed') return `${MAILROOM_COLUMN_COLLAPSED_PX}px`;
     const explicitW =
       typeof pref?.widthPx === 'number'
         ? pref.widthPx
         : pref?.mode === 'expanded'
           ? MAILROOM_COLUMN_EXPANDED_PX
           : null;
-    if (explicitW != null) {
-      return `${Math.max(MAILROOM_COLUMN_MIN_PX, Math.min(640, explicitW))}px`;
+    if (pref?.mode === 'collapsed' || explicitW != null) {
+      return `${w}px`;
     }
     return `minmax(${MAILROOM_COLUMN_MIN_PX}px, 1fr)`;
   });
