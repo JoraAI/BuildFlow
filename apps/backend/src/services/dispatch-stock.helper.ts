@@ -87,10 +87,25 @@ export async function applyDispatchStockOut(
       });
       const allocatedTotal = allocations.reduce((s, a) => s + a.quantity, 0);
       if (allocatedTotal <= EPS) continue;
-      await tx.stockBalance.update({
-        where: { id: balance!.id },
+      const balanceClaim = await tx.stockBalance.updateMany({
+        where: { id: balance!.id, quantity: { gte: allocatedTotal } },
         data: { quantity: { decrement: allocatedTotal } },
       });
+      if (balanceClaim.count !== 1) {
+        // Another transaction consumed aggregate stock after the initial read.
+        // Restore the lot reservations and let dispatch continue without stock-out.
+        for (const alloc of allocations) {
+          await tx.stockBatchBalance.updateMany({
+            where: {
+              locationId: opts.locationId,
+              resourceId: line.resourceId,
+              batchCode: alloc.batchCode,
+            },
+            data: { quantity: { increment: alloc.quantity } },
+          });
+        }
+        continue;
+      }
       for (const alloc of allocations) {
         await tx.stockMovement.create({
           data: {
