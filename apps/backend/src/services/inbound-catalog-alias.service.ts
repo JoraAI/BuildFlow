@@ -183,7 +183,7 @@ export async function upsertInboundCatalogAliasesFromLines(
         const useDescriptionKey = descKey.length >= 2;
         if (!useDescriptionKey && skuKey.length < 1) continue;
 
-        const existing = useDescriptionKey
+        const existingByDescription = useDescriptionKey
           ? await tx.inboundCatalogAlias.findUnique({
               where: {
                 companyId_customerScopeKey_normalizedKey: {
@@ -194,7 +194,9 @@ export async function upsertInboundCatalogAliasesFromLines(
               },
               select: { id: true, resourceId: true },
             })
-          : await tx.inboundCatalogAlias.findUnique({
+          : null;
+        const existingBySku = skuKey
+          ? await tx.inboundCatalogAlias.findUnique({
               where: {
                 companyId_customerScopeKey_skuKey: {
                   companyId,
@@ -203,23 +205,56 @@ export async function upsertInboundCatalogAliasesFromLines(
                 },
               },
               select: { id: true, resourceId: true },
-            });
+            })
+          : null;
+        const existing = existingByDescription ?? existingBySku;
 
-        // A learned description/SKU must never silently retarget an established alias.
-        if (existing && existing.resourceId !== line.resourceId) {
+        // Description and SKU are independent unique keys. Check both before
+        // writing so a matching description cannot hide a conflicting SKU.
+        const conflict = [existingByDescription, existingBySku].find(
+          (row) => row && row.resourceId !== line.resourceId,
+        );
+        if (conflict) {
           await tx.inboundCatalogAliasEvent.create({
             data: {
               id: randomUUID(),
               companyId,
-              aliasId: existing.id,
+              aliasId: conflict.id,
               eventType: 'SPEC_CONFLICT',
               payload: {
                 description: line.description,
                 attemptedResourceId: line.resourceId,
-                existingResourceId: existing.resourceId,
+                existingResourceId: conflict.resourceId,
                 customerId,
                 scopeKey,
                 source,
+                conflictKey: conflict.id === existingBySku?.id ? 'SKU' : 'DESCRIPTION',
+              } as Prisma.InputJsonValue,
+              actorUserId: userId,
+            },
+          });
+          continue;
+        }
+        if (
+          existingByDescription &&
+          existingBySku &&
+          existingByDescription.id !== existingBySku.id
+        ) {
+          await tx.inboundCatalogAliasEvent.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              aliasId: existingByDescription.id,
+              eventType: 'SPEC_CONFLICT',
+              payload: {
+                description: line.description,
+                skuKey,
+                resourceId: line.resourceId,
+                conflictingAliasId: existingBySku.id,
+                customerId,
+                scopeKey,
+                source,
+                conflictKey: 'DESCRIPTION_SKU_SPLIT',
               } as Prisma.InputJsonValue,
               actorUserId: userId,
             },
@@ -255,6 +290,7 @@ export async function upsertInboundCatalogAliasesFromLines(
               update: {
                 displayDescription: line.description.trim().slice(0, 500),
                 customerProductCode: skuRaw ?? null,
+                ...(skuKey.length >= 1 ? { skuKey } : {}),
                 specSnapshot,
                 usageCount: { increment: 1 },
                 lastUsedAt: new Date(),
