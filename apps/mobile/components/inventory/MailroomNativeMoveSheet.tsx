@@ -53,16 +53,16 @@ export function MailroomNativeMoveSheet({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable className="flex-1 bg-slate-950/50 justify-end" onPress={onClose}>
         <Pressable
-          className="bg-card rounded-t-[28px] border-t border-border px-5 pt-3 pb-8"
+          className="bg-card rounded-t-[30px] border-t border-border px-5 pt-3 pb-8 shadow-2xl"
           onPress={() => {}}
           accessibilityViewIsModal
         >
-          <View className="w-10 h-1 rounded-full bg-muted/40 self-center mb-4" />
+          <View className="w-12 h-1.5 rounded-full bg-muted/40 self-center mb-5" />
           <View className="flex-row items-start justify-between mb-4">
             <View className="flex-1 pr-3">
-              <Text className="text-lg font-bold text-text">Choose destination</Text>
+              <Text className="text-xl font-bold tracking-tight text-text">Move purchase order</Text>
               <Text className="text-xs text-muted mt-1">
-                Select the next stage for this {line ? 'item' : 'purchase order'}.
+                Choose where this {line ? 'item' : 'purchase order'} should go next.
               </Text>
             </View>
             <Pressable
@@ -76,7 +76,7 @@ export function MailroomNativeMoveSheet({
             </Pressable>
           </View>
 
-          <View className="rounded-2xl border border-border bg-surface px-3 py-3 mb-4">
+          <View className="rounded-2xl border border-border bg-surface px-4 py-3.5 mb-5">
             <Text className="text-[10px] font-semibold uppercase tracking-wider text-muted">
               Moving from {MAILROOM_COLUMNS.find((c) => c.column === sourceColumn)?.title ?? sourceColumn}
             </Text>
@@ -101,17 +101,17 @@ export function MailroomNativeMoveSheet({
                   onPress={() => onPickTarget(target)}
                   accessibilityRole="button"
                   accessibilityLabel={`Move to ${meta?.title ?? target}. ${presentation.detail}`}
-                  className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3 py-3.5 mb-2 active:bg-surface"
+                  className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-4 mb-2.5 active:bg-surface"
                 >
                   <View
-                    className="w-11 h-11 rounded-2xl items-center justify-center"
+                    className="w-12 h-12 rounded-2xl items-center justify-center"
                     style={{ backgroundColor: `${presentation.tone}18` }}
                   >
                     <Ionicons name={presentation.icon} size={22} color={presentation.tone} />
                   </View>
                   <View className="flex-1 min-w-0">
-                    <Text className="text-sm font-bold text-text">{meta?.title ?? target}</Text>
-                    <Text className="text-[11px] leading-4 text-muted mt-0.5">
+                    <Text className="text-[15px] font-bold tracking-tight text-text">{meta?.title ?? target}</Text>
+                    <Text className="text-xs leading-5 text-muted mt-1">
                       {presentation.detail}
                     </Text>
                   </View>
@@ -122,7 +122,7 @@ export function MailroomNativeMoveSheet({
           )}
           <Pressable
             onPress={onClose}
-            className="mt-1 min-h-[44px] items-center justify-center rounded-xl"
+            className="mt-2 min-h-[46px] items-center justify-center rounded-xl bg-surface"
             accessibilityRole="button"
           >
             <Text className="text-sm font-semibold text-muted">Cancel</Text>
