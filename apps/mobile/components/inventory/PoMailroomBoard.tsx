@@ -2,7 +2,8 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
 import { useRouter } from 'expo-router';
@@ -181,6 +182,29 @@ export function PoMailroomBoard() {
   }, [boardLayout.orderedColumnIds]);
 
   const [mobileStage, setMobileStage] = useState<MailroomColumnId>('po');
+  const mobileStageIndex = orderedColumnMetas.findIndex((c) => c.column === mobileStage);
+  const mobileStagePan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          isPhone &&
+          boardFilters.stage === 'all' &&
+          Math.abs(gesture.dx) > 34 &&
+          Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
+        onPanResponderRelease: (_event, gesture) => {
+          if (Math.abs(gesture.dx) < 55 || orderedColumnMetas.length < 2) return;
+          const direction = gesture.dx < 0 ? 1 : -1;
+          const nextIndex = Math.max(
+            0,
+            Math.min(orderedColumnMetas.length - 1, mobileStageIndex + direction),
+          );
+          if (nextIndex !== mobileStageIndex) {
+            setMobileStage(orderedColumnMetas[nextIndex].column);
+          }
+        },
+      }),
+    [isPhone, boardFilters.stage, orderedColumnMetas, mobileStageIndex],
+  );
 
   const visibleMailroomColumns = useMemo(() => {
     let cols = orderedColumnMetas;
@@ -888,32 +912,81 @@ export function PoMailroomBoard() {
         }
       />
       {isPhone ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="mb-2"
-          contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
-        >
-          {orderedColumnMetas.map((col) => {
-            const stats = mailroomColumnHeaderStats(col.column, columnsRaw, needsReview);
-            const active = mobileStage === col.column;
-            return (
-              <Pressable
-                key={col.column}
-                onPress={() => setMobileStage(col.column)}
-                className={`px-3 py-2 rounded-xl border ${active ? 'border-primary bg-primary/10' : 'border-border bg-card'}`}
-              >
-                <Text className={`text-xs font-bold ${active ? 'text-primary' : 'text-text'}`}>
-                  {col.title}
+        <View className="mb-2 rounded-2xl border border-border bg-card px-2 py-2">
+          <View className="flex-row items-center justify-between px-1 pb-2">
+            <View className="flex-row items-center gap-2">
+              <View className="w-8 h-8 rounded-xl bg-primary/10 items-center justify-center">
+                <Ionicons name="swap-horizontal" size={17} color="#1E3A5F" />
+              </View>
+              <View>
+                <Text className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+                  Mailroom workflow
                 </Text>
-                <Text className="text-[10px] text-muted">{stats.poCount} POs</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                <Text className="text-xs text-text">
+                  Swipe to move between stages
+                </Text>
+              </View>
+            </View>
+            <Text className="text-[10px] font-semibold text-muted tabular-nums">
+              {Math.max(0, mobileStageIndex + 1)} / {orderedColumnMetas.length}
+            </Text>
+          </View>
+          <View className="flex-row items-center gap-1">
+            <Pressable
+              onPress={() => {
+                const next = orderedColumnMetas[Math.max(0, mobileStageIndex - 1)];
+                if (next) setMobileStage(next.column);
+              }}
+              disabled={mobileStageIndex <= 0}
+              accessibilityLabel="Previous mailroom stage"
+              className={`w-9 h-11 rounded-xl items-center justify-center ${mobileStageIndex <= 0 ? 'opacity-30' : 'bg-surface'}`}
+            >
+              <Ionicons name="chevron-back" size={19} color="#475569" />
+            </Pressable>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              className="flex-1"
+              contentContainerStyle={{ gap: 6, alignItems: 'center' }}
+            >
+              {orderedColumnMetas.map((col) => {
+                const stats = mailroomColumnHeaderStats(col.column, columnsRaw, needsReview);
+                const active = mobileStage === col.column;
+                return (
+                  <Pressable
+                    key={col.column}
+                    onPress={() => setMobileStage(col.column)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    className={`px-3 py-2 rounded-xl border min-w-[76px] items-center ${active ? 'border-primary bg-primary/10' : 'border-border bg-surface'}`}
+                  >
+                    <Text className={`text-xs font-bold ${active ? 'text-primary' : 'text-text'}`}>
+                      {col.title}
+                    </Text>
+                    <Text className="text-[10px] text-muted">{stats.poCount} POs</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable
+              onPress={() => {
+                const next = orderedColumnMetas[Math.min(orderedColumnMetas.length - 1, mobileStageIndex + 1)];
+                if (next) setMobileStage(next.column);
+              }}
+              disabled={mobileStageIndex >= orderedColumnMetas.length - 1}
+              accessibilityLabel="Next mailroom stage"
+              className={`w-9 h-11 rounded-xl items-center justify-center ${mobileStageIndex >= orderedColumnMetas.length - 1 ? 'opacity-30' : 'bg-surface'}`}
+            >
+              <Ionicons name="chevron-forward" size={19} color="#475569" />
+            </Pressable>
+          </View>
+        </View>
       ) : null}
       </View>
-      <View className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}>
+      <View
+        {...(isPhone && boardFlow !== 'free' ? mobileStagePan.panHandlers : {})}
+        className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}
+      >
       {useWebDnD ? (
         <WebDnD
           board={columns}
