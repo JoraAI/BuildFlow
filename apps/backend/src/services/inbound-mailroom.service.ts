@@ -1001,13 +1001,45 @@ export async function confirmMailroomDispatch(
   if (selected.length === 0) throw ApiError.badRequest('Select at least one line');
 
   const lineIds = selected.map((m) => m.salesOrderLineId);
+  if (new Set(lineIds).size !== lineIds.length) {
+    throw ApiError.badRequest('A sales order line can only be selected once per dispatch');
+  }
+  if (selected.some((m) => !Number.isFinite(m.quantity) || m.quantity <= 0)) {
+    throw ApiError.badRequest('Every dispatched quantity must be a positive number');
+  }
+
   const lines = await prisma.salesOrderLine.findMany({
     where: { id: { in: lineIds }, salesOrderId: doc.salesOrderId },
-    select: { id: true, mailroomLane: true },
+    select: { id: true, mailroomLane: true, quantity: true, deliveredQty: true },
   });
   if (lines.length !== lineIds.length) throw ApiError.badRequest('Invalid line selection');
   if (lines.some((l) => l.mailroomLane !== 'PACKAGING' && l.mailroomLane !== 'PARTIAL_DISPATCHED')) {
     throw ApiError.badRequest('Only lines in Packing or Partial Dispatched can be confirmed');
+  }
+
+  // Preflight all quantities and partial-dispatch requirements before creating or
+  // dispatching a delivery run (which posts stock-out and challan records).
+  const selectedById = new Map(selected.map((m) => [m.salesOrderLineId, m.quantity]));
+  const partialLineIds = lines
+    .filter((line) => {
+      const outstanding =
+        Number(line.quantity) - Number(line.deliveredQty) - (selectedById.get(line.id) ?? 0);
+      if (outstanding < -0.0001) {
+        throw ApiError.badRequest('Dispatched quantity exceeds the outstanding PO quantity');
+      }
+      return outstanding > 0.0001;
+    })
+    .map((line) => line.id);
+  const reasons = input.partialReasons ?? [];
+  const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
+  if (new Set(reasonIds).size !== reasonIds.length) {
+    throw ApiError.badRequest('A partial-dispatch reason can only be supplied once per line');
+  }
+  if (partialLineIds.some((id) => !reasonIds.includes(id))) {
+    throw ApiError.badRequest('Outstanding items require a partial-dispatch reason');
+  }
+  if (reasons.some((reason) => !partialLineIds.includes(reason.salesOrderLineId))) {
+    throw ApiError.badRequest('Partial-dispatch reasons must match lines with outstanding quantities');
   }
 
   const run = await runVehicleDispatch(companyId, userId, role, {
@@ -1023,24 +1055,11 @@ export async function confirmMailroomDispatch(
   });
 
   const dispatchedAt = new Date();
-  const afterLines = await prisma.salesOrderLine.findMany({
-    where: { id: { in: lineIds } },
-    select: { id: true, quantity: true, deliveredQty: true },
-  });
-  const fullyShippedLineIds: string[] = [];
-  const partialLineIds: string[] = [];
-  for (const l of afterLines) {
-    const rem = Number(l.quantity) - Number(l.deliveredQty);
-    if (rem <= 0.0001) fullyShippedLineIds.push(l.id);
-    else partialLineIds.push(l.id);
-  }
+  const fullyShippedLineIds = lines
+    .filter((line) => !partialLineIds.includes(line.id))
+    .map((line) => line.id);
 
   if (partialLineIds.length > 0) {
-    const reasons = input.partialReasons ?? [];
-    const covered = new Set(reasons.map((r) => r.salesOrderLineId));
-    if (partialLineIds.some((id) => !covered.has(id))) {
-      throw ApiError.badRequest('Outstanding items require a partial-dispatch reason');
-    }
     await applyPartialHoldsForLines(companyId, userId, reasons);
   }
 
