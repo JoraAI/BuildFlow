@@ -440,22 +440,6 @@ export function MailroomBoardFilterBar({
           />
         </View>
         <View className={compactCell}>
-          <Select
-            compact
-            clearable
-            value={value.stage === 'all' ? undefined : value.stage}
-            options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
-            placeholder="Stage"
-            title="Stage"
-            onChange={(stage) =>
-              onChange({
-                ...value,
-                stage: (stage ?? 'all') as MailroomBoardFilterState['stage'],
-              })
-            }
-          />
-        </View>
-        <View className={compactCell}>
           <MultiSelect
             compact
             values={value.customers}
