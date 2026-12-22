@@ -28,8 +28,9 @@ export default function ProductAliasesScreen() {
   const enterpriseIm = isEnterpriseImSurface();
   const [tab, setTab] = useState<Tab>('overview');
   const [q, setQ] = useState('');
+  const [aliasPage, setAliasPage] = useState(1);
   const dashboard = useProductAliasDashboard(30);
-  const list = useProductAliasList({ q: q.trim() || undefined, page: 1, pageSize: 40 });
+  const list = useProductAliasList({ q: q.trim() || undefined, page: aliasPage, pageSize: 40 });
   const learning = useProductAliasLearning(1);
 
   if (!enterpriseIm) {
@@ -86,7 +87,7 @@ export default function ProductAliasesScreen() {
         <>
           <TextInput
             value={q}
-            onChangeText={setQ}
+            onChangeText={(value) => { setQ(value); setAliasPage(1); }}
             placeholder="Search description or SKU…"
             className="border border-border rounded-xl px-3 py-2 mb-3 bg-card text-text"
           />
@@ -109,6 +110,21 @@ export default function ProductAliasesScreen() {
           ) : (
             <EmptyState title="No aliases yet — mappings appear after PO review" />
           )}
+          {list.data ? (
+            <View className="flex-row items-center justify-between mt-3">
+              <Text className="text-xs text-muted">
+                {list.data.total === 0 ? '0 aliases' : `Showing ${(aliasPage - 1) * 40 + 1}–${Math.min(aliasPage * 40, list.data.total)} of ${list.data.total}`}
+              </Text>
+              <View className="flex-row gap-2">
+                <Pressable disabled={aliasPage <= 1} onPress={() => setAliasPage((page) => Math.max(1, page - 1))} className={`px-3 py-2 rounded-lg border border-border ${aliasPage <= 1 ? 'opacity-40' : ''}`}>
+                  <Text className="text-xs text-text">Previous</Text>
+                </Pressable>
+                <Pressable disabled={aliasPage * 40 >= list.data.total} onPress={() => setAliasPage((page) => page + 1)} className={`px-3 py-2 rounded-lg border border-border ${aliasPage * 40 >= list.data.total ? 'opacity-40' : ''}`}>
+                  <Text className="text-xs text-text">Next</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
         </>
       ) : null}
 
