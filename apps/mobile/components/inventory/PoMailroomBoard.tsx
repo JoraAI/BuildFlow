@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
@@ -121,6 +121,8 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
 export function PoMailroomBoard() {
   const router = useRouter();
   const { isPhone, isDesktop, width: viewportWidth } = useViewport();
+  const phoneSectionWidth = viewportWidth * 0.9;
+  const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
     ...DEFAULT_MAILROOM_BOARD_FILTERS,
     stage: isPhone ? 'po' : 'all',
@@ -679,9 +681,10 @@ export function PoMailroomBoard() {
           boardFlow === 'vertical' ? 'w-full' : ''
         }`}
         style={{
-          width: boardFlow === 'vertical' ? '100%' : widthPx,
-          minWidth: boardFlow === 'vertical' ? undefined : 260,
-          maxWidth: '100%',
+          width: isPhone ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: isPhone || boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: isPhone ? phoneSectionWidth : '100%',
+          minHeight: isPhone ? phoneSectionMinHeight : undefined,
           flexShrink: 0,
         }}
       >
@@ -706,7 +709,7 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow) }}
+          style={{ maxHeight: isPhone ? Math.max(360, phoneSectionMinHeight - 100) : mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow), flexGrow: isPhone ? 1 : 0 }}
         >
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
@@ -777,9 +780,10 @@ export function PoMailroomBoard() {
           boardFlow === 'vertical' ? 'w-full' : ''
         }`}
         style={{
-          width: boardFlow === 'vertical' ? '100%' : widthPx,
-          minWidth: boardFlow === 'vertical' ? undefined : 260,
-          maxWidth: '100%',
+          width: isPhone ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: isPhone || boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: isPhone ? phoneSectionWidth : '100%',
+          minHeight: isPhone ? phoneSectionMinHeight : undefined,
           flexShrink: 0,
         }}
       >
@@ -804,7 +808,7 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow) }}
+          style={{ maxHeight: isPhone ? Math.max(360, phoneSectionMinHeight - 100) : mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow), flexGrow: isPhone ? 1 : 0 }}
         >
           {cards.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
@@ -1071,7 +1075,7 @@ export function PoMailroomBoard() {
                   <Animated.View
                     key={target}
                     className="flex-1 max-w-[176px] items-center"
-                    style={{ transform: [{ translateY: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [5, -2] }) }, { scale: active ? 1.06 : targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.02] }) }] }}
+                    style={{ opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }}
                   >
                     <View
                       ref={(node) => {
@@ -1087,7 +1091,7 @@ export function PoMailroomBoard() {
                       <Text className="mt-1.5 text-[12px] font-bold text-slate-900">{label}</Text>
                       <Text className="text-[9px] text-slate-500 text-center" numberOfLines={1}>{active ? 'Release to move' : hint}</Text>
                     </View>
-                    <Animated.View className="absolute -inset-1 rounded-[20px] border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.05, active ? 0.5 : 0.24] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.06] }) }] }} />
+                    <Animated.View className="absolute -inset-1 rounded-[20px] border-2" style={{ borderColor: active ? tone : '#94a3b8', opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.28, active ? 0.72 : 0.42] }) }} />
                   </Animated.View>
                 );
               })}
