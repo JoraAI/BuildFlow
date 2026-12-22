@@ -24,6 +24,7 @@ import {
   confirmMailroomDispatch as confirmMailroomDispatchService,
   directVehicleDispatch as directVehicleDispatchService,
   getMailroomBoard,
+  exportMailroomBoardCsv,
   patchMailroomPartialReason as patchMailroomPartialReasonService,
   getMailroomPoDetail,
   patchMailroomLane as patchMailroomLaneService,
@@ -204,6 +205,18 @@ export async function mailroomBoard(req: Request, res: Response, next: NextFunct
   try {
     const { companyId, id: userId, role } = req.user!;
     ok(res, await getMailroomBoard(companyId, userId, role, req.query as never));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportMailroomBoard(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const csv = await exportMailroomBoardCsv(companyId, userId, role, req.query as never);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="po-mailroom.csv"');
+    res.status(200).send(csv);
   } catch (err) {
     next(err);
   }
