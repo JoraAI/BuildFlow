@@ -334,42 +334,73 @@ export async function patchProductAlias(
   id: string,
   body: ProductAliasPatchBody,
 ) {
-  const existing = await prisma.inboundCatalogAlias.findFirst({ where: { id, companyId } });
-  if (!existing) throw ApiError.notFound('Alias not found');
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.inboundCatalogAlias.findFirst({ where: { id, companyId } });
+    if (!existing) throw ApiError.notFound('Alias not found');
 
-  const prevResourceId = existing.resourceId;
-  if (body.resourceId) {
-    const resource = await prisma.resource.findFirst({
-      where: { id: body.resourceId, companyId, isDeleted: false },
-      select: { id: true },
+    if (body.resourceId) {
+      const resource = await tx.resource.findFirst({
+        where: { id: body.resourceId, companyId, isDeleted: false },
+        select: { id: true },
+      });
+      if (!resource) throw ApiError.badRequest('Invalid master SKU for this company');
+    }
+
+    const nextDescription = body.displayDescription?.trim();
+    const nextKey = nextDescription ? normalizeKey(nextDescription) : existing.normalizedKey;
+    if (nextDescription && !nextKey) {
+      throw ApiError.badRequest('Alias description must contain searchable letters or numbers');
+    }
+    if (nextKey !== existing.normalizedKey) {
+      const collision = await tx.inboundCatalogAlias.findFirst({
+        where: {
+          companyId,
+          customerScopeKey: existing.customerScopeKey,
+          normalizedKey: nextKey,
+          id: { not: id },
+        },
+        select: { id: true },
+      });
+      if (collision) {
+        throw ApiError.conflict('Another alias already uses this description in the same scope');
+      }
+    }
+
+    const nextResourceId = body.resourceId ?? existing.resourceId;
+    const row = await tx.inboundCatalogAlias.update({
+      where: { id },
+      data: {
+        ...(body.resourceId ? { resourceId: body.resourceId } : {}),
+        ...(body.status ? { status: body.status } : {}),
+        ...(nextDescription
+          ? {
+              displayDescription: nextDescription,
+              normalizedKey: nextKey,
+              specSnapshot: parseProductSpecs(nextDescription) as Prisma.InputJsonValue,
+            }
+          : {}),
+        updatedByUserId: userId,
+      },
+      include: aliasInclude,
     });
-    if (!resource) throw ApiError.badRequest('Invalid master SKU for this company');
-  }
-  const data: Prisma.InboundCatalogAliasUpdateInput = { updatedByUserId: userId };
-  if (body.resourceId) data.resource = { connect: { id: body.resourceId } };
-  if (body.status) data.status = body.status;
-  if (body.displayDescription) {
-    data.displayDescription = body.displayDescription;
-    data.normalizedKey = normalizeKey(body.displayDescription);
-    data.specSnapshot = parseProductSpecs(body.displayDescription) as Prisma.InputJsonValue;
-  }
 
-  const row = await prisma.inboundCatalogAlias.update({
-    where: { id },
-    data,
-    include: aliasInclude,
+    if (body.resourceId && body.resourceId !== existing.resourceId) {
+      await tx.inboundCatalogAliasEvent.create({
+        data: {
+          id: randomUUID(),
+          companyId,
+          aliasId: id,
+          eventType: 'CORRECTED',
+          payload: {
+            previousResourceId: existing.resourceId,
+            newResourceId: nextResourceId,
+          } as Prisma.InputJsonValue,
+          actorUserId: userId,
+        },
+      });
+    }
+    return row;
   });
-
-  if (body.resourceId && body.resourceId !== prevResourceId) {
-    await writeEvent(
-      companyId,
-      id,
-      'CORRECTED',
-      { previousResourceId: prevResourceId, newResourceId: body.resourceId },
-      userId,
-    );
-  }
-  return row;
 }
 
 export async function approveCompanyAlias(companyId: string, userId: string, id: string) {
