@@ -42,7 +42,7 @@ export const MAILROOM_COLUMNS: Array<{
     droppableId: 'mailroom-col-packing',
     laneApi: 'PACKAGING',
     title: 'Packing',
-    subtitle: 'Items being prepared for dispatch',
+    subtitle: 'Ready to pack and ship (no outstanding partial balance)',
     borderClass: 'border-violet-500/50',
     headerClass: 'bg-violet-500/10',
     accentClass: 'text-violet-700',

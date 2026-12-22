@@ -206,15 +206,21 @@ export function mailroomLineInBoardColumn(
   column: MailroomLane,
   line: { mailroomLane: MailroomLane; deliveredQty: { toString(): string } | number },
   remainingQty: number,
+  opts?: { hasActivePartialHold?: boolean },
 ): boolean {
   const delivered = Number(line.deliveredQty);
+  const partialOutstanding =
+    opts?.hasActivePartialHold === true || line.mailroomLane === 'PARTIAL_DISPATCHED';
   switch (column) {
     case 'OPEN':
       return line.mailroomLane === 'OPEN' && remainingQty > 0;
     case 'PACKAGING':
-      return line.mailroomLane === 'PACKAGING' && remainingQty > 0;
+      // Balance after partial dispatch stays on Partial Dispatched until clerk drags back to Packing.
+      return (
+        line.mailroomLane === 'PACKAGING' && remainingQty > 0 && !partialOutstanding
+      );
     case 'PARTIAL_DISPATCHED':
-      return line.mailroomLane === 'PARTIAL_DISPATCHED' && remainingQty > 0;
+      return remainingQty > 0 && partialOutstanding;
     case 'DISPATCHED':
       // Partial ships: same line can appear here (shipped qty) and in PARTIAL_DISPATCHED (balance).
       return delivered > 0;
@@ -244,7 +250,8 @@ function buildCardsForLane(
     for (const sol of so.lines) {
       const open = openByLineId.get(sol.id);
       const remainingQty = open?.remainingQty ?? 0;
-      if (!mailroomLineInBoardColumn(lane, sol, remainingQty)) continue;
+      const hasActivePartialHold = holdByLineId.has(sol.id);
+      if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) continue;
 
       const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
       const boardLine: BoardLine = {

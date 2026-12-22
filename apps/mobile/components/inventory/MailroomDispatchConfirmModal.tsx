@@ -188,12 +188,19 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
       }
       try {
         const partialReasons = selected
-          .filter((r) => Number(r.quantity) < r.maxQty - 0.0001)
-          .map((r) => ({
-            salesOrderLineId: r.salesOrderLineId,
-            reasonCategory: 'STOCK_UNAVAILABLE' as const,
-            explanation: `Balance ${r.maxQty - Number(r.quantity)} ${preset?.card.lines.find((l) => l.salesOrderLineId === r.salesOrderLineId)?.unit ?? ''} outstanding after dispatch`,
-          }));
+          .map((r) => {
+            const shipQty = Number(r.quantity);
+            const line = preset?.card.lines.find((l) => l.salesOrderLineId === r.salesOrderLineId);
+            const remBefore = line?.remainingQty ?? r.maxQty;
+            const remAfter = remBefore - shipQty;
+            if (remAfter <= 0.0001) return null;
+            return {
+              salesOrderLineId: r.salesOrderLineId,
+              reasonCategory: 'STOCK_UNAVAILABLE' as const,
+              explanation: `Balance ${remAfter} ${line?.unit ?? ''} outstanding after dispatch`,
+            };
+          })
+          .filter((row): row is NonNullable<typeof row> => row != null);
 
         await confirm.mutateAsync({
           documentId,

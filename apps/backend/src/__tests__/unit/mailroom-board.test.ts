@@ -196,6 +196,21 @@ describe('mailroom board SLA buckets', () => {
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', done, 0)).toBe(false);
   });
 
+  it('keeps partial outstanding off Packing until returned from Partial Dispatched', () => {
+    const stuckPacking = { mailroomLane: 'PACKAGING' as const, deliveredQty: 2 };
+    expect(
+      mailroomLineInBoardColumn('PACKAGING', stuckPacking, 8, { hasActivePartialHold: true }),
+    ).toBe(false);
+    expect(
+      mailroomLineInBoardColumn('PARTIAL_DISPATCHED', stuckPacking, 8, {
+        hasActivePartialHold: true,
+      }),
+    ).toBe(true);
+    const backInPacking = { mailroomLane: 'PACKAGING' as const, deliveredQty: 2 };
+    expect(mailroomLineInBoardColumn('PACKAGING', backInPacking, 8)).toBe(true);
+    expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', backInPacking, 8)).toBe(false);
+  });
+
   it('auto-packaging idle threshold uses default ship-by window', () => {
     const received = parseDateOnlyToDate('2026-12-15');
     const cutoffForToday = parseDateOnlyToDate(addCalendarDays(today, -3));
