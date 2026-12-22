@@ -333,6 +333,45 @@ export function PoMailroomDragGrip({
     const className = `px-2 justify-center border-r border-border/60 bg-surface/60 cursor-grab active:cursor-grabbing select-none ${
       compact ? 'py-2' : 'min-h-[72px]'
     }`;
+    if (onDragStart && onDragMove && onDragEnd) {
+      return (
+        <div
+          className={className}
+          style={{ touchAction: 'none', userSelect: 'none' }}
+          aria-label={label}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            (event.currentTarget as HTMLDivElement).setPointerCapture(event.pointerId);
+            dragging.current = false;
+            const x = event.clientX;
+            const y = event.clientY;
+            holdTimer.current = setTimeout(() => {
+              dragging.current = true;
+              onDragStart(x, y);
+            }, 320);
+          }}
+          onPointerMove={(event) => {
+            if (dragging.current) onDragMove(event.clientX, event.clientY);
+          }}
+          onPointerUp={(event) => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+            holdTimer.current = null;
+            if (dragging.current) onDragEnd(event.clientX, event.clientY, true);
+            else onLongPress?.();
+            dragging.current = false;
+          }}
+          onPointerCancel={(event) => {
+            if (holdTimer.current) clearTimeout(holdTimer.current);
+            holdTimer.current = null;
+            if (dragging.current) onDragEnd(event.clientX, event.clientY, false);
+            dragging.current = false;
+          }}
+        >
+          {icon}
+        </div>
+      );
+    }
     if (dragHandleProps) {
       return (
         <div {...dragHandleProps} className={className} style={{ touchAction: 'none' }} aria-label={label}>
