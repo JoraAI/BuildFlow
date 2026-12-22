@@ -1045,7 +1045,11 @@ export function PoMailroomBoard() {
       ) : null}
 
       {isPhone && mobileIncomingDrag ? (
-        <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 z-50 h-[190px] bg-slate-950/10 items-center justify-end pb-7">
+        <View
+          pointerEvents="none"
+          className="absolute left-0 right-0 z-50 h-[190px] bg-slate-950/10 items-center justify-end pb-7"
+          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 150, zIndex: 9999 } as object) : { bottom: 0 }}
+        >
           <View ref={(node) => { mobileIncomingTargetRef.current = node; }} className="w-[76px] h-[76px] rounded-full border-2 border-sky-500 bg-white items-center justify-center" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 14, elevation: 9 }}>
             <View className="absolute w-[66px] h-[66px] rounded-full border border-sky-400 opacity-40" />
             <Ionicons name="clipboard-outline" size={31} color="#0284c7" />
@@ -1054,7 +1058,11 @@ export function PoMailroomBoard() {
       ) : null}
 
       {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
-        <View pointerEvents="none" className="absolute left-0 right-0 bottom-0 z-50" style={{ height: 190 }}>
+        <View
+          pointerEvents="none"
+          className="absolute left-0 right-0 z-50"
+          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 150, zIndex: 9999 } as object) : { bottom: 0, height: 190 }}
+        >
           <View className="absolute inset-0 bg-slate-950/10" />
           <View className="flex-1 flex-row items-end justify-center gap-3 px-4 pb-5">
             {mobileDropTargets.map((target) => {
