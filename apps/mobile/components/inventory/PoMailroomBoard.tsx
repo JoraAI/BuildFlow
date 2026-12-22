@@ -564,7 +564,7 @@ export function PoMailroomBoard() {
           .PoMailroomBoardWebDnD
       : null;
 
-  const useWebDnD = Platform.OS === 'web' && WebDnD;
+  const useWebDnD = Platform.OS === 'web' && WebDnD && !isPhone;
   const dndLayout: 'row' | 'column' | 'single' =
     isPhone && boardFlow !== 'free'
       ? 'single'
