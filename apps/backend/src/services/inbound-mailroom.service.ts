@@ -967,7 +967,7 @@ async function runVehicleDispatch(
     transportMode?: 'OWN' | 'THIRD_PARTY';
     transporterName?: string | null;
     lines: Array<{ salesOrderLineId: string; quantity: number }>;
-    onDispatchTransaction?: (tx: Prisma.TransactionClient) => Promise<void>;
+    onDispatchTransaction?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
   },
 ) {
   const fleet = await assertFleetVehicleForCompany(companyId, opts.fleetVehicleId);
@@ -1094,7 +1094,7 @@ export async function confirmMailroomDispatch(
       salesOrderLineId: m.salesOrderLineId,
       quantity: m.quantity,
     })),
-    onDispatchTransaction: async (tx) => {
+    onDispatchTransaction: async (tx, runId) => {
       const updated = await tx.salesOrderLine.updateMany({
         where: {
           id: { in: lineIds },
@@ -1124,6 +1124,7 @@ export async function confirmMailroomDispatch(
         data: {
           status: 'APPLIED',
           fleetVehicleId: input.fleetVehicleId,
+          deliveryRunId: runId,
           dispatchedAt,
           matchJson: {
             ...(doc.matchJson as object),
