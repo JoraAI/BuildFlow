@@ -558,54 +558,66 @@ export async function patchMailroomLane(
     throw ApiError.badRequest('Use dispatch proof to move lines to Dispatched');
   }
 
+  const ids = [...new Set(input.salesOrderLineIds)];
+  if (ids.length !== input.salesOrderLineIds.length) {
+    throw ApiError.badRequest('A sales order line can only be moved once');
+  }
   const lines = await prisma.salesOrderLine.findMany({
-    where: { id: { in: input.salesOrderLineIds }, salesOrder: { companyId } },
+    where: { id: { in: ids }, salesOrder: { companyId } },
     select: { id: true, mailroomLane: true, quantity: true, deliveredQty: true },
   });
-  if (lines.length !== input.salesOrderLineIds.length) {
+  if (lines.length !== ids.length) {
     throw ApiError.badRequest('One or more lines were not found');
   }
 
   const fromLane = lines[0]!.mailroomLane;
-  if (lines.some((l) => l.mailroomLane !== fromLane)) {
+  if (lines.some((line) => line.mailroomLane !== fromLane)) {
     throw ApiError.badRequest('Selected lines must share the same stage');
   }
-  for (const l of lines) {
-    assertMailroomLaneTransition(l.mailroomLane, input.lane);
+  for (const line of lines) assertMailroomLaneTransition(line.mailroomLane, input.lane);
+
+  // Validate the return-to-Packing operation before clearing any hold. A failed
+  // validation must leave the line in Partial Dispatched with its active reason.
+  if (input.lane === 'PACKAGING' && fromLane === 'PARTIAL_DISPATCHED') {
+    const openLines = await listOpenShipments(companyId, userId, role);
+    const openById = new Map(openLines.map((line) => [line.salesOrderLineId, line]));
+    for (const line of lines) {
+      const remaining =
+        openById.get(line.id)?.remainingQty ??
+        Number(line.quantity) - Number(line.deliveredQty);
+      if (remaining <= 0.0001) {
+        throw ApiError.badRequest('Nothing outstanding — dispatch remaining qty instead');
+      }
+    }
+    const now = new Date();
+    await prisma.$transaction(async (tx) => {
+      await tx.salesOrderLine.updateMany({
+        where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: 'PARTIAL_DISPATCHED' },
+        data: { mailroomLane: 'PACKAGING' },
+      });
+      await tx.salesOrderLinePartialHold.updateMany({
+        where: { companyId, salesOrderLineId: { in: ids }, active: true },
+        data: { active: false, clearedAt: now },
+      });
+    });
+    return { updated: ids.length, lane: input.lane };
   }
 
   if (input.lane === 'PARTIAL_DISPATCHED') {
     const reasons = input.partialReasons ?? [];
-    if (reasons.length !== input.salesOrderLineIds.length) {
-      throw ApiError.badRequest('Provide a reason for each line moved to Partial Dispatched');
-    }
-    const reasonIds = new Set(reasons.map((r) => r.salesOrderLineId));
-    if (input.salesOrderLineIds.some((id) => !reasonIds.has(id))) {
-      throw ApiError.badRequest('Partial reason required for every selected line');
+    const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
+    if (reasonIds.length !== ids.length || new Set(reasonIds).size !== ids.length ||
+        ids.some((id) => !reasonIds.includes(id))) {
+      throw ApiError.badRequest('Provide exactly one partial-dispatch reason for each selected line');
     }
     await applyPartialHoldsForLines(companyId, userId, reasons);
   }
 
-  if (input.lane === 'PACKAGING' && fromLane === 'PARTIAL_DISPATCHED') {
-    await clearActivePartialHolds(companyId, input.salesOrderLineIds);
-  }
-
-  if (input.lane === 'PACKAGING' && fromLane === 'PARTIAL_DISPATCHED') {
-    const openLines = await listOpenShipments(companyId, userId, role);
-    const openById = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
-    for (const l of lines) {
-      const rem = openById.get(l.id)?.remainingQty ?? Number(l.quantity) - Number(l.deliveredQty);
-      if (rem <= 0.0001) {
-        throw ApiError.badRequest('Nothing outstanding — dispatch remaining qty instead');
-      }
-    }
-  }
-
   await prisma.salesOrderLine.updateMany({
-    where: { id: { in: input.salesOrderLineIds }, salesOrder: { companyId } },
+    where: { id: { in: ids }, salesOrder: { companyId } },
     data: { mailroomLane: input.lane },
   });
-  return { updated: input.salesOrderLineIds.length, lane: input.lane };
+  return { updated: ids.length, lane: input.lane };
 }
 
 export async function patchMailroomPartialReason(
