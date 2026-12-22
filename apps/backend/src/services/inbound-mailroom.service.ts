@@ -565,7 +565,17 @@ export async function patchMailroomLane(
   }
   const lines = await prisma.salesOrderLine.findMany({
     where: { id: { in: ids }, salesOrder: { companyId } },
-    select: { id: true, mailroomLane: true, quantity: true, deliveredQty: true },
+    select: {
+      id: true,
+      mailroomLane: true,
+      quantity: true,
+      deliveredQty: true,
+      resourceId: true,
+      itemName: true,
+      rate: true,
+      salesOrderId: true,
+      salesOrder: { select: { customerId: true } },
+    },
   });
   if (lines.length !== ids.length) {
     throw ApiError.badRequest('One or more lines were not found');
@@ -576,6 +586,55 @@ export async function patchMailroomLane(
     throw ApiError.badRequest('Selected lines must share the same stage');
   }
   for (const line of lines) assertMailroomLaneTransition(line.mailroomLane, input.lane);
+
+  // OPEN is the "To Be Dispatched" stage. Before moving into Packing,
+  // compare every PO line's captured rate with the company's current master
+  // catalogue price (customer price list takes precedence when configured).
+  if (fromLane === 'OPEN' && input.lane === 'PACKAGING') {
+    const resourceIds = [...new Set(lines.map((line) => line.resourceId))];
+    const customerIds = [...new Set(lines.map((line) => line.salesOrder.customerId).filter((id): id is string => Boolean(id)))];
+    const [resources, customerPrices] = await Promise.all([
+      prisma.resource.findMany({
+        where: { id: { in: resourceIds }, companyId, isDeleted: false },
+        select: { id: true, name: true, rate: true },
+      }),
+      customerIds.length
+        ? prisma.customerPrice.findMany({
+            where: { companyId, customerId: { in: customerIds }, resourceId: { in: resourceIds } },
+            select: { customerId: true, resourceId: true, rate: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const resourceById = new Map(resources.map((resource) => [resource.id, resource]));
+    const priceByCustomerAndResource = new Map(
+      customerPrices.map((price) => [`${price.customerId}:${price.resourceId}`, Number(price.rate)]),
+    );
+    const mismatches: string[] = [];
+    for (const line of lines) {
+      const resource = resourceById.get(line.resourceId);
+      if (!resource) {
+        mismatches.push(`${line.itemName}: linked catalogue item is unavailable`);
+        continue;
+      }
+      const customerId = line.salesOrder.customerId;
+      const masterRate = customerId
+        ? priceByCustomerAndResource.get(`${customerId}:${line.resourceId}`) ?? Number(resource.rate)
+        : Number(resource.rate);
+      if (!(masterRate > 0)) {
+        mismatches.push(`${line.itemName}: set a valid master catalogue price first`);
+        continue;
+      }
+      const poRate = Number(line.rate);
+      if (Math.abs(poRate - masterRate) > 0.01) {
+        mismatches.push(`${line.itemName}: PO ₹${poRate.toFixed(2)} vs catalogue ₹${masterRate.toFixed(2)}`);
+      }
+    }
+    if (mismatches.length) {
+      throw ApiError.conflict(
+        `PO price validation failed. Update the master price or review the PO price before Packing: ${mismatches.slice(0, 5).join('; ')}`,
+      );
+    }
+  }
 
   // Validate the return-to-Packing operation before clearing any hold. A failed
   // validation must leave the line in Partial Dispatched with its active reason.
