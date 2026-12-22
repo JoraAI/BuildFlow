@@ -144,6 +144,7 @@ export function MailroomBoardFilterBar({
   onResetLayout,
   boardFlow,
   onBoardFlowChange,
+  showLayoutToggle = true,
 }: {
   value: MailroomBoardFilterState;
   onChange: (next: MailroomBoardFilterState) => void;
@@ -153,6 +154,7 @@ export function MailroomBoardFilterBar({
   onResetLayout?: () => void;
   boardFlow?: MailroomBoardFlow;
   onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
+  showLayoutToggle?: boolean;
 }) {
   const { isPhone, isDesktop } = useViewport();
   const compactToolbar = !isDesktop;
@@ -281,7 +283,7 @@ export function MailroomBoardFilterBar({
             />
           </View>
           {filtersToggle}
-          {layoutToggle}
+          {showLayoutToggle ? layoutToggle : null}
           {onResetLayout ? (
             <Pressable
               onPress={onResetLayout}
