@@ -2,6 +2,7 @@
  * Multi-customer / multi-vehicle delivery runs (enterprise IM).
  */
 import { randomUUID } from 'crypto';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
@@ -430,7 +431,11 @@ export async function dispatchDeliveryRun(
   userId: string,
   role: string,
   id: string,
-  opts?: { locationId?: string; dispatchedAt?: Date },
+  opts?: {
+    locationId?: string;
+    dispatchedAt?: Date;
+    onDispatchTransaction?: (tx: Prisma.TransactionClient) => Promise<void>;
+  },
 ) {
   const projectId = await resolveProject(companyId, userId, role);
   const run = await prisma.deliveryRun.findFirst({
@@ -556,11 +561,13 @@ export async function dispatchDeliveryRun(
 
     await markSalesOrdersDeliveredIfComplete(tx, soIds);
 
-    return tx.deliveryRun.update({
+    const dispatchedRun = await tx.deliveryRun.update({
       where: { id: run.id },
       data: { status: 'DISPATCHED', dispatchedAt },
       include: runInclude,
     });
+    if (opts?.onDispatchTransaction) await opts.onDispatchTransaction(tx);
+    return dispatchedRun;
   });
 
   try {
