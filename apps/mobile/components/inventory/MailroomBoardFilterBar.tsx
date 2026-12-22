@@ -269,7 +269,7 @@ export function MailroomBoardFilterBar({
           <View style={{ width: isPhone ? 128 : 148 }}>
             <Select
               compact
-              clearable
+              clearable={!isPhone}
               value={value.stage === 'all' ? undefined : value.stage}
               options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
               placeholder="Stage"
