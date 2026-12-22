@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import type { MailroomPartialReasonCategory } from '@prisma/client';
-import type { MailroomLane } from '@prisma/client';
+import type { MailroomLane, Prisma } from '@prisma/client';
 import {
   isMailroomOutstandingDelayed,
   mailroomOutstandingCalendarDays,
@@ -60,6 +60,7 @@ export async function applyPartialHoldsForLines(
   companyId: string,
   userId: string,
   reasons: MailroomLinePartialReasonInput[],
+  tx?: Prisma.TransactionClient,
 ): Promise<void> {
   if (reasons.length === 0) return;
   const ids = reasons.map((reason) => reason.salesOrderLineId);
@@ -67,9 +68,8 @@ export async function applyPartialHoldsForLines(
     throw ApiError.badRequest('A partial-dispatch reason can only be supplied once per line');
   }
 
-  const now = new Date();
-  await prisma.$transaction(async (tx) => {
-    const validLines = await tx.salesOrderLine.findMany({
+  const apply = async (client: Prisma.TransactionClient) => {
+    const validLines = await client.salesOrderLine.findMany({
       where: { id: { in: ids }, salesOrder: { companyId } },
       select: { id: true },
     });
@@ -77,14 +77,14 @@ export async function applyPartialHoldsForLines(
       throw ApiError.badRequest('Invalid line for partial reason');
     }
 
+    const now = new Date();
     for (const reason of reasons) {
-      await tx.salesOrderLinePartialHold.updateMany({
+      await client.salesOrderLinePartialHold.updateMany({
         where: { companyId, salesOrderLineId: reason.salesOrderLineId, active: true },
         data: { active: false, clearedAt: now },
       });
-
       const holdId = randomUUID();
-      await tx.salesOrderLinePartialHold.create({
+      await client.salesOrderLinePartialHold.create({
         data: {
           id: holdId,
           companyId,
@@ -99,8 +99,7 @@ export async function applyPartialHoldsForLines(
           assignedTo: reason.assignedTo ?? null,
         },
       });
-
-      await tx.mailroomPartialReasonAudit.create({
+      await client.mailroomPartialReasonAudit.create({
         data: {
           id: randomUUID(),
           partialHoldId: holdId,
@@ -113,7 +112,10 @@ export async function applyPartialHoldsForLines(
         },
       });
     }
-  });
+  };
+
+  if (tx) await apply(tx);
+  else await prisma.$transaction(apply);
 }
 
 export async function clearActivePartialHolds(
