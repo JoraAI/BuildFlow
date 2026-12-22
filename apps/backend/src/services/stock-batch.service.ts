@@ -190,13 +190,17 @@ export async function allocateBatchOut(
   let remaining = targetQty;
   for (const lot of candidates) {
     if (remaining <= EPS) break;
-    const lotQty = Number(lot.quantity);
-    const take = round3(Math.min(lotQty, remaining));
-    allocations.push({ batchCode: lot.batchCode, quantity: take, expiresAt: lot.expiresAt });
-    await tx.stockBatchBalance.update({
-      where: { id: lot.id },
+    // Use the live row and a conditional decrement so simultaneous dispatches
+    // cannot take the same lot quantity twice. Shortages are still partial.
+    const current = await tx.stockBatchBalance.findUnique({ where: { id: lot.id } });
+    const take = round3(Math.min(Number(current?.quantity ?? 0), remaining));
+    if (take <= EPS) continue;
+    const changed = await tx.stockBatchBalance.updateMany({
+      where: { id: lot.id, quantity: { gte: take } },
       data: { quantity: { decrement: take } },
     });
+    if (changed.count !== 1) continue;
+    allocations.push({ batchCode: lot.batchCode, quantity: take, expiresAt: lot.expiresAt });
     remaining -= take;
   }
   return allocations;
