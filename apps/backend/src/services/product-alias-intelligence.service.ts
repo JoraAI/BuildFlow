@@ -423,64 +423,81 @@ export async function promoteCustomerAliasToCompany(
   userId: string,
   aliasId: string,
 ) {
-  const source = await prisma.inboundCatalogAlias.findFirst({
-    where: { id: aliasId, companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
-  });
-  if (!source) throw ApiError.notFound('Active customer alias not found');
+  return prisma.$transaction(async (tx) => {
+    const source = await tx.inboundCatalogAlias.findFirst({
+      where: { id: aliasId, companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
+    });
+    if (!source) throw ApiError.notFound('Active customer alias not found');
 
-  const existingCompanyAlias = await prisma.inboundCatalogAlias.findUnique({
-    where: {
-      companyId_customerScopeKey_normalizedKey: {
-        companyId,
-        customerScopeKey: 'COMPANY',
-        normalizedKey: source.normalizedKey,
+    const existingCompanyAlias = await tx.inboundCatalogAlias.findUnique({
+      where: {
+        companyId_customerScopeKey_normalizedKey: {
+          companyId,
+          customerScopeKey: 'COMPANY',
+          normalizedKey: source.normalizedKey,
+        },
       },
-    },
-  });
-  if (existingCompanyAlias && existingCompanyAlias.resourceId !== source.resourceId) {
-    throw ApiError.conflict(
-      'A company-wide alias with this description already points to a different catalog item. Review it manually before promotion.',
-    );
-  }
+    });
+    if (existingCompanyAlias && existingCompanyAlias.resourceId !== source.resourceId) {
+      throw ApiError.conflict(
+        'A company-wide alias with this description already points to a different catalog item. Review it manually before promotion.',
+      );
+    }
 
-  const pending = await prisma.inboundCatalogAlias.upsert({
-    where: {
-      companyId_customerScopeKey_normalizedKey: {
+    if (source.skuKey) {
+      const skuOwner = await tx.inboundCatalogAlias.findUnique({
+        where: {
+          companyId_customerScopeKey_skuKey: {
+            companyId,
+            customerScopeKey: 'COMPANY',
+            skuKey: source.skuKey,
+          },
+        },
+      });
+      if (skuOwner && skuOwner.resourceId !== source.resourceId) {
+        throw ApiError.conflict(
+          'This customer SKU is already mapped to a different company-wide catalog item. Resolve the SKU conflict before promotion.',
+        );
+      }
+    }
+
+    const pending = existingCompanyAlias
+      ? await tx.inboundCatalogAlias.update({
+          where: { id: existingCompanyAlias.id },
+          data: { status: 'PENDING_REVIEW', updatedByUserId: userId },
+          include: aliasInclude,
+        })
+      : await tx.inboundCatalogAlias.create({
+          data: {
+            companyId,
+            customerScopeKey: 'COMPANY',
+            scope: 'COMPANY',
+            status: 'PENDING_REVIEW',
+            normalizedKey: source.normalizedKey,
+            skuKey: source.skuKey,
+            displayDescription: source.displayDescription,
+            customerProductCode: source.customerProductCode,
+            resourceId: source.resourceId,
+            specSnapshot: source.specSnapshot ?? undefined,
+            source: 'ADMIN_UI',
+            createdByUserId: userId,
+            updatedByUserId: userId,
+          },
+          include: aliasInclude,
+        });
+
+    await tx.inboundCatalogAliasEvent.create({
+      data: {
+        id: randomUUID(),
         companyId,
-        customerScopeKey: 'COMPANY',
-        normalizedKey: source.normalizedKey,
+        aliasId: pending.id,
+        eventType: 'PROMOTED_COMPANY',
+        payload: { fromCustomerAliasId: aliasId } as Prisma.InputJsonValue,
+        actorUserId: userId,
       },
-    },
-    create: {
-      companyId,
-      customerScopeKey: 'COMPANY',
-      scope: 'COMPANY',
-      status: 'PENDING_REVIEW',
-      normalizedKey: source.normalizedKey,
-      skuKey: source.skuKey,
-      displayDescription: source.displayDescription,
-      customerProductCode: source.customerProductCode,
-      resourceId: source.resourceId,
-      specSnapshot: source.specSnapshot ?? undefined,
-      source: 'ADMIN_UI',
-      createdByUserId: userId,
-      updatedByUserId: userId,
-    },
-    update: {
-      status: 'PENDING_REVIEW',
-      updatedByUserId: userId,
-    },
-    include: aliasInclude,
+    });
+    return pending;
   });
-
-  await writeEvent(
-    companyId,
-    pending.id,
-    'PROMOTED_COMPANY',
-    { fromCustomerAliasId: aliasId },
-    userId,
-  );
-  return pending;
 }
 
 export async function searchProductAliasesForAssistant(
