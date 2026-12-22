@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable, PanResponder } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
@@ -145,7 +145,7 @@ export function PoMailroomBoard() {
     lineIds: string[];
   } | null>(null);
   const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
-  const [nativeMove, setNativeMove] = useState<{
+  const [mobileDrag, setMobileDrag] = useState<{ sourceColumn: MailroomColumnId; card: MailroomPoCard; line: MailroomBoardLine | null; x: number; y: number } | null>(null);\n  const [nativeMove, setNativeMove] = useState<{
     sourceColumn: MailroomColumnId;
     card: MailroomPoCard;
     line: MailroomBoardLine | null;
@@ -499,6 +499,31 @@ export function PoMailroomBoard() {
     [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove],
   );
 
+  const mobileDropTargets = useMemo(() => {
+    if (!mobileDrag) return [] as MailroomColumnId[];
+    const candidates: MailroomColumnId[] =
+      mobileDrag.sourceColumn === 'to_be_dispatched' ? ['packing'] :
+      mobileDrag.sourceColumn === 'packing' ? ['dispatched', 'partial_dispatched'] :
+      mobileDrag.sourceColumn === 'partial_dispatched' ? ['packing'] : [];
+    return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDrag.sourceColumn, target));
+  }, [mobileDrag]);
+
+  const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
+    if (!mobileDrag) return;
+    if (dragged && mobileDropTargets.length > 0 && y >= Dimensions.get('window').height - 245) {
+      const segment = viewportWidth / mobileDropTargets.length;
+      const index = Math.max(0, Math.min(mobileDropTargets.length - 1, Math.floor(x / segment)));
+      const target = mobileDropTargets[index];
+      const lineIds = mobileDrag.line
+        ? [mobileDrag.line.salesOrderLineId]
+        : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
+      setMobileDrag(null);
+      applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
+      return;
+    }
+    setMobileDrag(null);
+  }, [mobileDrag, mobileDropTargets, viewportWidth, applyMailroomMove]);
+
   const openNativeMove = useCallback(
     (sourceColumn: MailroomColumnId, card: MailroomPoCard, line: MailroomBoardLine | null) => {
       if (sourceColumn === 'dispatched' || sourceColumn === 'po') return;
@@ -762,6 +787,9 @@ export function PoMailroomBoard() {
                     <PoMailroomDragGrip
                       label={`Move PO ${poLabelFromCard(card)}`}
                       onLongPress={() => openNativeMove(columnId, card, null)}
+                      onDragStart={(x, y) => setMobileDrag({ sourceColumn: columnId, card, line: null, x, y })}
+                      onDragMove={(x, y) => setMobileDrag((current) => current ? { ...current, x, y } : current)}
+                      onDragEnd={(x, y, dragged) => finishMobileDrag(x, y, dragged)}
                     />
                   ) : undefined
                 }
@@ -1035,6 +1063,29 @@ export function PoMailroomBoard() {
       {isDesktop ? (
         <View className="shrink-0 pt-2 pb-1">
           <DashboardSummary summary={summary} />
+        </View>
+      ) : null}
+
+      {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
+        <View pointerEvents="box-none" className="absolute left-0 right-0 bottom-0 z-50" style={{ height: 190 }}>
+          <View className="absolute inset-0 bg-slate-950/10" />
+          <View className="flex-1 flex-row items-end justify-center gap-3 px-4 pb-5">
+            {mobileDropTargets.map((target) => {
+              const meta = MAILROOM_COLUMNS.find((column) => column.column === target);
+              const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
+              const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
+              const active = mobileDrag.y >= Dimensions.get('window').height - 245;
+              return (
+                <View key={target} className="flex-1 items-center">
+                  <View className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`} style={{ shadowColor: '#0f172a', shadowOpacity: 0.18, shadowRadius: 12, elevation: 8 }}>
+                    <View className="absolute w-[58px] h-[58px] rounded-full border" style={{ borderColor: tone, opacity: 0.35 }} />
+                    <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
+                  </View>
+                  <Text className="text-xs font-bold text-slate-900 mt-2">{meta?.title}</Text>
+                </View>
+              );
+            })}
+          </View>
         </View>
       ) : null}
 
