@@ -43,6 +43,39 @@ export async function downloadReportPdf(apiPath: string, filename: string): Prom
   }
 }
 
+/** Download a filtered PO mailroom section as CSV. */
+export async function downloadMailroomBoardCsv(
+  filters: Record<string, unknown>,
+  stage: string,
+): Promise<void> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries({ ...filters, stage })) {
+    if (value == null || value === '' || value === false) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(key, String(item));
+    } else if (value === true) {
+      params.set(key, 'true');
+    } else {
+      params.set(key, String(value));
+    }
+  }
+  const qs = params.toString();
+  try {
+    toast.info('Preparing PO mailroom CSV…');
+    const uri = await apiDownload(
+      `/inventory/inbound-orders/mailroom-board/export.csv${qs ? `?${qs}` : ''}`,
+      `po-mailroom-${stage}.csv`,
+      'text/csv',
+    );
+    if (uri && (await Sharing.isAvailableAsync())) {
+      await Sharing.shareAsync(uri, { mimeType: 'text/csv', UTI: 'public.comma-separated-values-text' });
+    }
+    toast.success(Platform.OS === 'web' ? 'CSV download started' : 'CSV saved to device');
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Could not download PO mailroom CSV');
+  }
+}
+
 /**
  * Download Tally Prime import XML for a project and share / save it.
  * In the Inventory product this is the only data export - always framed as
