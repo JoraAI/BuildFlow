@@ -1051,36 +1051,47 @@ export function PoMailroomBoard() {
         <View
           pointerEvents="none"
           className="absolute left-0 right-0 z-50"
-          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 150, zIndex: 9999 } as object) : { bottom: 0, height: 190 }}
+          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 174, zIndex: 9999 } as object) : { bottom: 0, height: 210 }}
         >
-          <View className="absolute inset-0 bg-slate-950/10" />
-          <View className="flex-1 flex-row items-end justify-center gap-3 px-4 pb-5">
-            {mobileDropTargets.map((target) => {
-              const meta = MAILROOM_COLUMNS.find((column) => column.column === target);
-              const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
-              const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
-              const bounds = mobileTargetBounds[target];
-              const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
-              return (
-                <Animated.View
-                  key={target}
-                  className="flex-1 items-center"
-                  style={{ transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.13] }) }] }}
-                >
-                  <View
-                    ref={(node) => {
-                      if (node) mobileTargetRefs.current.set(target, node);
-                      else mobileTargetRefs.current.delete(target);
-                    }}
-                    className={`w-[68px] h-[68px] rounded-full border-2 items-center justify-center ${active ? 'bg-white border-primary' : 'bg-white/95 border-white'}`}
-                    style={{ shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 14, elevation: 10 }}
+          <View className="absolute inset-0 bg-slate-950/15" />
+          <View className="flex-1 items-center justify-end pb-5 px-4">
+            <View className="mb-3 rounded-full bg-slate-900 px-4 py-2 flex-row items-center gap-2" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 8, elevation: 8 }}>
+              <Ionicons name="move" size={14} color="#ffffff" />
+              <Text className="text-[11px] font-semibold text-white">Drop PO into a destination</Text>
+            </View>
+            <View className="w-full flex-row justify-center gap-3">
+              {mobileDropTargets.map((target) => {
+                const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
+                const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partially dispatched';
+                const hint = target === 'packing' ? 'Return to packing' : target === 'dispatched' ? 'Complete dispatch' : 'Record a shortfall';
+                const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
+                const bounds = mobileTargetBounds[target];
+                const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
+                return (
+                  <Animated.View
+                    key={target}
+                    className="flex-1 max-w-[176px] items-center"
+                    style={{ transform: [{ translateY: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [5, -2] }) }, { scale: active ? 1.06 : targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.98, 1.02] }) }] }}
                   >
-                    <Animated.View className="absolute w-[58px] h-[58px] rounded-full border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.18, 0.72] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.18] }) }] }} />
-                    <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={29} color={tone} />
-                  </View>
-                </Animated.View>
-              );
-            })}
+                    <View
+                      ref={(node) => {
+                        if (node) mobileTargetRefs.current.set(target, node);
+                        else mobileTargetRefs.current.delete(target);
+                      }}
+                      className={`w-full min-h-[92px] rounded-2xl border-2 px-3 py-2 items-center justify-center ${active ? 'bg-white border-emerald-500' : 'bg-white/95 border-white'}`}
+                      style={{ shadowColor: tone, shadowOpacity: active ? 0.32 : 0.16, shadowRadius: active ? 16 : 9, elevation: 12 }}
+                    >
+                      <View className="w-11 h-11 rounded-full items-center justify-center" style={{ backgroundColor: active ? tone : `${tone}18` }}>
+                        <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={25} color={active ? '#ffffff' : tone} />
+                      </View>
+                      <Text className="mt-1.5 text-[12px] font-bold text-slate-900">{label}</Text>
+                      <Text className="text-[9px] text-slate-500 text-center" numberOfLines={1}>{active ? 'Release to move' : hint}</Text>
+                    </View>
+                    <Animated.View className="absolute -inset-1 rounded-[20px] border-2" style={{ borderColor: tone, opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.05, active ? 0.5 : 0.24] }), transform: [{ scale: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.06] }) }] }} />
+                  </Animated.View>
+                );
+              })}
+            </View>
           </View>
         </View>
       ) : null}
