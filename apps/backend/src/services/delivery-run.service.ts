@@ -466,6 +466,16 @@ export async function dispatchDeliveryRun(
   const dispatchedAt = opts?.dispatchedAt ?? new Date();
 
   const updated = await prisma.$transaction(async (tx) => {
+    // Claim this draft inside the same transaction as challans and stock-out.
+    // Concurrent dispatch requests serialize here; only one can transition it.
+    const claimedRun = await tx.deliveryRun.updateMany({
+      where: { id: run.id, companyId, projectId, status: 'DRAFT' },
+      data: { status: 'DISPATCHED', dispatchedAt },
+    });
+    if (claimedRun.count !== 1) {
+      throw ApiError.conflict('This delivery run has already been dispatched. Refresh the run.');
+    }
+
     const location = await getOrCreateProjectStockLocation(companyId, projectId, tx, {
       locationId: opts?.locationId,
     });
