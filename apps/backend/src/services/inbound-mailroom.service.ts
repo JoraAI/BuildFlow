@@ -1046,13 +1046,20 @@ export async function confirmMailroomDispatch(
       return outstanding > 0.0001;
     })
     .map((line) => line.id);
-  const reasons = input.partialReasons ?? [];
+  // A single dispatch-operation reason is the canonical input. Expand it to
+  // affected lines only for the existing per-line hold/audit storage model.
+  const reasons = input.partialReason
+    ? partialLineIds.map((salesOrderLineId) => ({
+        salesOrderLineId,
+        ...input.partialReason!,
+      }))
+    : input.partialReasons ?? [];
   const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
   if (new Set(reasonIds).size !== reasonIds.length) {
     throw ApiError.badRequest('A partial-dispatch reason can only be supplied once per line');
   }
   if (partialLineIds.some((id) => !reasonIds.includes(id))) {
-    throw ApiError.badRequest('Outstanding items require a partial-dispatch reason');
+    throw ApiError.badRequest('Outstanding items require one dispatch-level reason and note');
   }
   if (reasons.some((reason) => !partialLineIds.includes(reason.salesOrderLineId))) {
     throw ApiError.badRequest('Partial-dispatch reasons must match lines with outstanding quantities');
