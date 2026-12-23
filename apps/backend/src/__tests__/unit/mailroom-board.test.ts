@@ -243,6 +243,8 @@ describe('mailroom board SLA buckets', () => {
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', partial, 9)).toBe(true);
     expect(mailroomLineInBoardColumn('DISPATCHED', partial, 9)).toBe(true);
     expect(mailroomLineInBoardColumn('PACKAGING', partial, 9)).toBe(false);
+    const unpackaged = { mailroomLane: 'PACKAGING' as const, deliveredQty: 0 };
+    expect(mailroomLineInBoardColumn('DISPATCHED', unpackaged, 9)).toBe(false);
     const done = { mailroomLane: 'DISPATCHED' as const, deliveredQty: 10 };
     expect(mailroomLineInBoardColumn('DISPATCHED', done, 0)).toBe(true);
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', done, 0)).toBe(false);

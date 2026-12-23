@@ -186,10 +186,9 @@ export function mailroomLineInBoardColumn(
     case 'OPEN':
       return line.mailroomLane === 'OPEN' && remainingQty > 0;
     case 'PACKAGING':
-      // Balance after partial dispatch stays on Partial Dispatched until clerk drags back to Packing.
-      return (
-        line.mailroomLane === 'PACKAGING' && remainingQty > 0 && !partialOutstanding
-      );
+      // Balance after partial dispatch lives on Partial Dispatched — never duplicate the PO in Packing.
+      if (remainingQty <= 0.0001 || partialOutstanding) return false;
+      return line.mailroomLane === 'PACKAGING';
     case 'PARTIAL_DISPATCHED':
       return remainingQty > 0 && partialOutstanding;
     case 'DISPATCHED':
@@ -216,28 +215,13 @@ function buildCardsForLane(
 
     const extract = row.extractJson as { externalPoNumber?: string | null } | null;
 
-    const includeWholePoOnCard = lane === 'DISPATCHED' || lane === 'PARTIAL_DISPATCHED';
-    let cardQualifies = false;
-    for (const sol of so.lines) {
-      const open = openByLineId.get(sol.id);
-      const remainingQty = open?.remainingQty ?? 0;
-      const hasActivePartialHold = holdByLineId.has(sol.id);
-      if (mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
-        cardQualifies = true;
-        break;
-      }
-    }
-    if (!cardQualifies) continue;
-
     const lines: BoardLine[] = [];
+
     for (const sol of so.lines) {
       const open = openByLineId.get(sol.id);
       const remainingQty = open?.remainingQty ?? 0;
       const hasActivePartialHold = holdByLineId.has(sol.id);
-      if (
-        !includeWholePoOnCard &&
-        !mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })
-      ) {
+      if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
         continue;
       }
 
@@ -259,6 +243,13 @@ function buildCardsForLane(
     }
 
     if (lines.length === 0) continue;
+
+    if (lane === 'DISPATCHED') {
+      const shippedOnly = lines.filter((ln) => ln.deliveredQty > 0.0001);
+      if (shippedOnly.length === 0) continue;
+      lines.length = 0;
+      lines.push(...shippedOnly);
+    }
 
     const cardShipBy = lines.reduce((min, ln) => (ln.shipBy < min ? ln.shipBy : min), lines[0]!.shipBy);
     const cardSla = worstSla(lines.map((l) => l.sla));
