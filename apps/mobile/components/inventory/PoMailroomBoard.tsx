@@ -88,8 +88,16 @@ import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingSt
 import { MailroomStageNav } from '@/components/inventory/MailroomStageNav';
 import { MailroomWorkflowFloatingDock } from '@/components/inventory/MailroomWorkflowFloatingDock';
 import { MailroomWorkflowGlassOverlay } from '@/components/inventory/MailroomWorkflowGlassOverlay';
-import { MailroomPoDragPreview, MailroomPoGlassChip } from '@/components/inventory/MailroomPoDragPreview';
-import { deriveDockStationState, mailroomDockStationCopy } from '@/components/inventory/mailroom-dock-ui';
+import {
+  MailroomIncomingDragPreview,
+  MailroomPoDragPreview,
+  MailroomPoGlassChip,
+} from '@/components/inventory/MailroomPoDragPreview';
+import {
+  deriveDockStationState,
+  mailroomDockStationCopy,
+  mailroomIncomingReviewDockCopy,
+} from '@/components/inventory/mailroom-dock-ui';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 import { portalMailroomMobileWorkflow } from '@/components/inventory/mailroom-mobile-workflow-portal';
 
@@ -133,6 +141,8 @@ export function PoMailroomBoard() {
   const { isPhone, isDesktop, width: viewportWidth } = useViewport();
   /** Phone + tablet web: one stage card at a time with chip nav (not desktop DnD grid). */
   const mailroomCompactStages = isPhone || (Platform.OS === 'web' && !isDesktop);
+  /** Frosted overlay, glass chips, hinged bins — all compact mailroom widths (not only <768). */
+  const showMobileWorkflowUi = mailroomCompactStages;
   const phoneSectionWidth = Math.max(280, viewportWidth - 32);
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
@@ -195,6 +205,7 @@ export function PoMailroomBoard() {
   const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
+  const [mobileIncomingDockState, setMobileIncomingDockState] = useState<WorkflowDockState>('hidden');
   const [reviewInboundId, setReviewInboundId] = useState<string | null>(null);
   const [columnReorderId, setColumnReorderId] = useState<MailroomColumnId | null>(null);
   const deleteInbound = useDeleteInboundOrder();
@@ -607,15 +618,44 @@ export function PoMailroomBoard() {
   useEffect(() => {
     if (!mobileIncomingDrag) {
       setMobileIncomingTargetBounds(null);
+      setMobileIncomingDockState('hidden');
       return;
     }
+    setMobileIncomingDockState('entering');
     const frame = requestAnimationFrame(() => {
+      setMobileIncomingDockState((s) => transitionWorkflowDockState(s, 'idle'));
       mobileIncomingTargetRef.current?.measureInWindow((left, top, width, height) => {
         setMobileIncomingTargetBounds({ left, top, right: left + width, bottom: top + height });
       });
     });
     return () => cancelAnimationFrame(frame);
   }, [mobileIncomingDrag]);
+
+  const mobileIncomingDragRow = mobileIncomingDrag
+    ? needsReview.find((r) => r.id === mobileIncomingDrag.id)
+    : undefined;
+
+  const mobileWorkflowOverlayVisible =
+    mobileDrag != null || mobilePoFlight != null || mobileIncomingDrag != null;
+
+  const incomingReviewDockCopy = mailroomIncomingReviewDockCopy();
+  const incomingPointerOverTarget =
+    !!mobileIncomingDrag &&
+    !!mobileIncomingTargetBounds &&
+    mobileIncomingDrag.x >= mobileIncomingTargetBounds.left &&
+    mobileIncomingDrag.x <= mobileIncomingTargetBounds.right &&
+    mobileIncomingDrag.y >= mobileIncomingTargetBounds.top &&
+    mobileIncomingDrag.y <= mobileIncomingTargetBounds.bottom;
+  const incomingDockVisual = deriveDockStationState(mobileIncomingDockState, incomingPointerOverTarget);
+
+  const measureIncomingReviewDock = useCallback(
+    (bounds: { left: number; top: number; right: number; bottom: number }) => {
+      setMobileIncomingTargetBounds(bounds);
+    },
+    [],
+  );
+
+  const workflowDockBottom = 88 + safeAreaInsets.bottom;
 
   const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
     if (!mobileDrag || mobileOperationLock.current) return;
@@ -885,6 +925,11 @@ export function PoMailroomBoard() {
             flexGrow: mailroomCompactStages ? 1 : 0,
           }}
         >
+          {showMobileWorkflowUi && rows.length > 0 ? (
+            <Text className="text-[10px] text-muted text-center px-2 pb-3">
+              Hold ≡ briefly, drag to Review below. After you confirm, the PO moves to To be Dispatched.
+            </Text>
+          ) : null}
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
               New customer POs appear here from WhatsApp, email, and uploads
@@ -991,6 +1036,11 @@ export function PoMailroomBoard() {
             flexGrow: mailroomCompactStages ? 1 : 0,
           }}
         >
+          {showMobileWorkflowUi && allowDrag && cards.length > 0 ? (
+            <Text className="text-[10px] text-muted text-center px-2 pb-3">
+              Hold ≡ ~0.3s, then drop on the glass destination that opens below (hinged bin).
+            </Text>
+          ) : null}
           {cards.length === 0 ? (
             <View className="py-4 px-2 items-center gap-2">
               <Text className="text-[11px] text-muted text-center">
@@ -1255,19 +1305,6 @@ export function PoMailroomBoard() {
         </View>
       ) : null}
 
-      {isPhone && mobileIncomingDrag ? (
-        <View
-          pointerEvents="none"
-          className="absolute left-0 right-0 z-50 h-[190px] bg-slate-950/10 items-center justify-end pb-7"
-          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 150, zIndex: 9999 } as object) : { bottom: 0 }}
-        >
-          <View ref={(node) => { mobileIncomingTargetRef.current = node; }} className="w-[76px] h-[76px] rounded-full border-2 border-sky-500 bg-white items-center justify-center" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 14, elevation: 9 }}>
-            <View className="absolute w-[66px] h-[66px] rounded-full border border-sky-400 opacity-40" />
-            <Ionicons name="clipboard-outline" size={31} color="#0284c7" />
-          </View>
-        </View>
-      ) : null}
-
       {portalMailroomMobileWorkflow(
         <View
           pointerEvents="box-none"
@@ -1283,7 +1320,38 @@ export function PoMailroomBoard() {
             } as object
           }
         >
-          <MailroomWorkflowGlassOverlay visible={mobileDrag != null || mobilePoFlight != null} />
+          <MailroomWorkflowGlassOverlay visible={mobileWorkflowOverlayVisible} />
+          {mobileIncomingDrag ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                width: '100%',
+                bottom: workflowDockBottom,
+                zIndex: 2,
+                paddingHorizontal: 16,
+              }}
+            >
+              <MailroomWorkflowFloatingDock>
+                <WorkflowDockingStation
+                  destination="po"
+                  label={incomingReviewDockCopy.label}
+                  description={incomingReviewDockCopy.description}
+                  tone={incomingReviewDockCopy.tone}
+                  lidTint={incomingReviewDockCopy.lidTint}
+                  cavityTint={incomingReviewDockCopy.cavityTint}
+                  active={incomingPointerOverTarget || incomingDockVisual === 'receiving'}
+                  state={incomingDockVisual}
+                  onMeasured={measureIncomingReviewDock}
+                  onRef={(node) => {
+                    mobileIncomingTargetRef.current = node;
+                  }}
+                />
+              </MailroomWorkflowFloatingDock>
+            </View>
+          ) : null}
           {mobileDrag && mobileDropTargets.length > 0 ? (
             <View
               pointerEvents="none"
@@ -1292,7 +1360,7 @@ export function PoMailroomBoard() {
                 left: 0,
                 right: 0,
                 width: '100%',
-                bottom: 88 + safeAreaInsets.bottom,
+                bottom: workflowDockBottom,
                 zIndex: 2,
               }}
             >
@@ -1302,6 +1370,13 @@ export function PoMailroomBoard() {
                 </MailroomWorkflowFloatingDock>
               </Animated.View>
             </View>
+          ) : null}
+          {mobileIncomingDrag && mobileIncomingDragRow ? (
+            <MailroomIncomingDragPreview
+              row={mobileIncomingDragRow}
+              x={mobileIncomingDrag.x}
+              y={mobileIncomingDrag.y}
+            />
           ) : null}
           {mobileDrag && !mobilePoFlight ? (
             <MailroomPoDragPreview card={mobileDrag.card} x={mobileDrag.x} y={mobileDrag.y} />
@@ -1321,7 +1396,9 @@ export function PoMailroomBoard() {
             </Animated.View>
           ) : null}
         </View>,
-        isPhone && Platform.OS === 'web' && (mobileDrag != null || mobilePoFlight != null),
+        showMobileWorkflowUi &&
+          Platform.OS === 'web' &&
+          mobileWorkflowOverlayVisible,
       )}
 
 
@@ -1332,7 +1409,7 @@ export function PoMailroomBoard() {
       {Platform.OS !== 'web' ? (
         <Modal
           transparent
-          visible={isPhone && (mobileDrag != null || mobilePoFlight != null)}
+          visible={showMobileWorkflowUi && mobileWorkflowOverlayVisible}
           animationType="none"
           statusBarTranslucent
           {...(Platform.OS === 'android' ? { navigationBarTranslucent: true } : {})}
@@ -1340,15 +1417,46 @@ export function PoMailroomBoard() {
             if (mobileOperationLock.current) return;
             setMobileDrag(null);
             setMobilePoFlight(null);
+            setMobileIncomingDrag(null);
           }}
         >
           <View pointerEvents="box-none" style={{ flex: 1 }}>
-            <MailroomWorkflowGlassOverlay visible={mobileDrag != null || mobilePoFlight != null} />
-            {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
+            <MailroomWorkflowGlassOverlay visible={mobileWorkflowOverlayVisible} />
+            {mobileIncomingDrag ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  bottom: workflowDockBottom,
+                  zIndex: 20,
+                  paddingHorizontal: 16,
+                }}
+              >
+                <MailroomWorkflowFloatingDock>
+                  <WorkflowDockingStation
+                    destination="po"
+                    label={incomingReviewDockCopy.label}
+                    description={incomingReviewDockCopy.description}
+                    tone={incomingReviewDockCopy.tone}
+                    lidTint={incomingReviewDockCopy.lidTint}
+                    cavityTint={incomingReviewDockCopy.cavityTint}
+                    active={incomingPointerOverTarget || incomingDockVisual === 'receiving'}
+                    state={incomingDockVisual}
+                    onMeasured={measureIncomingReviewDock}
+                    onRef={(node) => {
+                      mobileIncomingTargetRef.current = node;
+                    }}
+                  />
+                </MailroomWorkflowFloatingDock>
+              </View>
+            ) : null}
+            {mobileDrag && mobileDropTargets.length > 0 ? (
               <Animated.View
                 pointerEvents="none"
                 style={[
-                  { position: 'absolute', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 20 },
+                  { position: 'absolute', left: 0, right: 0, bottom: workflowDockBottom, zIndex: 20 },
                   { transform: [{ translateY: targetDockEntrance }] },
                 ]}
               >
@@ -1357,7 +1465,15 @@ export function PoMailroomBoard() {
                 </MailroomWorkflowFloatingDock>
               </Animated.View>
             ) : null}
-            {isPhone && mobileDrag && !mobilePoFlight ? (
+            {mobileIncomingDrag && mobileIncomingDragRow ? (
+              <MailroomIncomingDragPreview
+                row={mobileIncomingDragRow}
+                x={mobileIncomingDrag.x}
+                y={mobileIncomingDrag.y}
+                fixedOnWeb={false}
+              />
+            ) : null}
+            {mobileDrag && !mobilePoFlight ? (
               <MailroomPoDragPreview
                 card={mobileDrag.card}
                 x={mobileDrag.x}
@@ -1365,7 +1481,7 @@ export function PoMailroomBoard() {
                 fixedOnWeb={false}
               />
             ) : null}
-            {isPhone && mobilePoFlight ? (
+            {mobilePoFlight ? (
               <Animated.View
                 pointerEvents="none"
                 style={[

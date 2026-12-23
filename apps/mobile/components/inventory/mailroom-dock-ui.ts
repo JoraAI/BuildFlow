@@ -9,6 +9,17 @@ export type MailroomDockStationCopy = {
   cavityTint: string;
 };
 
+/** Incoming customer PO — drag to review (not a mailroom lane). */
+export function mailroomIncomingReviewDockCopy(): MailroomDockStationCopy {
+  return {
+    label: 'Review PO',
+    description: 'Match lines · confirm',
+    tone: '#0369a1',
+    lidTint: '#e0f2fe',
+    cavityTint: '#bae6fd',
+  };
+}
+
 /** Destination chrome for workflow docking stations (mobile only). */
 export function mailroomDockStationCopy(target: MailroomColumnId): MailroomDockStationCopy {
   if (target === 'packing') {
