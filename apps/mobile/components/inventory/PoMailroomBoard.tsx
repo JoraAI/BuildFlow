@@ -552,6 +552,7 @@ export function PoMailroomBoard() {
   }, [mobileDrag]);
 
   const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
+  const measureFrameRef = React.useRef<number | null>(null);
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
     Partial<Record<MailroomColumnId, { left: number; top: number; right: number; bottom: number }>>
   >({});
@@ -565,19 +566,24 @@ export function PoMailroomBoard() {
       setMobileTargetBounds({});
       return;
     }
-    const frame = requestAnimationFrame(() => {
-      const measured: typeof mobileTargetBounds = {};
-      let remaining = mobileDropTargets.length;
-      if (!remaining) return;
-      mobileDropTargets.forEach((target) => {
-        mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
-          measured[target] = { left, top, right: left + width, bottom: top + height };
-          remaining -= 1;
-          if (remaining === 0) setMobileTargetBounds(measured);
+    // The dock animates upward on drag start. Measure after that entrance
+    // finishes so drop hitboxes match the visible destination cards.
+    const measureTimer = setTimeout(() => {
+      const frame = requestAnimationFrame(() => {
+        const measured: typeof mobileTargetBounds = {};
+        let remaining = mobileDropTargets.length;
+        if (!remaining) return;
+        mobileDropTargets.forEach((target) => {
+          mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
+            measured[target] = { left, top, right: left + width, bottom: top + height };
+            remaining -= 1;
+            if (remaining === 0) setMobileTargetBounds(measured);
+          });
         });
       });
-    });
-    return () => cancelAnimationFrame(frame);
+      measureFrameRef.current = frame;
+    }, 320);
+    return () => clearTimeout(measureTimer);
   }, [mobileDrag, mobileDropTargets]);
 
   useEffect(() => {
