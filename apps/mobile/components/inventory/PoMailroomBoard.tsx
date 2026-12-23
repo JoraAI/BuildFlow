@@ -85,6 +85,9 @@ import {
   MailroomCollapsedColumnRail,
 } from '@/components/inventory/MailroomColumnHeader';
 import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
+import { MailroomWorkflowDestinationTray } from '@/components/inventory/MailroomWorkflowDestinationTray';
+import { MailroomPoDragPreview } from '@/components/inventory/MailroomPoDragPreview';
+import { deriveDockStationState, mailroomDockStationCopy } from '@/components/inventory/mailroom-dock-ui';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone?: 'danger' | 'warning' }) {
@@ -543,41 +546,27 @@ export function PoMailroomBoard() {
     return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDragSource, target));
   }, [mobileDragSource]);
 
-  const targetPulse = React.useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (mobileDrag) {
       targetDockEntrance.setValue(48);
       Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start(({ finished }) => {
         if (!finished) return;
         setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, transitionWorkflowDockState(current[target], 'idle')])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
-        // Each station reports its aperture bounds after its own layout. Do not overwrite them with the outer station bounds.
       });
     } else {
       targetDockEntrance.setValue(1);
     }
   }, [mobileDrag != null, targetDockEntrance, mobileDropTargets]);
 
-  useEffect(() => {
-    if (!mobileDrag) {
-      targetPulse.stopAnimation();
-      targetPulse.setValue(0);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(targetPulse, { toValue: 1, duration: 520, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(targetPulse, { toValue: 0, duration: 520, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [mobileDrag, targetPulse]);
-
-
-
   const mobileOperationLock = useRef(false);
   const mobilePendingDockTarget = useRef<MailroomColumnId | null>(null);
   const mobileUnmounted = useRef(false);
+
+  useEffect(() => {
+    if (mobileDrag != null || mobilePoFlight != null || mobileOperationLock.current) return;
+    setMobileDockStates({});
+  }, [mobileDrag, mobilePoFlight]);
+
   useEffect(() => {
     mobileUnmounted.current = false;
     return () => {
@@ -629,7 +618,11 @@ export function PoMailroomBoard() {
       const bounds = mobileTargetBounds[id];
       return bounds && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
     }) : undefined;
-    if (!target) { setMobileDrag(null); return; }
+    if (!target) {
+      setMobileDrag(null);
+      setMobileDockStates({});
+      return;
+    }
     const snapshot = mobileDrag;
     const lineIds = snapshot.line
       ? [snapshot.line.salesOrderLineId]
@@ -710,6 +703,45 @@ export function PoMailroomBoard() {
       }
     })();
   }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity, qc]);
+
+  const renderWorkflowDockStations = useCallback(() => {
+    if (!mobileDrag) return null;
+    return mobileDropTargets.map((target) => {
+      const copy = mailroomDockStationCopy(target);
+      const bounds = mobileTargetBounds[target];
+      const pointerOverTarget =
+        !!bounds &&
+        mobileDrag.x >= bounds.left &&
+        mobileDrag.x <= bounds.right &&
+        mobileDrag.y >= bounds.top &&
+        mobileDrag.y <= bounds.bottom;
+      const storedState = mobileDockStates[target];
+      const state = deriveDockStationState(storedState, pointerOverTarget);
+      const activeVisual =
+        pointerOverTarget ||
+        state === 'receiving' ||
+        state === 'po-entering' ||
+        state === 'consuming';
+      return (
+        <WorkflowDockingStation
+          key={target}
+          destination={target}
+          label={copy.label}
+          description={copy.description}
+          tone={copy.tone}
+          lidTint={copy.lidTint}
+          cavityTint={copy.cavityTint}
+          active={activeVisual}
+          state={state}
+          onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
+          onRef={(node) => {
+            if (node) mobileTargetRefs.current.set(target, node);
+            else mobileTargetRefs.current.delete(target);
+          }}
+        />
+      );
+    });
+  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, mobileDockStates, measureMobileDockTarget]);
 
   const WebDnD =
     Platform.OS === 'web'
@@ -1183,43 +1215,22 @@ export function PoMailroomBoard() {
       ) : null}
 
       {isPhone && Platform.OS === 'web' && mobileDrag && mobileDropTargets.length > 0 ? (
-        <Animated.View pointerEvents="none" className="absolute z-[9999]"
-          style={[Platform.OS === 'web' ? ({ position: 'fixed', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 9999 } as object) : { left: 0, right: 0, bottom: safeAreaInsets.bottom }, { transform: [{ translateY: targetDockEntrance }] }]}>
-          <View className="w-full rounded-t-[24px] border-t border-white/70 bg-white/65 px-3 pt-3 pb-4"
-            style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22, ...(Platform.OS === 'web' ? { backdropFilter: 'blur(22px) saturate(180%)', WebkitBackdropFilter: 'blur(22px) saturate(180%)', backgroundColor: 'rgba(255,255,255,0.72)' } : { backgroundColor: 'rgba(248,250,252,0.94)' }) }}>
-            <View className="flex-row items-center justify-between px-1 mb-3">
-              <View><Text className="text-[12px] font-bold text-slate-900">Workflow destinations</Text><Text className="text-[10px] text-slate-500">Guide the PO into the next stage</Text></View>
-              <View className="rounded-full bg-white border border-slate-200 px-2.5 py-1"><Text className="text-[8px] font-bold tracking-wide text-slate-500">DOCK TO MOVE</Text></View>
-            </View>
-            <View className="flex-row gap-2">
-              {mobileDropTargets.map((target) => {
-                const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partial dispatch';
-                const description = target === 'packing' ? 'Prepare shipment' : target === 'dispatched' ? 'Complete shipment' : 'Record balance';
-                const tone = target === 'packing' ? '#5145cd' : target === 'dispatched' ? '#087f5b' : '#b66a08';
-                const bounds = mobileTargetBounds[target];
-                const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
-                const storedState = mobileDockStates[target];
-                const state = active && (!storedState || storedState === 'idle') ? 'receiving' : storedState ?? 'idle';
-                return <WorkflowDockingStation key={target} destination={target} label={label} description={description} tone={tone}
-                  active={active || state === 'receiving' || state === 'consuming'} state={state}
-                  onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
-                  onRef={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }} />;
-              })}
-            </View>
-          </View>
+        <Animated.View
+          pointerEvents="none"
+          className="absolute left-0 right-0 z-[9999]"
+          style={[
+            Platform.OS === 'web' ? ({ position: 'fixed', bottom: 0, zIndex: 9999 } as object) : { bottom: 0, zIndex: 9999 },
+            { transform: [{ translateY: targetDockEntrance }] },
+          ]}
+        >
+          <MailroomWorkflowDestinationTray bottomInset={safeAreaInsets.bottom} webBottomOffset={88}>
+            {renderWorkflowDockStations()}
+          </MailroomWorkflowDestinationTray>
         </Animated.View>
       ) : null}
 
       {isPhone && Platform.OS === 'web' && mobileDrag && !mobilePoFlight ? (
-        <View pointerEvents="none" className="absolute left-0 top-0 rounded-xl border-2 border-sky-400 bg-white px-3 py-2 flex-row items-center gap-2"
-          style={{ position: 'fixed', zIndex: 10003, width: 208, transform: [{ translateX: mobileDrag.x - 104 }, { translateY: mobileDrag.y - 34 }], boxShadow: '0 10px 28px rgba(2, 32, 56, 0.28)' } as object}>
-          <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center"><Ionicons name="document-text" size={18} color="#0369a1" /></View>
-          <View className="flex-1 min-w-0">
-            <Text className="text-[9px] font-semibold tracking-wide text-sky-700">MOVING PURCHASE ORDER</Text>
-            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobileDrag.card.externalPoNumber || mobileDrag.card.soNumber}</Text>
-            <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobileDrag.card.customerName}</Text>
-          </View>
-        </View>
+        <MailroomPoDragPreview card={mobileDrag.card} x={mobileDrag.x} y={mobileDrag.y} />
       ) : null}
 
       {isPhone && Platform.OS === 'web' && mobilePoFlight ? (
@@ -1269,30 +1280,25 @@ export function PoMailroomBoard() {
         >
           <View pointerEvents="box-none" style={{ flex: 1 }}>
             {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
-              <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: safeAreaInsets.bottom, zIndex: 20 }, { transform: [{ translateY: targetDockEntrance }] }]}>
-                <View className="w-full rounded-t-[24px] border-t border-white/70 bg-white/65 px-3 pt-3 pb-4"
-                  style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22 }}>
-                  <View className="flex-row items-center justify-between px-1 mb-3">
-                    <View><Text className="text-[12px] font-bold text-slate-900">Workflow destinations</Text><Text className="text-[10px] text-slate-500">Guide the PO into the next stage</Text></View>
-                    <View className="rounded-full bg-white border border-slate-200 px-2.5 py-1"><Text className="text-[8px] font-bold tracking-wide text-slate-500">DOCK TO MOVE</Text></View>
-                  </View>
-                  <View className="flex-row gap-2">
-                    {mobileDropTargets.map((target) => {
-                      const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partial dispatch';
-                      const description = target === 'packing' ? 'Prepare shipment' : target === 'dispatched' ? 'Complete shipment' : 'Record balance';
-                      const tone = target === 'packing' ? '#5145cd' : target === 'dispatched' ? '#087f5b' : '#b66a08';
-                      const bounds = mobileTargetBounds[target];
-                      const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
-                      const storedState = mobileDockStates[target];
-                      const state = active && (!storedState || storedState === 'idle') ? 'receiving' : storedState ?? 'idle';
-                      return <WorkflowDockingStation key={target} destination={target} label={label} description={description} tone={tone}
-                        active={active || state === 'receiving' || state === 'consuming'} state={state}
-                        onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
-                        onRef={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }} />;
-                    })}
-                  </View>
-                </View>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  { position: 'absolute', left: 0, right: 0, bottom: safeAreaInsets.bottom, zIndex: 20 },
+                  { transform: [{ translateY: targetDockEntrance }] },
+                ]}
+              >
+                <MailroomWorkflowDestinationTray bottomInset={0} fixedOnWeb={false}>
+                  {renderWorkflowDockStations()}
+                </MailroomWorkflowDestinationTray>
               </Animated.View>
+            ) : null}
+            {isPhone && mobileDrag && !mobilePoFlight ? (
+              <MailroomPoDragPreview
+                card={mobileDrag.card}
+                x={mobileDrag.x}
+                y={mobileDrag.y}
+                fixedOnWeb={false}
+              />
             ) : null}
             {isPhone && mobilePoFlight ? (
               <Animated.View pointerEvents="none" className="absolute left-0 top-0 rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"

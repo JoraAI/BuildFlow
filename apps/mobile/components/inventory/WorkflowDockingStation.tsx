@@ -1,174 +1,332 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { MailroomColumnId } from './mailroom-queue-lanes';
+import { receivingBoxLidOpenTarget } from './mailroom-receiving-box-lid';
 
 export type WorkflowDockState =
-  | 'hidden' | 'entering' | 'idle' | 'receiving' | 'po-entering'
-  | 'consuming' | 'closing' | 'accepted' | 'error';
+  | 'hidden'
+  | 'entering'
+  | 'idle'
+  | 'receiving'
+  | 'po-entering'
+  | 'consuming'
+  | 'closing'
+  | 'accepted'
+  | 'error';
 
 type Bounds = { left: number; top: number; right: number; bottom: number };
+
 type Props = {
   destination: MailroomColumnId;
   label: string;
   description: string;
   tone: string;
+  lidTint: string;
+  cavityTint: string;
   active: boolean;
   state: WorkflowDockState;
   onMeasured?: (bounds: Bounds) => void;
   onRef?: (node: View | null) => void;
 };
 
-const STATION_HEIGHT = 132;
+const STATION_HEIGHT = 158;
+const BOX_SCENE_HEIGHT = 86;
+const LID_OPEN_DEG = -50;
 
+/**
+ * Light receiving bin with a hinged lid. Lid openness is driven by workflow dock state only.
+ */
 export function WorkflowDockingStation({
-  destination, label, description, tone, active, state, onMeasured, onRef,
+  destination,
+  label,
+  description,
+  tone,
+  lidTint,
+  cavityTint,
+  active,
+  state,
+  onMeasured,
+  onRef,
 }: Props) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const apertureRef = useRef<View>(null);
+  const hitTargetRef = useRef<View>(null);
   const measureFrame = useRef<number | null>(null);
-  const lidProgress = useRef(new Animated.Value(0)).current;
-  const glow = useRef(new Animated.Value(0)).current;
-  const success = useRef(new Animated.Value(0)).current;
-  const failure = useRef(new Animated.Value(0)).current;
+  const lidOpen = useRef(new Animated.Value(0)).current;
+  const receiveGlow = useRef(new Animated.Value(0)).current;
+  const successPulse = useRef(new Animated.Value(0)).current;
+  const errorPulse = useRef(new Animated.Value(0)).current;
 
-  const isReceiving = state === 'receiving' || state === 'po-entering' || state === 'consuming';
   const isVisible = state !== 'hidden';
+  const lidTarget = receivingBoxLidOpenTarget(state);
+  const isReceiving = state === 'receiving' || state === 'po-entering' || state === 'consuming';
 
   useEffect(() => {
-    const animation = Animated.parallel([
-      Animated.spring(lidProgress, {
-        toValue: isReceiving ? 1 : 0,
-        speed: isReceiving ? 18 : 13,
-        bounciness: isReceiving ? 5 : 2,
-        useNativeDriver: true,
-      }),
-      Animated.timing(glow, {
+    Animated.timing(lidOpen, {
+      toValue: lidTarget,
+      duration: lidTarget === 1 ? 380 : 420,
+      easing: lidTarget === 1 ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [lidTarget, lidOpen]);
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(receiveGlow, {
         toValue: state === 'consuming' ? 1 : isReceiving ? 0.55 : 0,
         duration: 220,
-        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }),
+      Animated.timing(successPulse, {
+        toValue: state === 'accepted' ? 1 : 0,
+        duration: 240,
         useNativeDriver: true,
       }),
-      Animated.timing(success, { toValue: state === 'accepted' ? 1 : 0, duration: 220, useNativeDriver: true }),
-      Animated.timing(failure, { toValue: state === 'error' ? 1 : 0, duration: 180, useNativeDriver: true }),
-    ]);
-    animation.start();
-    return () => animation.stop();
-  }, [state, isReceiving, lidProgress, glow, success, failure]);
+      Animated.timing(errorPulse, {
+        toValue: state === 'error' ? 1 : 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [state, isReceiving, receiveGlow, successPulse, errorPulse]);
 
-  const measure = () => {
+  const icon =
+    destination === 'packing'
+      ? 'cube-outline'
+      : destination === 'dispatched'
+        ? 'checkmark-done-outline'
+        : 'git-branch-outline';
+
+  const measureHitTarget = () => {
     if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
     measureFrame.current = requestAnimationFrame(() => {
       measureFrame.current = null;
-      apertureRef.current?.measureInWindow((left, top, width, height) => {
-        if (width > 0 && height > 0) onMeasured?.({ left, top, right: left + width, bottom: top + height });
+      hitTargetRef.current?.measureInWindow((left, top, width, height) => {
+        if (width <= 0 || height <= 0) return;
+        onMeasured?.({ left, top, right: left + width, bottom: top + height });
       });
     });
   };
 
   useEffect(() => {
-    measure();
+    measureHitTarget();
     return () => {
       if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
       measureFrame.current = null;
     };
-  }, [state, windowWidth, windowHeight, active]);
+  }, [state, windowWidth, windowHeight, active, lidTarget]);
 
-  const lidAngle = lidProgress.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-55deg'] });
-  const lidLift = lidProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -5] });
-  const glowOpacity = glow.interpolate({ inputRange: [0, 1], outputRange: [0.05, 0.5] });
-  const successOpacity = success.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
-  const failureOpacity = failure.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
+  const lidRotate = lidOpen.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', `${LID_OPEN_DEG}deg`],
+  });
 
-  const icon = destination === 'packing' ? 'cube-outline' : destination === 'dispatched' ? 'truck-outline' : 'layers-outline';
-  const accent = destination === 'dispatched' ? '#059669' : destination === 'partial-dispatched' ? '#d97706' : tone;
+  const statusLabel =
+    state === 'error'
+      ? 'Try again'
+      : state === 'accepted'
+        ? 'Received'
+        : isReceiving
+          ? 'Open'
+          : 'Ready';
 
   return (
     <View
-      ref={onRef}
-      onLayout={measure}
+      ref={(node) => onRef?.(node)}
+      onLayout={measureHitTarget}
       pointerEvents="none"
-      className="flex-1 overflow-hidden rounded-[18px] border"
+      className="flex-1 rounded-[20px] border"
       style={{
-        height: STATION_HEIGHT,
+        minHeight: STATION_HEIGHT,
         backgroundColor: '#f8fafc',
-        borderColor: state === 'error' ? '#ef4444' : active ? accent : '#cbd5e1',
+        borderColor: state === 'error' ? '#fca5a5' : active || isReceiving ? tone : '#e2e8f0',
         borderWidth: active || state === 'error' ? 2 : 1,
-        shadowColor: accent,
-        shadowOpacity: active || isReceiving ? 0.24 : 0.08,
-        shadowRadius: active || isReceiving ? 14 : 5,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: active ? 7 : 2,
+        shadowColor: tone,
+        shadowOpacity: active || isReceiving ? 0.16 : 0.06,
+        shadowRadius: active ? 14 : 6,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: active ? 10 : 4,
         opacity: isVisible ? 1 : 0,
+        overflow: 'visible',
       }}
     >
-      <View className="flex-row items-center justify-between px-3 pt-2.5">
-        <View className="flex-row items-center gap-2">
-          <View className="w-8 h-8 rounded-xl items-center justify-center border" style={{ backgroundColor: destination === 'dispatched' ? '#ecfdf5' : '#fff7ed', borderColor: destination === 'dispatched' ? '#a7f3d0' : '#fed7aa' }}>
-            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={17} color={accent} />
+      <View className="flex-row items-center justify-between px-2.5 pt-2.5 pb-1.5">
+        <View className="flex-row items-center gap-2 flex-1 min-w-0">
+          <View
+            className="w-8 h-8 rounded-xl items-center justify-center border"
+            style={{ backgroundColor: lidTint, borderColor: `${tone}44` }}
+          >
+            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={17} color={tone} />
           </View>
-          <View>
-            <Text className="text-[11px] font-bold text-slate-900">{label}</Text>
-            <Text className="text-[9px] text-slate-500">{description}</Text>
+          <View className="flex-1 min-w-0">
+            <Text className="text-[11px] font-bold text-slate-900" numberOfLines={1}>
+              {label}
+            </Text>
+            <Text className="text-[9px] text-slate-600" numberOfLines={1}>
+              {description}
+            </Text>
           </View>
         </View>
-        <View className="rounded-full px-2 py-1 border" style={{ backgroundColor: isReceiving ? '#ecfdf5' : '#f1f5f9', borderColor: isReceiving ? '#a7f3d0' : '#e2e8f0' }}>
-          <Text className="text-[8px] font-bold tracking-wide" style={{ color: state === 'error' ? '#dc2626' : state === 'accepted' ? '#047857' : isReceiving ? accent : '#64748b' }}>
-            {state === 'error' ? 'RETRY' : state === 'accepted' ? 'DONE' : state === 'po-entering' || state === 'consuming' ? 'RECEIVING' : isReceiving ? 'OPEN' : active ? 'TARGET' : 'READY'}
+        <View
+          className="rounded-full px-2 py-0.5 border"
+          style={{
+            backgroundColor: state === 'error' ? '#fef2f2' : '#ffffff',
+            borderColor: state === 'error' ? '#fecaca' : '#e2e8f0',
+          }}
+        >
+          <Text
+            className="text-[8px] font-bold tracking-wide"
+            style={{ color: state === 'error' ? '#b91c1c' : tone }}
+          >
+            {statusLabel}
           </Text>
         </View>
       </View>
 
       <View
-        ref={apertureRef}
-        onLayout={measure}
-        className="mx-3 mt-2 flex-1 rounded-xl overflow-hidden border"
-        style={{ borderColor: isReceiving ? accent : '#cbd5e1', backgroundColor: '#eaf1f6', height: 70 }}
+        ref={hitTargetRef}
+        onLayout={measureHitTarget}
+        style={{ height: BOX_SCENE_HEIGHT, marginHorizontal: 10, marginBottom: 10, overflow: 'visible' }}
       >
-        <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: destination === 'dispatched' ? '#a7f3d0' : '#fed7aa', opacity: glowOpacity }} />
-
-        {/* Receiving bin body: broad, light front wall and visible inner cavity. */}
-        <View className="absolute left-3 right-3 bottom-1 h-10 rounded-b-xl border-2 overflow-hidden" style={{ backgroundColor: '#dbe7ef', borderColor: '#8da3b5' }}>
-          <View className="absolute left-2 right-2 top-1 h-1 rounded-full" style={{ backgroundColor: '#b4c6d4' }} />
-          <View className="absolute left-0 right-0 bottom-0 h-2" style={{ backgroundColor: '#c4d3df' }} />
-          <View className="absolute self-center top-2 w-1 h-5 rounded-full" style={{ backgroundColor: '#7890a3' }} />
-        </View>
-
-        {/* Wide lid rotates around the rear hinge. The large face makes the
-            open angle legible at phone width (rather than a tiny lid strip). */}
-        <View className="absolute left-3 right-3 bottom-[48px] h-1 rounded-full" style={{ backgroundColor: '#647b8d', zIndex: 4 }} />
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 62,
+            borderRadius: 12,
+            backgroundColor: '#eef2f6',
+            borderWidth: 1,
+            borderColor: '#dbe3ec',
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            left: 6,
+            right: 6,
+            bottom: 4,
+            height: 54,
+            borderRadius: 10,
+            backgroundColor: cavityTint,
+            borderWidth: 1,
+            borderColor: '#cbd5e1',
+          }}
+        />
         <Animated.View
           pointerEvents="none"
-          className="absolute left-3 right-3 bottom-[48px] h-7 rounded-t-xl border-2 items-center justify-center"
           style={{
-            zIndex: 5,
-            transform: [{ perspective: 260 }, { translateY: lidLift }, { rotateX: lidAngle }],
-            backgroundColor: isReceiving ? '#d1fae5' : '#cbd8e2',
-            borderColor: isReceiving ? '#059669' : '#8197a8',
-            shadowColor: accent,
-            shadowOpacity: isReceiving ? 0.45 : 0.18,
-            shadowRadius: 7,
-            elevation: 9,
+            position: 'absolute',
+            left: 8,
+            right: 8,
+            bottom: 8,
+            height: 46,
+            borderRadius: 8,
+            backgroundColor: tone,
+            opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.22] }),
+          }}
+        />
+
+        <View
+          style={{
+            position: 'absolute',
+            left: 10,
+            width: 10,
+            bottom: 6,
+            height: 48,
+            backgroundColor: '#e2e8f0',
+            borderTopLeftRadius: 6,
+            borderBottomLeftRadius: 8,
+            borderWidth: 1,
+            borderColor: '#cbd5e1',
+            transform: [{ skewY: '-6deg' }],
+          }}
+        />
+        <View
+          style={{
+            position: 'absolute',
+            right: 10,
+            width: 10,
+            bottom: 6,
+            height: 48,
+            backgroundColor: '#f1f5f9',
+            borderTopRightRadius: 6,
+            borderBottomRightRadius: 8,
+            borderWidth: 1,
+            borderColor: '#dbe3ec',
+            transform: [{ skewY: '6deg' }],
+          }}
+        />
+
+        <View
+          style={{
+            position: 'absolute',
+            left: 14,
+            right: 14,
+            top: 36,
+            height: 5,
+            borderRadius: 3,
+            backgroundColor: active || isReceiving ? tone : '#94a3b8',
+            opacity: 0.85,
+          }}
+        />
+
+        <Animated.View
+          style={{
+            position: 'absolute',
+            left: 8,
+            right: 8,
+            top: 6,
+            height: 34,
+            ...(Platform.OS === 'web'
+              ? ({ transformOrigin: '50% 100%' } as object)
+              : null),
+            transform: [{ perspective: 560 }, { rotateX: lidRotate }],
           }}
         >
-          <View className="w-12 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#047857' : '#71879a' }} />
-          <View className="absolute left-2 right-2 bottom-1 h-px" style={{ backgroundColor: '#ffffff' }} />
+          <View
+            style={{
+              flex: 1,
+              borderRadius: 10,
+              backgroundColor: lidTint,
+              borderWidth: 1.5,
+              borderColor: active || isReceiving ? tone : '#cbd5e1',
+              shadowColor: '#64748b',
+              shadowOpacity: 0.25,
+              shadowRadius: 6,
+              shadowOffset: { width: 0, height: 3 },
+            }}
+          >
+            <View
+              style={{
+                position: 'absolute',
+                left: 8,
+                right: 8,
+                bottom: 4,
+                height: 3,
+                borderRadius: 2,
+                backgroundColor: 'rgba(255,255,255,0.65)',
+              }}
+            />
+          </View>
         </Animated.View>
-        <View className="absolute left-5 bottom-[45px] w-2.5 h-2.5 rounded-full border-2 border-white" style={{ backgroundColor: '#647b8d', zIndex: 6 }} />
-        <View className="absolute right-5 bottom-[45px] w-2.5 h-2.5 rounded-full border-2 border-white" style={{ backgroundColor: '#647b8d', zIndex: 6 }} />
 
-        <Animated.View pointerEvents="none" className="absolute right-2 top-2" style={{ opacity: successOpacity }}>
-          <Ionicons name="checkmark-circle" size={19} color="#059669" />
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            right: 6,
+            top: 4,
+            opacity: successPulse,
+            transform: [{ scale: successPulse.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }],
+          }}
+        >
+          <Ionicons name="checkmark-circle" size={20} color="#10b981" />
         </Animated.View>
-        <Animated.View pointerEvents="none" className="absolute right-2 top-2" style={{ opacity: failureOpacity }}>
-          <Ionicons name="alert-circle" size={19} color="#dc2626" />
+        <Animated.View pointerEvents="none" style={{ position: 'absolute', right: 6, top: 4, opacity: errorPulse }}>
+          <Ionicons name="alert-circle" size={20} color="#ef4444" />
         </Animated.View>
-      </View>
-
-      <View className="h-2 flex-row border-t" style={{ backgroundColor: '#cbd5e1', borderTopColor: '#94a3b8' }}>
-        <View className="flex-1" style={{ backgroundColor: '#dbe4eb' }} />
-        <View className="w-10" style={{ backgroundColor: '#9aabba' }} />
-        <View className="flex-1" style={{ backgroundColor: '#dbe4eb' }} />
       </View>
     </View>
   );

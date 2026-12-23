@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Mailroom receiving box — visual fixture</title>
+  <meta name="viewport" content="width=427, initial-scale=1" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+      color: #0f172a;
+    }
+    .viewport {
+      width: 427px;
+      min-height: 952px;
+      margin: 0 auto;
+      padding: 16px 12px 120px;
+    }
+    h1 { font-size: 14px; margin: 0 0 12px; }
+    .tray {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      bottom: 88px;
+      width: 427px;
+      border-radius: 26px 26px 0 0;
+      border: 1px solid rgba(255,255,255,.85);
+      background: rgba(255,255,255,.78);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      box-shadow: 0 -8px 24px rgba(15,23,42,.12);
+      padding: 12px;
+    }
+    .row { display: flex; gap: 8px; }
+    .station {
+      flex: 1;
+      border-radius: 20px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 10px 8px;
+      min-height: 158px;
+    }
+    .station.active { border-width: 2px; }
+    .dispatched { border-color: #087f5b; }
+    .partial { border-color: #b66a08; }
+    .box-scene {
+      position: relative;
+      height: 86px;
+      margin-top: 8px;
+      overflow: visible;
+    }
+    .cavity {
+      position: absolute;
+      left: 6px; right: 6px; bottom: 4px;
+      height: 54px; border-radius: 10px;
+      border: 1px solid #cbd5e1;
+    }
+    .dispatched .cavity { background: #b2f2e5; }
+    .partial .cavity { background: #ffe8cc; }
+    .lid-wrap {
+      position: absolute;
+      left: 8px; right: 8px; top: 6px; height: 34px;
+      transform-origin: 50% 100%;
+    }
+    .lid {
+      height: 100%;
+      border-radius: 10px;
+      border: 1.5px solid #cbd5e1;
+    }
+    .dispatched .lid { background: #d3f9e9; border-color: #087f5b; }
+    .partial .lid { background: #fff3d6; border-color: #b66a08; }
+    .lid.open { transform: perspective(560px) rotateX(-50deg); }
+    .lid.closed { transform: perspective(560px) rotateX(0deg); }
+    .hinge {
+      position: absolute;
+      left: 14px; right: 14px; top: 36px;
+      height: 5px; border-radius: 3px; background: #94a3b8;
+    }
+    .dispatched.active .hinge { background: #087f5b; }
+    .partial.active .hinge { background: #b66a08; }
+    .preview {
+      position: fixed;
+      left: 120px; top: 280px;
+      width: 208px;
+      border-radius: 12px;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 8px 20px rgba(15,23,42,.15);
+      padding: 8px 10px;
+      font-size: 11px;
+    }
+    .panel { margin-bottom: 220px; }
+    .label { font-size: 11px; font-weight: 700; }
+    .sub { font-size: 9px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="viewport" id="capture">
+    <div class="panel" id="state-idle">
+      <h1>1 · Idle (lid closed)</h1>
+      <div class="tray">
+        <div class="row">
+          <div class="station dispatched">
+            <div class="label">Dispatched</div>
+            <div class="sub">Complete shipment</div>
+            <div class="box-scene">
+              <div class="cavity"></div>
+              <div class="lid-wrap"><div class="lid closed"></div></div>
+              <div class="hinge"></div>
+            </div>
+          </div>
+          <div class="station partial">
+            <div class="label">Partial dispatch</div>
+            <div class="sub">Record balance</div>
+            <div class="box-scene">
+              <div class="cavity"></div>
+              <div class="lid-wrap"><div class="lid closed"></div></div>
+              <div class="hinge"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="state-open" style="display:none">
+      <h1>2 · Hover (lid open ~50°)</h1>
+      <div class="preview">PO 48291 · Sree Vijaya customer</div>
+      <div class="tray">
+        <div class="row">
+          <div class="station dispatched active">
+            <div class="label">Dispatched</div>
+            <div class="sub">Release to move</div>
+            <div class="box-scene">
+              <div class="cavity"></div>
+              <div class="lid-wrap"><div class="lid open"></div></div>
+              <div class="hinge"></div>
+            </div>
+          </div>
+          <div class="station partial">
+            <div class="label">Partial dispatch</div>
+            <div class="sub">Record balance</div>
+            <div class="box-scene">
+              <div class="cavity"></div>
+              <div class="lid-wrap"><div class="lid closed"></div></div>
+              <div class="hinge"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="state-enter" style="display:none">
+      <h1>3 · PO entering (lid stays open)</h1>
+      <div class="preview" style="top: 360px; transform: scale(.65); opacity:.95">PO 48291</div>
+      <div class="tray">
+        <div class="row">
+          <div class="station dispatched active">
+            <div class="box-scene">
+              <div class="cavity" style="box-shadow: inset 0 0 0 2px #087f5b55"></div>
+              <div class="lid-wrap"><div class="lid open"></div></div>
+            </div>
+          </div>
+          <div class="station partial"><div class="box-scene"><div class="cavity"></div><div class="lid-wrap"><div class="lid closed"></div></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="state-close" style="display:none">
+      <h1>4 · Lid closing after receive</h1>
+      <div class="tray">
+        <div class="row">
+          <div class="station dispatched active">
+            <div class="box-scene">
+              <div class="cavity"></div>
+              <div class="lid-wrap"><div class="lid closed"></div></div>
+            </div>
+          </div>
+          <div class="station partial"><div class="box-scene"><div class="cavity"></div><div class="lid-wrap"><div class="lid closed"></div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
