@@ -565,7 +565,8 @@ export function PoMailroomBoard() {
 
 
 
-  const mobileOperationLock = useRef(false);\n  const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
+  const mobileOperationLock = useRef(false);
+  const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
     Partial<Record<MailroomColumnId, { left: number; top: number; right: number; bottom: number }>>
   >({});
@@ -692,10 +693,11 @@ export function PoMailroomBoard() {
         : 'row';
 
   const submitPartialReasons = useCallback(
-    (rows: PartialReasonRow[]) => {
-      if (!partialPreset) return;
-      void patchLane
-        .mutateAsync({
+    async (rows: PartialReasonRow[]) => {
+      if (!partialPreset || mobileOperationLock.current) return;
+      mobileOperationLock.current = true;
+      try {
+        await patchLane.mutateAsync({
           salesOrderLineIds: partialPreset.lineIds,
           lane: 'PARTIAL_DISPATCHED',
           partialReason: rows[0]
@@ -705,14 +707,18 @@ export function PoMailroomBoard() {
                 expectedResolutionAt: rows[0].expectedResolutionAt.trim() || null,
               }
             : undefined,
-        })
-        .then(() => {
-          setPartialPreset(null);
-          toast.success('Moved to Partial Dispatched');
-        })
-        .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not save reasons')));
+        });
+        setPartialPreset(null);
+        toast.success('Moved to Partial Dispatched');
+        await qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not save reasons'));
+        throw e;
+      } finally {
+        mobileOperationLock.current = false;
+      }
     },
-    [partialPreset, patchLane],
+    [partialPreset, patchLane, qc],
   );
 
   const emptyQueue = (
@@ -1196,6 +1202,7 @@ export function PoMailroomBoard() {
         preset={dispatchPreset}
         onClose={() => setDispatchPreset(null)}
         onSuccess={() => {
+          setDispatchPreset(null);
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }}
       />
