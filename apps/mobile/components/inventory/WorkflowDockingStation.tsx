@@ -47,7 +47,7 @@ export function WorkflowDockingStation({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const apertureRef = useRef<View>(null);
   const measureFrame = useRef<number | null>(null);
-  const shutterY = useRef(new Animated.Value(0)).current;
+  const trayTilt = useRef(new Animated.Value(0)).current;
   const chamberGlow = useRef(new Animated.Value(0)).current;
   const acceptPulse = useRef(new Animated.Value(0)).current;
   const errorPulse = useRef(new Animated.Value(0)).current;
@@ -57,10 +57,10 @@ export function WorkflowDockingStation({
 
   useEffect(() => {
     const animations = [
-      Animated.timing(shutterY, {
-        toValue: isReceiving ? -APERTURE_HEIGHT + 8 : 0,
-        duration: isReceiving ? 240 : 280,
-        easing: isReceiving ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
+      Animated.timing(trayTilt, {
+        toValue: isReceiving ? 1 : 0,
+        duration: isReceiving ? 420 : 520,
+        easing: isReceiving ? Easing.out(Easing.back(1.08)) : Easing.inOut(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(chamberGlow, {
@@ -83,7 +83,7 @@ export function WorkflowDockingStation({
     const animation = Animated.parallel(animations);
     animation.start();
     return () => animation.stop();
-  }, [state, isReceiving, shutterY, chamberGlow, acceptPulse, errorPulse]);
+  }, [state, isReceiving, trayTilt, chamberGlow, acceptPulse, errorPulse]);
 
   const icon = destination === 'packing'
     ? 'cube-outline'
@@ -111,6 +111,7 @@ export function WorkflowDockingStation({
     };
   }, [state, windowWidth, windowHeight, active]);
 
+  const trayRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-45deg'] });
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
   const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
@@ -174,21 +175,22 @@ export function WorkflowDockingStation({
         <View className="absolute right-0 top-0 bottom-0 w-1 bg-cyan-200/70" />
         <View className="absolute left-3 right-3 bottom-4 h-1 rounded-full bg-cyan-200/50" />
 
-        {/* Shutter is a separate translating layer; its dimensions never change. */}
+        {/* Hinged receiving cradle rises toward an approaching PO. */}
         <Animated.View
-          className="absolute left-0 right-0 top-0 h-8 border-b items-center justify-center"
+          pointerEvents="none"
+          className="absolute left-2 right-2 bottom-0 h-9 rounded-t-lg border-2 items-center justify-end pb-1"
           style={{
-            transform: [{ translateY: shutterY }],
-            backgroundColor: '#d8e3ec',
-            borderBottomColor: '#8ba0b2',
+            transform: [{ perspective: 520 }, { rotateX: trayRotation }],
+            backgroundColor: isReceiving ? '#d7f4f1' : '#9aaebe',
+            borderColor: isReceiving ? '#5eead4' : '#647b8d',
             shadowColor: '#020617',
-            shadowOpacity: 0.42,
-            shadowRadius: 6,
-            elevation: 7,
+            shadowOpacity: 0.48,
+            shadowRadius: 8,
+            elevation: 9,
           }}
         >
-          <View className="w-12 h-1 rounded-full bg-slate-600" />
-          <View className="absolute left-2 right-2 bottom-1 h-px bg-white/50" />
+          <View className="w-16 h-1 rounded-full bg-slate-600/80" />
+          <View className="absolute left-2 right-2 top-1 h-px bg-white/80" />
         </Animated.View>
 
         <Animated.View pointerEvents="none" className="absolute right-2 top-1" style={{ opacity: pulseOpacity, transform: [{ scale: pulseScale }] }}>
