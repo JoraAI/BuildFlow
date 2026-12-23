@@ -1210,6 +1210,18 @@ export function PoMailroomBoard() {
         </Animated.View>
       ) : null}
 
+      {isPhone && Platform.OS === 'web' && mobileDrag && !mobilePoFlight ? (
+        <View pointerEvents="none" className="absolute left-0 top-0 rounded-xl border-2 border-sky-400 bg-white px-3 py-2 flex-row items-center gap-2"
+          style={{ position: 'fixed', zIndex: 10003, width: 208, transform: [{ translateX: mobileDrag.x - 104 }, { translateY: mobileDrag.y - 34 }], boxShadow: '0 10px 28px rgba(2, 32, 56, 0.28)' } as object}>
+          <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center"><Ionicons name="document-text" size={18} color="#0369a1" /></View>
+          <View className="flex-1 min-w-0">
+            <Text className="text-[9px] font-semibold tracking-wide text-sky-700">MOVING PURCHASE ORDER</Text>
+            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobileDrag.card.externalPoNumber || mobileDrag.card.soNumber}</Text>
+            <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobileDrag.card.customerName}</Text>
+          </View>
+        </View>
+      ) : null}
+
       {isPhone && Platform.OS === 'web' && mobilePoFlight ? (
         <Animated.View
           pointerEvents="none"
