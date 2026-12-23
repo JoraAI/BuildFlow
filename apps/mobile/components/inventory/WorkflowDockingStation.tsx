@@ -16,12 +16,13 @@ type Props = {
   active: boolean;
   state: WorkflowDockState;
   onMeasured?: (bounds: Bounds) => void;
+  onRef?: (node: View | null) => void;
 };
 
 const STATION_HEIGHT = 132;
 
 /** Fixed-size enterprise docking bay; only its shutter and chamber light animate. */
-export function WorkflowDockingStation({ destination, label, description, tone, active, state, onMeasured }: Props) {
+export function WorkflowDockingStation({ destination, label, description, tone, active, state, onMeasured, onRef }: Props) {
   const stationRef = useRef<View>(null);
   const shutterY = useRef(new Animated.Value(0)).current;
   const chamberGlow = useRef(new Animated.Value(0)).current;
@@ -45,7 +46,7 @@ export function WorkflowDockingStation({ destination, label, description, tone, 
   const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
 
   return (
-    <View ref={stationRef} onLayout={measure} className="flex-1 overflow-hidden rounded-[18px] border bg-white"
+    <View ref={(node) => { stationRef.current = node; onRef?.(node); }} onLayout={measure} className="flex-1 overflow-hidden rounded-[18px] border bg-white"
       style={{ height: STATION_HEIGHT, borderColor: active ? tone : '#d5dde8', borderWidth: active ? 1.8 : 1,
         shadowColor: tone, shadowOpacity: active ? 0.2 : 0.05, shadowRadius: active ? 12 : 4,
         shadowOffset: { width: 0, height: 3 }, elevation: active ? 7 : 2 }}>
