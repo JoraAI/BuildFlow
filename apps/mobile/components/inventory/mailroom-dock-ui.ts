@@ -12,11 +12,11 @@ export type MailroomDockStationCopy = {
 /** Incoming customer PO — drag to review (not a mailroom lane). */
 export function mailroomIncomingReviewDockCopy(): MailroomDockStationCopy {
   return {
-    label: 'Review PO',
-    description: 'Match lines · confirm',
-    tone: '#0369a1',
-    lidTint: '#e0f2fe',
-    cavityTint: '#bae6fd',
+    label: 'Incoming PO',
+    description: 'Review & receive',
+    tone: '#0891b2',
+    lidTint: '#f8fafc',
+    cavityTint: '#a5f3fc',
   };
 }
 

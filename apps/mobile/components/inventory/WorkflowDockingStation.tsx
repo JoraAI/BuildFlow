@@ -4,7 +4,6 @@ import { Ionicons } from '@expo/vector-icons';
 import type { MailroomColumnId } from './mailroom-queue-lanes';
 import type { WorkflowDockState } from './workflow-dock-state';
 import { receivingBoxLidOpenTarget } from './mailroom-receiving-box-lid';
-import { mailroomGlassSurface } from './mailroom-glass-surface';
 
 type Bounds = { left: number; top: number; right: number; bottom: number };
 
@@ -21,13 +20,20 @@ type Props = {
   onRef?: (node: View | null) => void;
 };
 
-const STATION_MIN_HEIGHT = 148;
-const BOX_SCENE_HEIGHT = 78;
-const LID_OPEN_DEG = -48;
+const STATION_MIN_HEIGHT = 172;
+const BIN_SCENE_HEIGHT = 124;
+/** Hinge opens toward the user (~55°), matching mailroom reference art. */
+const LID_OPEN_DEG = -56;
 
-/**
- * Floating glass destination card with a hinged receiving-bin lid (mobile PO drag).
- */
+function destinationIcon(destination: MailroomColumnId): keyof typeof Ionicons.glyphMap {
+  if (destination === 'po') return 'file-tray-full-outline';
+  if (destination === 'packing') return 'cube-outline';
+  if (destination === 'dispatched') return 'checkmark-done-outline';
+  if (destination === 'partial_dispatched') return 'git-branch-outline';
+  return 'archive-outline';
+}
+
+/** Frosted receiving can with hinged lid, cavity glow, and front label (mobile PO drag). */
 export function WorkflowDockingStation({
   destination,
   label,
@@ -48,6 +54,7 @@ export function WorkflowDockingStation({
   const receiveGlow = useRef(new Animated.Value(0)).current;
   const successPulse = useRef(new Animated.Value(0)).current;
   const errorPulse = useRef(new Animated.Value(0)).current;
+  const sparkPulse = useRef(new Animated.Value(0)).current;
 
   const isVisible = state !== 'hidden';
   const lidTarget = receivingBoxLidOpenTarget(state);
@@ -57,7 +64,7 @@ export function WorkflowDockingStation({
   useEffect(() => {
     Animated.timing(lidOpen, {
       toValue: lidTarget,
-      duration: lidTarget === 1 ? 360 : 400,
+      duration: lidTarget === 1 ? 420 : 380,
       easing: lidTarget === 1 ? Easing.out(Easing.cubic) : Easing.inOut(Easing.cubic),
       useNativeDriver: false,
     }).start();
@@ -67,13 +74,13 @@ export function WorkflowDockingStation({
     Animated.parallel([
       Animated.timing(lift, {
         toValue: highlighted ? 1 : 0,
-        duration: 220,
+        duration: 240,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(receiveGlow, {
-        toValue: state === 'consuming' ? 1 : isReceiving ? 0.5 : 0,
-        duration: 220,
+        toValue: state === 'consuming' ? 1 : isReceiving ? 0.72 : highlighted ? 0.35 : 0,
+        duration: 260,
         useNativeDriver: false,
       }),
       Animated.timing(successPulse, {
@@ -86,15 +93,14 @@ export function WorkflowDockingStation({
         duration: 200,
         useNativeDriver: true,
       }),
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(sparkPulse, { toValue: 1, duration: 900, useNativeDriver: true }),
+          Animated.timing(sparkPulse, { toValue: 0.25, duration: 900, useNativeDriver: true }),
+        ]),
+      ),
     ]).start();
-  }, [state, isReceiving, highlighted, lift, receiveGlow, successPulse, errorPulse]);
-
-  const icon =
-    destination === 'packing'
-      ? 'cube-outline'
-      : destination === 'dispatched'
-        ? 'checkmark-done-outline'
-        : 'git-branch-outline';
+  }, [state, isReceiving, highlighted, lift, receiveGlow, successPulse, errorPulse, sparkPulse]);
 
   const measureHitTarget = () => {
     if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
@@ -129,8 +135,13 @@ export function WorkflowDockingStation({
           ? 'Open'
           : 'Ready';
 
-  const scale = lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.02] });
-  const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -6] });
+  const scale = lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.03] });
+  const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] });
+
+  const icon = destinationIcon(destination);
+  const hingeMetal = '#cbd5e1';
+  const binBody = '#ffffff';
+  const binShadow = highlighted ? tone : '#64748b';
 
   return (
     <Animated.View
@@ -138,185 +149,263 @@ export function WorkflowDockingStation({
       style={{
         flex: 1,
         minWidth: 0,
+        maxWidth: 340,
         minHeight: STATION_MIN_HEIGHT,
+        alignSelf: 'center',
         opacity: isVisible ? 1 : 0,
         transform: [{ scale }, { translateY }],
       }}
     >
       <View
-        ref={(node) => onRef?.(node)}
+        ref={(node) => {
+          onRef?.(node);
+        }}
         onLayout={measureHitTarget}
-        className="flex-1 rounded-[22px] pt-2.5 pb-2.5 px-2"
-        style={[
-          mailroomGlassSurface(highlighted ? 'firm' : 'soft'),
-          {
-            overflow: 'visible',
-            shadowColor: tone,
-            shadowOpacity: highlighted ? 0.2 : 0.09,
-            shadowRadius: highlighted ? 18 : 10,
-            shadowOffset: { width: 0, height: highlighted ? 10 : 5 },
-            elevation: highlighted ? 16 : 8,
-            borderColor: state === 'error' ? '#fca5a5' : highlighted ? `${tone}aa` : 'rgba(255,255,255,0.75)',
-            borderWidth: highlighted || state === 'error' ? 1.5 : 1,
-          },
-        ]}
+        style={{ width: '100%', paddingHorizontal: 2, paddingTop: 2 }}
       >
-        <View className="flex-row items-center justify-between px-1 pb-2">
-          <View className="flex-row items-center gap-2 flex-1 min-w-0">
-            <View
-              className="w-8 h-8 rounded-xl items-center justify-center"
-              style={{ backgroundColor: `${lidTint}cc`, borderWidth: 1, borderColor: `${tone}33` }}
-            >
-              <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={16} color={tone} />
-            </View>
-            <View className="flex-1 min-w-0">
-              <Text className="text-[11px] font-bold text-slate-900" numberOfLines={1}>
-                {label}
-              </Text>
-              <Text className="text-[9px] text-slate-600" numberOfLines={1}>
-                {description}
-              </Text>
-            </View>
-          </View>
-          <View
-            className="rounded-full px-2 py-0.5"
-            style={{
-              backgroundColor: state === 'error' ? 'rgba(254,242,242,0.9)' : 'rgba(255,255,255,0.72)',
-              borderWidth: 1,
-              borderColor: state === 'error' ? '#fecaca' : 'rgba(226,232,240,0.9)',
-            }}
-          >
-            <Text
-              className="text-[8px] font-bold tracking-wide"
-              style={{ color: state === 'error' ? '#b91c1c' : tone }}
-            >
-              {statusLabel}
-            </Text>
-          </View>
-        </View>
-
         <View
           ref={hitTargetRef}
           onLayout={measureHitTarget}
-          style={{ height: BOX_SCENE_HEIGHT, marginHorizontal: 4, overflow: 'visible' }}
+          style={{
+            borderRadius: 22,
+            backgroundColor: binBody,
+            borderWidth: 1.5,
+            borderColor: state === 'error' ? '#fecaca' : highlighted ? `${tone}66` : '#e2e8f0',
+            paddingTop: 8,
+            paddingBottom: 10,
+            paddingHorizontal: 10,
+            shadowColor: binShadow,
+            shadowOpacity: highlighted ? 0.28 : 0.12,
+            shadowRadius: highlighted ? 22 : 12,
+            shadowOffset: { width: 0, height: highlighted ? 12 : 6 },
+            elevation: highlighted ? 18 : 10,
+          }}
         >
-          <View
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 56,
-              borderRadius: 14,
-              backgroundColor: 'rgba(255,255,255,0.55)',
-              borderWidth: 1,
-              borderColor: 'rgba(226,232,240,0.85)',
-            }}
-          />
-          <View
-            style={{
-              position: 'absolute',
-              left: 5,
-              right: 5,
-              bottom: 3,
-              height: 50,
-              borderRadius: 11,
-              backgroundColor: cavityTint,
-              borderWidth: 1,
-              borderColor: 'rgba(203,213,225,0.75)',
-            }}
-          />
-          <Animated.View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              left: 7,
-              right: 7,
-              bottom: 6,
-              height: 42,
-              borderRadius: 9,
-              backgroundColor: tone,
-              opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.2] }),
-            }}
-          />
+          <View className="flex-row items-center justify-end absolute right-3 top-2 z-10">
+            <View
+              className="rounded-full px-2 py-0.5"
+              style={{
+                backgroundColor: state === 'error' ? 'rgba(254,242,242,0.95)' : 'rgba(255,255,255,0.92)',
+                borderWidth: 1,
+                borderColor: state === 'error' ? '#fecaca' : `${tone}44`,
+              }}
+            >
+              <Text
+                className="text-[8px] font-bold tracking-wide"
+                style={{ color: state === 'error' ? '#b91c1c' : tone }}
+              >
+                {statusLabel}
+              </Text>
+            </View>
+          </View>
 
-          <View
-            style={{
-              position: 'absolute',
-              left: 12,
-              right: 12,
-              top: 32,
-              height: 4,
-              borderRadius: 2,
-              backgroundColor: highlighted ? tone : '#94a3b8',
-              opacity: 0.75,
-            }}
-          />
-
-          <Animated.View
-            style={{
-              position: 'absolute',
-              left: 6,
-              right: 6,
-              top: 4,
-              height: 30,
-              ...(Platform.OS === 'web' ? ({ transformOrigin: '50% 100%' } as object) : null),
-              transform: [{ perspective: 520 }, { rotateX: lidRotate }],
-            }}
-          >
+          <View style={{ height: BIN_SCENE_HEIGHT, marginTop: 4, overflow: 'visible' }}>
+            {/* Rear wall + interior well */}
             <View
               style={{
-                flex: 1,
-                borderRadius: 11,
-                backgroundColor: lidTint,
-                borderWidth: 1.5,
-                borderColor: highlighted ? tone : 'rgba(203,213,225,0.95)',
-                shadowColor: '#64748b',
-                shadowOpacity: highlighted ? 0.28 : 0.14,
-                shadowRadius: highlighted ? 8 : 4,
-                shadowOffset: { width: 0, height: 3 },
+                position: 'absolute',
+                left: 4,
+                right: 4,
+                top: 18,
+                bottom: 36,
+                borderRadius: 16,
+                backgroundColor: '#f1f5f9',
+                borderWidth: 1,
+                borderColor: '#e2e8f0',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                left: 10,
+                right: 10,
+                top: 26,
+                bottom: 44,
+                borderRadius: 12,
+                backgroundColor: cavityTint,
+                borderWidth: 1,
+                borderColor: 'rgba(148, 163, 184, 0.45)',
+              }}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 12,
+                right: 12,
+                top: 30,
+                bottom: 48,
+                borderRadius: 10,
+                backgroundColor: tone,
+                opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.42] }),
+              }}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 18,
+                right: 18,
+                top: 38,
+                bottom: 56,
+                borderRadius: 8,
+                backgroundColor: '#ecfeff',
+                opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.85] }),
+              }}
+            />
+
+            {/* Hinge pins */}
+            <View
+              style={{
+                position: 'absolute',
+                left: 14,
+                top: 20,
+                width: 10,
+                height: 10,
+                borderRadius: 5,
+                backgroundColor: hingeMetal,
+                borderWidth: 1,
+                borderColor: '#94a3b8',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                right: 14,
+                top: 20,
+                width: 10,
+                height: 10,
+                borderRadius: 5,
+                backgroundColor: hingeMetal,
+                borderWidth: 1,
+                borderColor: '#94a3b8',
+              }}
+            />
+
+            {/* Hinged lid */}
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 8,
+                right: 8,
+                top: 8,
+                height: 36,
+                ...(Platform.OS === 'web' ? ({ transformOrigin: '50% 100%' } as object) : null),
+                transform: [{ perspective: 640 }, { rotateX: lidRotate }],
               }}
             >
               <View
                 style={{
-                  position: 'absolute',
-                  left: 6,
-                  right: 6,
-                  top: 5,
-                  height: 3,
-                  borderRadius: 2,
-                  backgroundColor: 'rgba(255,255,255,0.72)',
+                  flex: 1,
+                  borderRadius: 14,
+                  backgroundColor: lidTint,
+                  borderWidth: 1.5,
+                  borderColor: highlighted ? tone : '#cbd5e1',
+                  shadowColor: '#0f172a',
+                  shadowOpacity: highlighted ? 0.22 : 0.12,
+                  shadowRadius: highlighted ? 10 : 5,
+                  shadowOffset: { width: 0, height: 4 },
+                  overflow: 'hidden',
                 }}
-              />
-              <View
+              >
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: '52%',
+                    backgroundColor: '#e0f2fe',
+                    borderTopWidth: 1,
+                    borderTopColor: 'rgba(186, 230, 253, 0.9)',
+                  }}
+                />
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: 10,
+                    right: 10,
+                    top: 6,
+                    height: 4,
+                    borderRadius: 2,
+                    backgroundColor: 'rgba(255,255,255,0.85)',
+                  }}
+                />
+              </View>
+            </Animated.View>
+
+            {highlighted ? (
+              <Animated.View
+                pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  left: 10,
-                  right: 10,
-                  bottom: 5,
-                  height: 2,
-                  borderRadius: 1,
-                  backgroundColor: 'rgba(15,23,42,0.06)',
+                  right: 6,
+                  top: 4,
+                  opacity: sparkPulse.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }),
+                  transform: [{ rotate: '12deg' }],
                 }}
-              />
-            </View>
-          </Animated.View>
+              >
+                <Text style={{ color: tone, fontSize: 14, fontWeight: '800' }}>✦</Text>
+              </Animated.View>
+            ) : null}
 
-          <Animated.View
-            pointerEvents="none"
-            style={{
-              position: 'absolute',
-              right: 4,
-              top: 2,
-              opacity: successPulse,
-              transform: [{ scale: successPulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) }],
-            }}
-          >
-            <Ionicons name="checkmark-circle" size={18} color="#10b981" />
-          </Animated.View>
-          <Animated.View pointerEvents="none" style={{ position: 'absolute', right: 4, top: 2, opacity: errorPulse }}>
-            <Ionicons name="alert-circle" size={18} color="#ef4444" />
-          </Animated.View>
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 16,
+                right: 16,
+                bottom: 38,
+                height: 3,
+                borderRadius: 2,
+                backgroundColor: tone,
+                opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.95] }),
+                shadowColor: tone,
+                shadowOpacity: 0.9,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 0 },
+              }}
+            />
+
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                right: 8,
+                top: 6,
+                opacity: successPulse,
+                transform: [{ scale: successPulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) }],
+              }}
+            >
+              <Ionicons name="checkmark-circle" size={20} color="#10b981" />
+            </Animated.View>
+            <Animated.View pointerEvents="none" style={{ position: 'absolute', right: 8, top: 6, opacity: errorPulse }}>
+              <Ionicons name="alert-circle" size={20} color="#ef4444" />
+            </Animated.View>
+          </View>
+
+          {/* Front label (reference: on the bin body) */}
+          <View className="flex-row items-center gap-2.5 px-1 pt-1">
+            <View
+              className="w-10 h-10 rounded-2xl items-center justify-center"
+              style={{
+                backgroundColor: `${tone}18`,
+                borderWidth: 1,
+                borderColor: `${tone}33`,
+              }}
+            >
+              <Ionicons name={icon} size={20} color={tone} />
+            </View>
+            <View className="flex-1 min-w-0 pr-12">
+              <Text className="text-[13px] font-bold text-slate-900" numberOfLines={1}>
+                {label}
+              </Text>
+              <Text className="text-[10px] text-slate-600 mt-0.5" numberOfLines={1}>
+                {description}
+              </Text>
+            </View>
+          </View>
         </View>
       </View>
     </Animated.View>
