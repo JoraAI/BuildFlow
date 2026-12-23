@@ -654,12 +654,6 @@ export function PoMailroomBoardWebDnD({
     const seed = defaultColumnPositionsForOrder(order, boardLayoutColumns, 'horizontal');
     return { ...seed, ...columnPositions };
   }, [visibleColumns, boardLayoutColumns, columnPositions]);
-  const hasConfirmedPo =
-    board.openPos.length > 0 ||
-    board.yetToDispatch.length > 0 ||
-    (board.partialDispatched?.length ?? 0) > 0 ||
-    board.dispatched.length > 0;
-
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
     const first = board.openPos[0]?.salesOrderId ?? board.yetToDispatch[0]?.salesOrderId;
     return first ? new Set([first]) : new Set();
@@ -780,8 +774,6 @@ export function PoMailroomBoardWebDnD({
             </Pressable>
           ) : null}
         </View>
-
-        {!hasConfirmedPo && needsReview.length === 0 ? emptyQueue : null}
 
         {freeCanvas && onColumnPositionChange && freeCanvasChildrenById ? (
           <View className="w-full min-h-[280px] flex-1">

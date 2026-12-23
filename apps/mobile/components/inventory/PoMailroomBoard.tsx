@@ -85,6 +85,7 @@ import {
   MailroomCollapsedColumnRail,
 } from '@/components/inventory/MailroomColumnHeader';
 import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
+import { MailroomStageNav } from '@/components/inventory/MailroomStageNav';
 import { MailroomWorkflowFloatingDock } from '@/components/inventory/MailroomWorkflowFloatingDock';
 import { MailroomWorkflowGlassOverlay } from '@/components/inventory/MailroomWorkflowGlassOverlay';
 import { MailroomPoDragPreview, MailroomPoGlassChip } from '@/components/inventory/MailroomPoDragPreview';
@@ -130,11 +131,14 @@ export function PoMailroomBoard() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
   const { isPhone, isDesktop, width: viewportWidth } = useViewport();
-  const phoneSectionWidth = viewportWidth * 0.9;
+  /** Phone + tablet web: one stage card at a time with chip nav (not desktop DnD grid). */
+  const mailroomCompactStages = isPhone || (Platform.OS === 'web' && !isDesktop);
+  const phoneSectionWidth = Math.max(280, viewportWidth - 32);
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
     ...DEFAULT_MAILROOM_BOARD_FILTERS,
-    stage: isPhone ? 'po' : 'all',
+    // Phone shows one stage at a time via `mobileStage`; keep filter on "all" so swipe + chips work.
+    stage: 'all',
   }));
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
@@ -238,7 +242,7 @@ export function PoMailroomBoard() {
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          isPhone &&
+          mailroomCompactStages &&
           boardFilters.stage === 'all' &&
           Math.abs(gesture.dx) > 34 &&
           Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
@@ -254,7 +258,7 @@ export function PoMailroomBoard() {
           }
         },
       }),
-    [isPhone, boardFilters.stage, orderedColumnMetas, mobileStageIndex],
+    [mailroomCompactStages, boardFilters.stage, orderedColumnMetas, mobileStageIndex],
   );
 
   const visibleMailroomColumns = useMemo(() => {
@@ -262,9 +266,8 @@ export function PoMailroomBoard() {
     if (boardFilters.stage !== 'all') {
       cols = cols.filter((c) => c.column === boardFilters.stage);
     }
-    // Phone layout is always a single full-width stage, regardless of the
-    // saved desktop board layout (including free-canvas layouts).
-    if (isPhone) {
+    // Compact mailroom: one full-width stage card; saved desktop layout ignored.
+    if (mailroomCompactStages) {
       const active = cols.find((c) => c.column === mobileStage) ?? cols[0];
       return active ? [active] : cols.slice(0, 1);
     }
@@ -276,7 +279,7 @@ export function PoMailroomBoard() {
       return active ? [active] : cols.slice(0, 1);
     }
     return cols;
-  }, [orderedColumnMetas, boardFilters.stage, boardLayout.boardFlow, isPhone, isDesktop, mobileStage]);
+  }, [orderedColumnMetas, boardFilters.stage, boardLayout.boardFlow, mailroomCompactStages, isDesktop, mobileStage]);
 
   const filteredPoCardCount = useMemo(() => {
     return countVisibleMailroomCards(
@@ -751,7 +754,8 @@ export function PoMailroomBoard() {
           .PoMailroomBoardWebDnD
       : null;
 
-  const useWebDnD = Platform.OS === 'web' && WebDnD && !isPhone;
+  // Phone + tablet web use the native column chrome (stage cards + mobile drag). Desktop web keeps DnD.
+  const useWebDnD = Platform.OS === 'web' && WebDnD && isDesktop;
   const dndLayout: 'row' | 'column' | 'single' =
     isPhone && boardFlow !== 'free'
       ? 'single'
@@ -846,10 +850,10 @@ export function PoMailroomBoard() {
           boardFlow === 'vertical' ? 'w-full' : ''
         }`}
         style={{
-          width: isPhone ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
-          minWidth: isPhone || boardFlow === 'vertical' ? undefined : 260,
-          maxWidth: isPhone ? phoneSectionWidth : '100%',
-          minHeight: isPhone ? phoneSectionMinHeight : undefined,
+          width: mailroomCompactStages ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: mailroomCompactStages || boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: mailroomCompactStages ? phoneSectionWidth : '100%',
+          minHeight: mailroomCompactStages ? phoneSectionMinHeight : undefined,
           flexShrink: 0,
         }}
       >
@@ -874,7 +878,12 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: isPhone ? Math.max(360, phoneSectionMinHeight - 100) : mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow), flexGrow: isPhone ? 1 : 0 }}
+          style={{
+            maxHeight: mailroomCompactStages
+              ? Math.max(360, phoneSectionMinHeight - 100)
+              : mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow),
+            flexGrow: mailroomCompactStages ? 1 : 0,
+          }}
         >
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
@@ -947,10 +956,10 @@ export function PoMailroomBoard() {
           boardFlow === 'vertical' ? 'w-full' : ''
         }`}
         style={{
-          width: isPhone ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
-          minWidth: isPhone || boardFlow === 'vertical' ? undefined : 260,
-          maxWidth: isPhone ? phoneSectionWidth : '100%',
-          minHeight: isPhone ? phoneSectionMinHeight : undefined,
+          width: mailroomCompactStages ? phoneSectionWidth : boardFlow === 'vertical' ? '100%' : widthPx,
+          minWidth: mailroomCompactStages || boardFlow === 'vertical' ? undefined : 260,
+          maxWidth: mailroomCompactStages ? phoneSectionWidth : '100%',
+          minHeight: mailroomCompactStages ? phoneSectionMinHeight : undefined,
           flexShrink: 0,
         }}
       >
@@ -975,12 +984,35 @@ export function PoMailroomBoard() {
         <ScrollView
           className="p-2"
           nestedScrollEnabled
-          style={{ maxHeight: isPhone ? Math.max(360, phoneSectionMinHeight - 100) : mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow), flexGrow: isPhone ? 1 : 0 }}
+          style={{
+            maxHeight: mailroomCompactStages
+              ? Math.max(360, phoneSectionMinHeight - 100)
+              : mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow),
+            flexGrow: mailroomCompactStages ? 1 : 0,
+          }}
         >
           {cards.length === 0 ? (
-            <Text className="text-[11px] text-muted text-center py-4 px-2">
-              {columnId === 'dispatched' ? 'No dispatched POs yet' : 'Empty'}
-            </Text>
+            <View className="py-4 px-2 items-center gap-2">
+              <Text className="text-[11px] text-muted text-center">
+                {columnId === 'dispatched'
+                  ? 'No dispatched POs yet'
+                  : columnId === 'to_be_dispatched'
+                    ? 'No open POs yet. Confirm customer POs in PO inbox; they appear here for dispatch.'
+                    : columnId === 'packing'
+                      ? 'Nothing in packing yet. Move confirmed POs here when ready to pack.'
+                      : columnId === 'partial_dispatched'
+                        ? 'No partial shipments awaiting follow-up.'
+                        : 'Empty'}
+              </Text>
+              {columnId === 'to_be_dispatched' ? (
+                <Button
+                  label="Open PO inbox"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => router.push('/inventory/inbound-orders' as never)}
+                />
+              ) : null}
+            </View>
           ) : (
             cards.map((card) => (
               <PoMailroomPoCard
@@ -1023,11 +1055,14 @@ export function PoMailroomBoard() {
     );
   };
 
-  const hasConfirmedPo =
-    columnsRaw.openPos.length > 0 ||
-    columnsRaw.yetToDispatch.length > 0 ||
-    (columnsRaw.partialDispatched?.length ?? 0) > 0 ||
-    columnsRaw.dispatched.length > 0;
+  const mailroomStageTabs = useMemo(
+    () =>
+      orderedColumnMetas.map((col) => ({
+        value: col.column,
+        label: col.title,
+      })),
+    [orderedColumnMetas],
+  );
 
   const reviewStubRow = reviewInboundId
     ? needsReview.find((r) => r.id === reviewInboundId)
@@ -1059,9 +1094,7 @@ export function PoMailroomBoard() {
 
   const nativeQueueSection = (
     <>
-      {!hasConfirmedPo && !needsReview.length ? emptyQueue : null}
-      {hasConfirmedPo || needsReview.length > 0 ? (
-        boardFlow === 'free' && !isPhone ? (
+      {boardFlow === 'free' && !isPhone ? (
           <View className="flex-1 min-h-[280px]">
             <MailroomFreeBoardCanvas
               columnIds={visibleMailroomColumns.map((c) => c.column)}
@@ -1095,15 +1128,19 @@ export function PoMailroomBoard() {
             contentContainerStyle={{
               flexDirection: visibleMailroomColumns.length > 1 ? 'row' : 'column',
               gap: 8,
-              alignItems: 'flex-start',
+              alignItems: mailroomCompactStages ? 'center' : 'flex-start',
+              width: mailroomCompactStages ? '100%' : undefined,
               paddingBottom: 8,
             }}
-            className="flex-1"
+            className="flex-1 w-full"
           >
-            {visibleMailroomColumns.map((col, i) => renderColumn(col.column, col, i))}
+            {visibleMailroomColumns.map((col, i) => (
+              <View key={col.column} className={mailroomCompactStages ? 'w-full items-center' : undefined}>
+                {renderColumn(col.column, col, i)}
+              </View>
+            ))}
           </ScrollView>
-        )
-      ) : null}
+        )}
     </>
   );
 
@@ -1159,9 +1196,20 @@ export function PoMailroomBoard() {
         }
         showLayoutToggle={!isPhone}
       />
+      {!isDesktop && mailroomStageTabs.length > 0 ? (
+        <MailroomStageNav
+          tabs={mailroomStageTabs}
+          value={mobileStage}
+          onChange={(next) => {
+            setMobileStage(next);
+            setBoardFilters((prev) => ({ ...prev, stage: 'all' }));
+          }}
+          className="pt-0.5 pb-1"
+        />
+      ) : null}
       </View>
       <View
-        {...(isPhone ? mobileStagePan.panHandlers : {})}
+        {...(mailroomCompactStages ? mobileStagePan.panHandlers : {})}
         className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}
       >
       {useWebDnD ? (
