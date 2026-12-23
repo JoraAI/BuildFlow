@@ -1100,22 +1100,31 @@ export function PoMailroomBoard() {
           pointerEvents="none"
           className="absolute left-0 right-0 z-50"
           style={[
-            Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 184, zIndex: 9999 } as object) : { bottom: 0, height: 220 },
+            Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, zIndex: 9999 } as object) : { bottom: 0 },
             { transform: [{ translateY: targetDockEntrance }] },
           ]}
         >
-          <View className="absolute inset-0 bg-slate-950/20" />
-          <View className="flex-1 justify-end pb-5 px-3">
-            <View className="self-center mb-3 rounded-lg bg-slate-900 px-3 py-2 flex-row items-center gap-2">
-              <Ionicons name="git-branch-outline" size={14} color="#fff" />
-              <Text className="text-[11px] font-semibold text-white">Move PO to a workflow stage</Text>
+          <View className="mx-2 mb-2 rounded-2xl border border-slate-200 bg-white px-3 pt-3 pb-4" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 20 }}>
+            <View className="flex-row items-center justify-between mb-3">
+              <View className="flex-row items-center gap-2">
+                <View className="w-8 h-8 rounded-lg bg-slate-900 items-center justify-center">
+                  <Ionicons name="git-branch" size={16} color="#fff" />
+                </View>
+                <View>
+                  <Text className="text-[12px] font-bold text-slate-900">Move purchase order</Text>
+                  <Text className="text-[10px] text-slate-500">Choose the next workflow stage</Text>
+                </View>
+              </View>
+              <View className="rounded-md bg-slate-100 px-2 py-1">
+                <Text className="text-[9px] font-semibold text-slate-500">DROP TO MOVE</Text>
+              </View>
             </View>
             <View className="flex-row gap-2">
               {mobileDropTargets.map((target) => {
-                const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'truck-outline' : 'alert-circle-outline';
+                const icon = target === 'packing' ? 'cube' : target === 'dispatched' ? 'truck' : 'alert-circle';
                 const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partial dispatch';
-                const hint = target === 'packing' ? 'Resume preparation' : target === 'dispatched' ? 'Complete shipment' : 'Record outstanding items';
-                const tone = target === 'packing' ? '#6d5bd0' : target === 'dispatched' ? '#16845b' : '#bd7916';
+                const hint = target === 'packing' ? 'Continue preparation' : target === 'dispatched' ? 'Complete shipment' : 'Record balance';
+                const tone = target === 'packing' ? '#6254bd' : target === 'dispatched' ? '#16845b' : '#b7791f';
                 const bounds = mobileTargetBounds[target];
                 const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
                 return (
@@ -1125,18 +1134,27 @@ export function PoMailroomBoard() {
                       if (node) mobileTargetRefs.current.set(target, node);
                       else mobileTargetRefs.current.delete(target);
                     }}
-                    className={`flex-1 min-h-[104px] rounded-xl border px-3 py-3 justify-between ${active ? 'bg-white border-emerald-500' : 'bg-slate-50 border-slate-200'}`}
-                    style={{ shadowColor: '#0f172a', shadowOpacity: active ? 0.22 : 0.12, shadowRadius: 10, elevation: 12 }}
+                    className={`flex-1 min-h-[112px] rounded-xl border px-2.5 py-3 justify-between ${active ? 'bg-slate-50' : 'bg-white'}`}
+                    style={{
+                      borderColor: active ? tone : '#e2e8f0',
+                      borderWidth: active ? 2 : 1,
+                      shadowColor: tone,
+                      shadowOpacity: active ? 0.16 : 0.03,
+                      shadowRadius: 8,
+                      elevation: active ? 5 : 1,
+                    }}
                   >
                     <View className="flex-row items-center justify-between">
-                      <View className="w-10 h-10 rounded-lg items-center justify-center" style={{ backgroundColor: `${tone}18` }}>
-                        <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={23} color={tone} />
+                      <View className="w-10 h-10 rounded-xl items-center justify-center" style={{ backgroundColor: `${tone}14` }}>
+                        <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={22} color={tone} />
                       </View>
-                      {active ? <Ionicons name="checkmark-circle" size={19} color="#16845b" /> : <Ionicons name="arrow-down-circle-outline" size={18} color="#64748b" />}
+                      <View className="w-6 h-6 rounded-full border items-center justify-center" style={{ borderColor: active ? tone : '#cbd5e1', backgroundColor: active ? tone : 'transparent' }}>
+                        <Ionicons name={active ? 'checkmark' : 'arrow-down'} size={13} color={active ? '#fff' : '#64748b'} />
+                      </View>
                     </View>
                     <View>
-                      <Text className="text-[12px] font-bold text-slate-900">{label}</Text>
-                      <Text className="text-[9px] text-slate-500 mt-0.5" numberOfLines={2}>{active ? 'Release to move here' : hint}</Text>
+                      <Text className="text-[11px] font-bold text-slate-900" numberOfLines={1}>{label}</Text>
+                      <Text className="text-[9px] leading-3 text-slate-500 mt-1" numberOfLines={2}>{active ? 'Release to move' : hint}</Text>
                     </View>
                   </View>
                 );
