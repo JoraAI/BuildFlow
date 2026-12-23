@@ -540,7 +540,7 @@ export function PoMailroomBoard() {
     } else {
       targetDockEntrance.setValue(1);
     }
-  }, [mobileDrag != null, targetDockEntrance]);
+  }, [mobileDrag != null, targetDockEntrance, mobileDropTargets]);
 
   useEffect(() => {
     if (!mobileDrag) {
@@ -558,14 +558,15 @@ export function PoMailroomBoard() {
     return () => loop.stop();
   }, [mobileDrag, targetPulse]);
 
+  const mobileDragSource = mobileDrag?.sourceColumn;
   const mobileDropTargets = useMemo(() => {
-    if (!mobileDrag) return [] as MailroomColumnId[];
+    if (!mobileDragSource) return [] as MailroomColumnId[];
     const candidates: MailroomColumnId[] =
-      mobileDrag.sourceColumn === 'to_be_dispatched' ? ['packing'] :
-      mobileDrag.sourceColumn === 'packing' ? ['dispatched', 'partial_dispatched'] :
-      mobileDrag.sourceColumn === 'partial_dispatched' ? ['packing'] : [];
-    return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDrag.sourceColumn, target));
-  }, [mobileDrag]);
+      mobileDragSource === 'to_be_dispatched' ? ['packing'] :
+      mobileDragSource === 'packing' ? ['dispatched', 'partial_dispatched'] :
+      mobileDragSource === 'partial_dispatched' ? ['packing'] : [];
+    return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDragSource, target));
+  }, [mobileDragSource]);
 
   const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
