@@ -4,15 +4,8 @@ import { Ionicons } from '@expo/vector-icons';
 import type { MailroomColumnId } from './mailroom-queue-lanes';
 
 export type WorkflowDockState =
-  | 'hidden'
-  | 'entering'
-  | 'idle'
-  | 'receiving'
-  | 'po-entering'
-  | 'consuming'
-  | 'closing'
-  | 'accepted'
-  | 'error';
+  | 'hidden' | 'entering' | 'idle' | 'receiving' | 'po-entering'
+  | 'consuming' | 'closing' | 'accepted' | 'error';
 
 type Bounds = { left: number; top: number; right: number; bottom: number };
 type Props = {
@@ -22,190 +15,160 @@ type Props = {
   tone: string;
   active: boolean;
   state: WorkflowDockState;
-  /** Reports the aperture bounds in window coordinates (not the station bounds). */
   onMeasured?: (bounds: Bounds) => void;
   onRef?: (node: View | null) => void;
 };
 
 const STATION_HEIGHT = 132;
-const APERTURE_HEIGHT = 66;
 
-/**
- * Compact receiving bin with a single hinged lid that opens on approach. The body and aperture never resize;
- * only the hinged receiving lid, chamber illumination and status indicators animate.
- */
 export function WorkflowDockingStation({
-  destination,
-  label,
-  description,
-  tone,
-  active,
-  state,
-  onMeasured,
-  onRef,
+  destination, label, description, tone, active, state, onMeasured, onRef,
 }: Props) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const apertureRef = useRef<View>(null);
   const measureFrame = useRef<number | null>(null);
-  const trayTilt = useRef(new Animated.Value(0)).current;
-  const chamberGlow = useRef(new Animated.Value(0)).current;
-  const acceptPulse = useRef(new Animated.Value(0)).current;
-  const errorPulse = useRef(new Animated.Value(0)).current;
+  const lidProgress = useRef(new Animated.Value(0)).current;
+  const glow = useRef(new Animated.Value(0)).current;
+  const success = useRef(new Animated.Value(0)).current;
+  const failure = useRef(new Animated.Value(0)).current;
 
   const isReceiving = state === 'receiving' || state === 'po-entering' || state === 'consuming';
   const isVisible = state !== 'hidden';
 
   useEffect(() => {
-    const animations = [
-      Animated.timing(trayTilt, {
+    const animation = Animated.parallel([
+      Animated.spring(lidProgress, {
         toValue: isReceiving ? 1 : 0,
-        duration: isReceiving ? 420 : 520,
-        easing: isReceiving ? Easing.out(Easing.back(1.08)) : Easing.inOut(Easing.cubic),
+        speed: isReceiving ? 18 : 13,
+        bounciness: isReceiving ? 5 : 2,
         useNativeDriver: true,
       }),
-      Animated.timing(chamberGlow, {
-        toValue: state === 'consuming' ? 1 : isReceiving ? 0.72 : 0,
-        duration: state === 'consuming' ? 150 : 230,
+      Animated.timing(glow, {
+        toValue: state === 'consuming' ? 1 : isReceiving ? 0.55 : 0,
+        duration: 220,
         easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
-      Animated.timing(acceptPulse, {
-        toValue: state === 'accepted' ? 1 : 0,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-      Animated.timing(errorPulse, {
-        toValue: state === 'error' ? 1 : 0,
-        duration: 180,
-        useNativeDriver: true,
-      }),
-    ];
-    const animation = Animated.parallel(animations);
+      Animated.timing(success, { toValue: state === 'accepted' ? 1 : 0, duration: 220, useNativeDriver: true }),
+      Animated.timing(failure, { toValue: state === 'error' ? 1 : 0, duration: 180, useNativeDriver: true }),
+    ]);
     animation.start();
     return () => animation.stop();
-  }, [state, isReceiving, trayTilt, chamberGlow, acceptPulse, errorPulse]);
+  }, [state, isReceiving, lidProgress, glow, success, failure]);
 
-  const icon = destination === 'packing'
-    ? 'cube-outline'
-    : destination === 'dispatched'
-      ? 'truck-outline'
-      : 'layers-outline';
-
-  const measureAperture = () => {
-    // Coalesce layout notifications so the last completed layout wins.
+  const measure = () => {
     if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
     measureFrame.current = requestAnimationFrame(() => {
       measureFrame.current = null;
       apertureRef.current?.measureInWindow((left, top, width, height) => {
-        if (width <= 0 || height <= 0) return;
-        onMeasured?.({ left, top, right: left + width, bottom: top + height });
+        if (width > 0 && height > 0) onMeasured?.({ left, top, right: left + width, bottom: top + height });
       });
     });
   };
 
   useEffect(() => {
-    measureAperture();
+    measure();
     return () => {
       if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
       measureFrame.current = null;
     };
   }, [state, windowWidth, windowHeight, active]);
 
-  const lidRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-55deg'] });
-  const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
-  const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
-  const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
-  const errorOpacity = errorPulse.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
+  const lidAngle = lidProgress.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-55deg'] });
+  const lidLift = lidProgress.interpolate({ inputRange: [0, 1], outputRange: [0, -5] });
+  const glowOpacity = glow.interpolate({ inputRange: [0, 1], outputRange: [0.05, 0.5] });
+  const successOpacity = success.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
+  const failureOpacity = failure.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
+
+  const icon = destination === 'packing' ? 'cube-outline' : destination === 'dispatched' ? 'truck-outline' : 'layers-outline';
+  const accent = destination === 'dispatched' ? '#059669' : destination === 'partial-dispatched' ? '#d97706' : tone;
 
   return (
     <View
-      ref={(node) => {
-        onRef?.(node);
-      }}
-      onLayout={measureAperture}
+      ref={onRef}
+      onLayout={measure}
       pointerEvents="none"
       className="flex-1 overflow-hidden rounded-[18px] border"
       style={{
         height: STATION_HEIGHT,
-        backgroundColor: '#f1f5f9',
-        borderColor: state === 'error' ? '#ef4444' : active ? tone : '#cbd5e1',
-        borderWidth: active || state === 'error' ? 1.8 : 1,
-        shadowColor: state === 'error' ? '#ef4444' : tone,
-        shadowOpacity: active || isReceiving || state === 'error' ? 0.42 : 0.12,
-        shadowRadius: active || isReceiving ? 18 : 7,
+        backgroundColor: '#f8fafc',
+        borderColor: state === 'error' ? '#ef4444' : active ? accent : '#cbd5e1',
+        borderWidth: active || state === 'error' ? 2 : 1,
+        shadowColor: accent,
+        shadowOpacity: active || isReceiving ? 0.24 : 0.08,
+        shadowRadius: active || isReceiving ? 14 : 5,
         shadowOffset: { width: 0, height: 3 },
-        elevation: active ? 8 : 3,
+        elevation: active ? 7 : 2,
         opacity: isVisible ? 1 : 0,
       }}
     >
       <View className="flex-row items-center justify-between px-3 pt-2.5">
         <View className="flex-row items-center gap-2">
-          <View className="w-8 h-8 rounded-lg items-center justify-center border" style={{ backgroundColor: '#263545', borderColor: '#405064' }}>
-            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={18} color={tone} />
+          <View className="w-8 h-8 rounded-xl items-center justify-center border" style={{ backgroundColor: destination === 'dispatched' ? '#ecfdf5' : '#fff7ed', borderColor: destination === 'dispatched' ? '#a7f3d0' : '#fed7aa' }}>
+            <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={17} color={accent} />
           </View>
           <View>
-            <Text className="text-[11px] font-bold text-white">{label}</Text>
-            <Text className="text-[9px] text-slate-400">{description}</Text>
+            <Text className="text-[11px] font-bold text-slate-900">{label}</Text>
+            <Text className="text-[9px] text-slate-500">{description}</Text>
           </View>
         </View>
-        <View className="rounded-md px-2 py-1 border" style={{ backgroundColor: state === 'error' ? '#451a1a' : '#263545', borderColor: state === 'error' ? '#7f1d1d' : '#405064' }}>
-          <Text className="text-[8px] font-bold tracking-wide" style={{ color: state === 'error' ? '#fca5a5' : tone }}>
-            {state === 'error' ? 'RETRY' : state === 'accepted' ? 'ACCEPTED' : state === 'po-entering' || state === 'consuming' ? 'DOCKING' : isReceiving ? 'OPEN' : active ? 'TARGET' : 'READY'}
+        <View className="rounded-full px-2 py-1 border" style={{ backgroundColor: isReceiving ? '#ecfdf5' : '#f1f5f9', borderColor: isReceiving ? '#a7f3d0' : '#e2e8f0' }}>
+          <Text className="text-[8px] font-bold tracking-wide" style={{ color: state === 'error' ? '#dc2626' : state === 'accepted' ? '#047857' : isReceiving ? accent : '#64748b' }}>
+            {state === 'error' ? 'RETRY' : state === 'accepted' ? 'DONE' : state === 'po-entering' || state === 'consuming' ? 'RECEIVING' : isReceiving ? 'OPEN' : active ? 'TARGET' : 'READY'}
           </Text>
         </View>
       </View>
 
       <View
         ref={apertureRef}
-        onLayout={measureAperture}
-        className="mx-3 mt-2 flex-1 rounded-t-xl overflow-hidden border"
-        style={{
-          borderColor: isReceiving ? '#0ea5e9' : active ? tone : '#94a3b8',
-          borderBottomWidth: 0,
-          backgroundColor: isReceiving ? '#e0f2fe' : '#e2e8f0',
-          height: APERTURE_HEIGHT,
-        }}
+        onLayout={measure}
+        className="mx-3 mt-2 flex-1 rounded-xl overflow-hidden border"
+        style={{ borderColor: isReceiving ? accent : '#cbd5e1', backgroundColor: '#eaf1f6', height: 70 }}
       >
-        <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: '#bae6fd', opacity: glowOpacity }} />
-        {/* Simple receiving bin: clear body silhouette and a hinged lid. */}
-        <View className="absolute self-center w-20 h-9 rounded-b-lg border-2 items-center justify-center"
-          style={{ top: 23, backgroundColor: isReceiving ? '#f0f9ff' : '#f8fafc', borderColor: isReceiving ? '#0284c7' : '#94a3b8' }}>
-          <View className="w-1 h-5 rounded-full" style={{ backgroundColor: '#5b7b8c' }} />
-          <View className="absolute left-2 right-2 bottom-1 h-px" style={{ backgroundColor: '#67e8f9' }} />
+        <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: destination === 'dispatched' ? '#a7f3d0' : '#fed7aa', opacity: glowOpacity }} />
+
+        {/* Receiving bin body: broad, light front wall and visible inner cavity. */}
+        <View className="absolute left-3 right-3 bottom-1 h-10 rounded-b-xl border-2 overflow-hidden" style={{ backgroundColor: '#dbe7ef', borderColor: '#8da3b5' }}>
+          <View className="absolute left-2 right-2 top-1 h-1 rounded-full" style={{ backgroundColor: '#b4c6d4' }} />
+          <View className="absolute left-0 right-0 bottom-0 h-2" style={{ backgroundColor: '#c4d3df' }} />
+          <View className="absolute self-center top-2 w-1 h-5 rounded-full" style={{ backgroundColor: '#7890a3' }} />
         </View>
-        <View className="absolute self-center w-20 h-1.5 rounded-full"
-          style={{ top: 16, backgroundColor: '#64748b', zIndex: 4 }} />
+
+        {/* Wide lid rotates around the rear hinge. The large face makes the
+            open angle legible at phone width (rather than a tiny lid strip). */}
+        <View className="absolute left-3 right-3 bottom-[48px] h-1 rounded-full" style={{ backgroundColor: '#647b8d', zIndex: 4 }} />
         <Animated.View
           pointerEvents="none"
-          className="absolute self-center w-20 h-5 rounded-t-md border-2 items-center justify-center"
+          className="absolute left-3 right-3 bottom-[48px] h-7 rounded-t-xl border-2 items-center justify-center"
           style={{
-            top: 15,
             zIndex: 5,
-            transform: [{ perspective: 150 }, { rotateX: lidRotation }],
-            backgroundColor: isReceiving ? '#38bdf8' : '#cbd5e1',
-            borderColor: isReceiving ? '#0369a1' : '#64748b',
-            shadowColor: isReceiving ? '#0284c7' : '#475569',
-            shadowOpacity: isReceiving ? 0.9 : 0.35,
-            shadowRadius: 6,
-            elevation: 8,
+            transform: [{ perspective: 260 }, { translateY: lidLift }, { rotateX: lidAngle }],
+            backgroundColor: isReceiving ? '#d1fae5' : '#cbd8e2',
+            borderColor: isReceiving ? '#059669' : '#8197a8',
+            shadowColor: accent,
+            shadowOpacity: isReceiving ? 0.45 : 0.18,
+            shadowRadius: 7,
+            elevation: 9,
           }}
-        />
-        <View className="absolute self-center w-2 h-2 rounded-full border border-slate-200"
-          style={{ top: 13, backgroundColor: '#526779', zIndex: 6 }} />
-        <View className="absolute left-2 right-2 bottom-2 h-[3px] rounded-full bg-slate-700" />
-
-        <Animated.View pointerEvents="none" className="absolute right-2 top-1" style={{ opacity: pulseOpacity, transform: [{ scale: pulseScale }] }}>
-          <Ionicons name="checkmark-circle" size={19} color="#34d399" />
+        >
+          <View className="w-12 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#047857' : '#71879a' }} />
+          <View className="absolute left-2 right-2 bottom-1 h-px" style={{ backgroundColor: '#ffffff' }} />
         </Animated.View>
-        <Animated.View pointerEvents="none" className="absolute right-2 top-1" style={{ opacity: errorOpacity }}>
-          <Ionicons name="alert-circle" size={19} color="#f87171" />
+        <View className="absolute left-5 bottom-[45px] w-2.5 h-2.5 rounded-full border-2 border-white" style={{ backgroundColor: '#647b8d', zIndex: 6 }} />
+        <View className="absolute right-5 bottom-[45px] w-2.5 h-2.5 rounded-full border-2 border-white" style={{ backgroundColor: '#647b8d', zIndex: 6 }} />
+
+        <Animated.View pointerEvents="none" className="absolute right-2 top-2" style={{ opacity: successOpacity }}>
+          <Ionicons name="checkmark-circle" size={19} color="#059669" />
+        </Animated.View>
+        <Animated.View pointerEvents="none" className="absolute right-2 top-2" style={{ opacity: failureOpacity }}>
+          <Ionicons name="alert-circle" size={19} color="#dc2626" />
         </Animated.View>
       </View>
 
-      <View className="h-2 flex-row bg-slate-300 border-t border-slate-400">
-        <View className="flex-1 bg-slate-300" />
-        <View className="w-10 bg-slate-400" />
-        <View className="flex-1 bg-slate-700" />
+      <View className="h-2 flex-row border-t" style={{ backgroundColor: '#cbd5e1', borderTopColor: '#94a3b8' }}>
+        <View className="flex-1" style={{ backgroundColor: '#dbe4eb' }} />
+        <View className="w-10" style={{ backgroundColor: '#9aabba' }} />
+        <View className="flex-1" style={{ backgroundColor: '#dbe4eb' }} />
       </View>
     </View>
   );
