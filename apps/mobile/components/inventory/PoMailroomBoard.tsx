@@ -1,7 +1,7 @@
 /**
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing, Dimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -418,73 +418,68 @@ export function PoMailroomBoard() {
   }, []);
 
   const applyMailroomMove = useCallback(
-    (
+    async (
       srcColumn: MailroomColumnId,
       destColumn: MailroomColumnId,
       payload: { card: MailroomPoCard; lineIds: string[] },
       dragKind: 'po' | 'line',
-    ) => {
-      const moveKind =
-        srcColumn === 'to_be_dispatched' ? ('po' as const) : dragKind;
+    ): Promise<'completed' | 'confirmation' | 'failed'> => {
+      const moveKind = srcColumn === 'to_be_dispatched' ? ('po' as const) : dragKind;
       if (!mailroomDragTransitionAllowed(srcColumn, destColumn)) {
         toast.error('That stage change is not allowed');
-        return;
+        return 'failed';
       }
 
       const destMeta = MAILROOM_COLUMNS.find((c) => c.column === destColumn);
 
       if (destColumn === 'dispatched') {
-        if (srcColumn !== 'packing' && srcColumn !== 'partial_dispatched') return;
+        if (srcColumn !== 'packing' && srcColumn !== 'partial_dispatched') return 'failed';
         const hasOutstanding = payload.card.lines.some(
           (l) => payload.lineIds.includes(l.salesOrderLineId) && l.remainingQty > 0.0001,
         );
         if (!hasOutstanding) {
           toast.error('All outstanding quantities must be dispatched first');
-          return;
+          return 'failed';
         }
-        const lineIds =
-          moveKind === 'po' && srcColumn === 'packing'
-            ? mailroomLineIdsForPoDrag(payload.card, 'packing')
-            : payload.lineIds;
+        const lineIds = moveKind === 'po' && srcColumn === 'packing'
+          ? mailroomLineIdsForPoDrag(payload.card, 'packing')
+          : payload.lineIds;
         setDispatchPreset({ card: payload.card, lineIds });
-        return;
+        return 'confirmation';
       }
 
       if (destColumn === 'partial_dispatched') {
-        const lineIds =
-          moveKind === 'po' && srcColumn === 'packing'
-            ? mailroomLineIdsForPoDrag(payload.card, 'packing')
-            : payload.lineIds;
+        const lineIds = moveKind === 'po' && srcColumn === 'packing'
+          ? mailroomLineIdsForPoDrag(payload.card, 'packing')
+          : payload.lineIds;
         setPartialPreset({ card: payload.card, lineIds });
-        return;
+        return 'confirmation';
       }
 
-      if (destColumn === 'packing' && srcColumn === 'partial_dispatched') {
-        const lineIds =
-          moveKind === 'po'
+      try {
+        if (destColumn === 'packing' && srcColumn === 'partial_dispatched') {
+          const lineIds = moveKind === 'po'
             ? mailroomLineIdsForPoDrag(payload.card, 'partial_dispatched')
             : payload.lineIds;
-        void patchLane
-          .mutateAsync({ salesOrderLineIds: lineIds, lane: 'PACKAGING' })
-          .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
-        return;
-      }
+          await patchLane.mutateAsync({ salesOrderLineIds: lineIds, lane: 'PACKAGING' });
+          return 'completed';
+        }
 
-      if (destMeta?.laneApi) {
-        const lineIds =
-          moveKind === 'po'
+        if (destMeta?.laneApi) {
+          const lineIds = moveKind === 'po'
             ? mailroomLineIdsForPoDrag(payload.card, srcColumn)
             : payload.lineIds;
-        if (lineIds.length === 0) {
-          toast.error('No lines to move');
-          return;
+          if (lineIds.length === 0) {
+            toast.error('No lines to move');
+            return 'failed';
+          }
+          await patchLane.mutateAsync({ salesOrderLineIds: lineIds, lane: destMeta.laneApi });
+          return 'completed';
         }
-        void patchLane
-          .mutateAsync({
-            salesOrderLineIds: lineIds,
-            lane: destMeta.laneApi,
-          })
-          .catch((e) => toast.error(errorMessageFromUnknown(e, 'Could not update stage')));
+        return 'failed';
+      } catch (error) {
+        toast.error(errorMessageFromUnknown(error, 'Could not update stage'));
+        return 'failed';
       }
     },
     [patchLane],
@@ -570,7 +565,7 @@ export function PoMailroomBoard() {
 
 
 
-  const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
+  const mobileOperationLock = useRef(false);\n  const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
     Partial<Record<MailroomColumnId, { left: number; top: number; right: number; bottom: number }>>
   >({});
@@ -606,15 +601,20 @@ export function PoMailroomBoard() {
   }, [mobileIncomingDrag]);
 
   const finishMobileDrag = useCallback((x: number, y: number, dragged: boolean) => {
-    if (!mobileDrag) return;
+    if (!mobileDrag || mobileOperationLock.current) return;
     const target = dragged ? mobileDropTargets.find((id) => {
       const bounds = mobileTargetBounds[id];
       return bounds && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
     }) : undefined;
     if (!target) { setMobileDrag(null); return; }
-    const lineIds = mobileDrag.line ? [mobileDrag.line.salesOrderLineId] : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
+    const snapshot = mobileDrag;
+    const lineIds = snapshot.line
+      ? [snapshot.line.salesOrderLineId]
+      : mailroomLineIdsForPoDrag(snapshot.card, snapshot.sourceColumn);
     const bounds = mobileTargetBounds[target];
     if (!bounds) { setMobileDrag(null); return; }
+
+    mobileOperationLock.current = true;
     const destinationX = (bounds.left + bounds.right) / 2;
     const destinationY = bounds.top + 65;
     poFlightX.setValue(x - 104);
@@ -622,33 +622,60 @@ export function PoMailroomBoard() {
     poFlightScale.setValue(1);
     poFlightOpacity.setValue(1);
     setMobileDockStates((current) => ({ ...current, [target]: 'receiving' }));
-    setMobilePoFlight({ title: mobileDrag.card.poNumber, target });
-    Animated.parallel([
-      Animated.timing(poFlightX, { toValue: destinationX - 104, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
-      Animated.timing(poFlightY, { toValue: destinationY - 34, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
-    ]).start(({ finished }) => {
-      if (!finished) { setMobilePoFlight(null); setMobileDrag(null); setMobileDockStates({}); return; }
-      setMobileDockStates((current) => ({ ...current, [target]: 'po-entering' }));
-      Animated.parallel([
-        Animated.timing(poFlightY, { toValue: destinationY - 48, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(poFlightScale, { toValue: 0.08, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(poFlightOpacity, { toValue: 0, duration: 150, delay: 30, useNativeDriver: true }),
-      ]).start(({ finished: consumed }) => {
-        setMobilePoFlight(null);
-        if (!consumed) { setMobileDrag(null); setMobileDockStates({}); return; }
-        setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
-        setTimeout(() => setMobileDockStates((current) => ({ ...current, [target]: 'closing' })), 80);
-        setTimeout(() => {
-          applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
-          setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
-          setTimeout(() => {
-            setMobileDrag(null);
-            setMobileDockStates({});
-          }, 420);
-        }, 270);
+    setMobilePoFlight({ title: snapshot.card.poNumber, target });
+
+    const runAnimation = (animations: Animated.CompositeAnimation[]) =>
+      new Promise<boolean>((resolve) => {
+        Animated.parallel(animations).start(({ finished }) => resolve(!!finished));
       });
-    });
-  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity]);
+
+    void (async () => {
+      try {
+        const arrived = await runAnimation([
+          Animated.timing(poFlightX, { toValue: destinationX - 104, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightY, { toValue: destinationY - 34, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+        ]);
+        if (!arrived) throw new Error('PO docking animation was interrupted');
+
+        setMobileDockStates((current) => ({ ...current, [target]: 'po-entering' }));
+        const consumed = await runAnimation([
+          Animated.timing(poFlightY, { toValue: destinationY - 48, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightScale, { toValue: 0.08, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightOpacity, { toValue: 0, duration: 150, delay: 30, useNativeDriver: true }),
+        ]);
+        if (!consumed) throw new Error('PO consumption animation was interrupted');
+
+        setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
+        setMobilePoFlight(null);
+        const result = await applyMailroomMove(
+          snapshot.sourceColumn,
+          target,
+          { card: snapshot.card, lineIds },
+          snapshot.line ? 'line' : 'po',
+        );
+
+        setMobileDockStates((current) => ({
+          ...current,
+          [target]: result === 'completed' ? 'accepted' : result === 'failed' ? 'error' : 'closing',
+        }));
+        if (result === 'failed') {
+          setMobilePoFlight(null);
+          return;
+        }
+        if (result === 'completed') {
+          void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+        }
+      } catch (error) {
+        setMobilePoFlight(null);
+        setMobileDockStates((current) => ({ ...current, [target]: 'error' }));
+        toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
+      } finally {
+        mobileOperationLock.current = false;
+        setMobileDrag(null);
+        setTimeout(() => setMobileDockStates((current) => ({ ...current, [target]: 'idle' })), 900);
+      }
+    })();
+  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity, qc]);
 
   const WebDnD =
     Platform.OS === 'web'
