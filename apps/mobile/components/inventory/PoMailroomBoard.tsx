@@ -664,9 +664,9 @@ export function PoMailroomBoard() {
           setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
           return;
         }
+        mobilePendingDockTarget.current = null;
         setMobileDockStates((current) => ({ ...current, [target]: result === 'completed' ? 'accepted' : 'error' }));
         if (result === 'completed') {
-          mobilePendingDockTarget.current = null;
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }
       } catch (error) {
