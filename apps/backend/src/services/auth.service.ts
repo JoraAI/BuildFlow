@@ -463,8 +463,10 @@ export async function sendLoginOtp(identifierRaw: string): Promise<{
   channel: 'sms' | 'email';
   devCode?: string;
 }> {
-  const identifier = identifierRaw.trim();
-  const { issueOtp } = await import('./otp.service');
+  const identifier = String(identifierRaw ?? '').trim();
+  if (!identifier) {
+    throw ApiError.badRequest('Enter email or mobile number');
+  }
 
   if (identifier.includes('@')) {
     const email = identifier.toLowerCase();
@@ -487,6 +489,7 @@ export async function sendLoginOtp(identifierRaw: string): Promise<{
       };
     }
 
+    const { issueOtp } = await import('./otp.service');
     const result = await issueOtp({
       purpose: 'login',
       key: email,
@@ -529,6 +532,7 @@ export async function sendLoginOtp(identifierRaw: string): Promise<{
     };
   }
 
+  const { issueOtp } = await import('./otp.service');
   const result = await issueOtp({
     purpose: 'login',
     key: phone,

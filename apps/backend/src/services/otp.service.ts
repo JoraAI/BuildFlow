@@ -83,19 +83,34 @@ export async function issueOtp(opts: {
 }): Promise<{ sent: true; expiresInSec: number; destinationMasked: string; devCode?: string }> {
   const code = generateOtpCode();
   const redisKey = `otp:${opts.purpose}:${opts.key}`;
-  await redis.set(
-    redisKey,
-    JSON.stringify({
-      hash: hashOtp(code),
-      attempts: 0,
-      channel: opts.channel,
-      destination: opts.destination,
-      // legacy field kept for older invite consumers
-      phone: opts.channel === 'sms' ? opts.destination : undefined,
-    }),
-    'EX',
-    OTP_TTL_SEC,
-  );
+  const skipRedisStore =
+    opts.channel === 'sms' && isOtpTestPhone(opts.destination, env.OTP_TEST_PHONES);
+  if (!skipRedisStore) {
+    try {
+      await redis.set(
+        redisKey,
+        JSON.stringify({
+          hash: hashOtp(code),
+          attempts: 0,
+          channel: opts.channel,
+          destination: opts.destination,
+          // legacy field kept for older invite consumers
+          phone: opts.channel === 'sms' ? opts.destination : undefined,
+        }),
+        'EX',
+        OTP_TTL_SEC,
+      );
+    } catch (err) {
+      logger.error('OTP redis store failed', {
+        purpose: opts.purpose,
+        destination: opts.destination,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw ApiError.badRequest(
+        'Sign-in codes are temporarily unavailable. Please try again in a few minutes.',
+      );
+    }
+  }
 
   const body = `${opts.messagePrefix} ${code}. Valid for 10 minutes.`;
   let delivered = false;
@@ -162,13 +177,38 @@ export async function consumeOtp(opts: {
   // Demo / test-phone bypass only — never accept master OTP for arbitrary shops.
   if (isMasterOtpCode(opts.code) && allowsMasterOtpForDestination(destination)) {
     const redisKey = `otp:${opts.purpose}:${opts.key}`;
-    await redis.del(redisKey);
+    try {
+      await redis.del(redisKey);
+    } catch (err) {
+      logger.warn('OTP redis delete skipped during master bypass', {
+        purpose: opts.purpose,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     return;
   }
 
   const redisKey = `otp:${opts.purpose}:${opts.key}`;
-  const raw = await redis.get(redisKey);
-  if (!raw) throw ApiError.badRequest('OTP expired or not requested. Please send a new code.');
+  let raw: string | null;
+  try {
+    raw = await redis.get(redisKey);
+  } catch (err) {
+    logger.error('OTP redis read failed', {
+      purpose: opts.purpose,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw ApiError.badRequest(
+      'Sign-in verification is temporarily unavailable. Please try again in a few minutes.',
+    );
+  }
+  if (!raw) {
+    if (isOtpTestPhone(destination, env.OTP_TEST_PHONES)) {
+      throw ApiError.badRequest(
+        'No OTP session for this demo number. Use demo code 111111 when enabled, or tap Send code first.',
+      );
+    }
+    throw ApiError.badRequest('OTP expired or not requested. Please send a new code.');
+  }
 
   let payload: {
     hash: string;
