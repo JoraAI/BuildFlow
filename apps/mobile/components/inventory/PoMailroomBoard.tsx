@@ -158,6 +158,24 @@ export function PoMailroomBoard() {
     y: number;
   } | null>(null);
   const [mobileDockStates, setMobileDockStates] = useState<Partial<Record<MailroomColumnId, WorkflowDockState>>>({});
+  // Keep terminal feedback visible briefly, then return the station to its
+  // ready state. This also covers confirmation flows completed by modal callbacks.
+  useEffect(() => {
+    const timers = Object.entries(mobileDockStates)
+      .filter((entry): entry is [MailroomColumnId, 'accepted' | 'error'] =>
+        entry[1] === 'accepted' || entry[1] === 'error',
+      )
+      .map(([target]) =>
+        setTimeout(() => {
+          setMobileDockStates((current) =>
+            current[target] === 'accepted' || current[target] === 'error'
+              ? { ...current, [target]: 'idle' }
+              : current,
+          );
+        }, 1800),
+      );
+    return () => timers.forEach(clearTimeout);
+  }, [mobileDockStates]);
   const [mobilePoFlight, setMobilePoFlight] = useState<{ card: MailroomPoCard; target: MailroomColumnId } | null>(null);
   const poFlightX = React.useRef(new Animated.Value(0)).current;
   const poFlightY = React.useRef(new Animated.Value(0)).current;
@@ -680,11 +698,6 @@ export function PoMailroomBoard() {
         setMobileDrag(null);
         if (!awaitingConfirmation) {
           mobileOperationLock.current = false;
-          setTimeout(() => {
-            if (!mobileUnmounted.current && mobilePendingDockTarget.current !== target) {
-              setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
-            }
-          }, 1200);
         }
       }
     })();
