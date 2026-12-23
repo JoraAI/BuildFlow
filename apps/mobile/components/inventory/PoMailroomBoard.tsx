@@ -517,6 +517,16 @@ export function PoMailroomBoard() {
     [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove],
   );
 
+  const mobileDragSource = mobileDrag?.sourceColumn;
+  const mobileDropTargets = useMemo(() => {
+    if (!mobileDragSource) return [] as MailroomColumnId[];
+    const candidates: MailroomColumnId[] =
+      mobileDragSource === 'to_be_dispatched' ? ['packing'] :
+      mobileDragSource === 'packing' ? ['dispatched', 'partial_dispatched'] :
+      mobileDragSource === 'partial_dispatched' ? ['packing'] : [];
+    return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDragSource, target));
+  }, [mobileDragSource]);
+
   const targetPulse = React.useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (mobileDrag) {
@@ -558,15 +568,7 @@ export function PoMailroomBoard() {
     return () => loop.stop();
   }, [mobileDrag, targetPulse]);
 
-  const mobileDragSource = mobileDrag?.sourceColumn;
-  const mobileDropTargets = useMemo(() => {
-    if (!mobileDragSource) return [] as MailroomColumnId[];
-    const candidates: MailroomColumnId[] =
-      mobileDragSource === 'to_be_dispatched' ? ['packing'] :
-      mobileDragSource === 'packing' ? ['dispatched', 'partial_dispatched'] :
-      mobileDragSource === 'partial_dispatched' ? ['packing'] : [];
-    return candidates.filter((target) => mailroomDragTransitionAllowed(mobileDragSource, target));
-  }, [mobileDragSource]);
+
 
   const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
@@ -638,7 +640,7 @@ export function PoMailroomBoard() {
         setTimeout(() => setMobileDockStates((current) => ({ ...current, [target]: 'closing' })), 80);
         setTimeout(() => {
           applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
-          setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+          setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
           setTimeout(() => {
             setMobileDrag(null);
             setMobileDockStates({});
