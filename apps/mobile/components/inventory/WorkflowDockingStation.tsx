@@ -111,7 +111,7 @@ export function WorkflowDockingStation({
     };
   }, [state, windowWidth, windowHeight, active]);
 
-  const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.02, 0.52] });
+  const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
   const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
   const errorOpacity = errorPulse.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
@@ -130,8 +130,8 @@ export function WorkflowDockingStation({
         borderColor: state === 'error' ? '#ef4444' : active ? tone : '#475569',
         borderWidth: active || state === 'error' ? 1.8 : 1,
         shadowColor: state === 'error' ? '#ef4444' : tone,
-        shadowOpacity: active || state === 'error' ? 0.24 : 0.08,
-        shadowRadius: active ? 12 : 5,
+        shadowOpacity: active || isReceiving || state === 'error' ? 0.42 : 0.12,
+        shadowRadius: active || isReceiving ? 18 : 7,
         shadowOffset: { width: 0, height: 3 },
         elevation: active ? 8 : 3,
         opacity: isVisible ? 1 : 0,
@@ -149,7 +149,7 @@ export function WorkflowDockingStation({
         </View>
         <View className="rounded-md px-2 py-1 border" style={{ backgroundColor: state === 'error' ? '#451a1a' : '#263545', borderColor: state === 'error' ? '#7f1d1d' : '#405064' }}>
           <Text className="text-[8px] font-bold tracking-wide" style={{ color: state === 'error' ? '#fca5a5' : tone }}>
-            {state === 'error' ? 'RETRY' : state === 'accepted' ? 'ACCEPTED' : isReceiving ? 'RECEIVING' : 'READY'}
+            {state === 'error' ? 'RETRY' : state === 'accepted' ? 'ACCEPTED' : state === 'po-entering' || state === 'consuming' ? 'DOCKING' : isReceiving ? 'OPEN' : active ? 'TARGET' : 'READY'}
           </Text>
         </View>
       </View>
@@ -159,25 +159,28 @@ export function WorkflowDockingStation({
         onLayout={measureAperture}
         className="mx-3 mt-2 flex-1 rounded-t-xl overflow-hidden border"
         style={{
-          borderColor: active ? tone : '#64748b',
+          borderColor: isReceiving ? '#5eead4' : active ? tone : '#64748b',
           borderBottomWidth: 0,
-          backgroundColor: '#070d15',
+          backgroundColor: isReceiving ? '#123b43' : '#142632',
           height: APERTURE_HEIGHT,
         }}
       >
         <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: tone, opacity: glowOpacity }} />
-        <View className="absolute left-2 right-2 top-2 h-px bg-white/25" />
+        <View className="absolute left-2 right-2 top-2 h-px bg-cyan-100/70" />
+        <View className="absolute left-3 right-3 top-4 bottom-4 rounded-md border border-cyan-200/30" />
+        <View className="absolute left-5 right-5 top-6 h-px bg-cyan-100/30" />
         <View className="absolute left-2 right-2 bottom-2 h-[3px] rounded-full bg-slate-700" />
-        <View className="absolute left-0 top-0 bottom-0 w-1 bg-slate-600/80" />
-        <View className="absolute right-0 top-0 bottom-0 w-1 bg-slate-600/80" />
+        <View className="absolute left-0 top-0 bottom-0 w-1 bg-cyan-200/70" />
+        <View className="absolute right-0 top-0 bottom-0 w-1 bg-cyan-200/70" />
+        <View className="absolute left-3 right-3 bottom-4 h-1 rounded-full bg-cyan-200/50" />
 
         {/* Shutter is a separate translating layer; its dimensions never change. */}
         <Animated.View
           className="absolute left-0 right-0 top-0 h-8 border-b items-center justify-center"
           style={{
             transform: [{ translateY: shutterY }],
-            backgroundColor: '#aebbc9',
-            borderBottomColor: '#64748b',
+            backgroundColor: '#d8e3ec',
+            borderBottomColor: '#8ba0b2',
             shadowColor: '#020617',
             shadowOpacity: 0.42,
             shadowRadius: 6,
