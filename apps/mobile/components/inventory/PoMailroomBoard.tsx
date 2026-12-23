@@ -89,6 +89,7 @@ import { MailroomWorkflowDestinationTray } from '@/components/inventory/Mailroom
 import { MailroomPoDragPreview } from '@/components/inventory/MailroomPoDragPreview';
 import { deriveDockStationState, mailroomDockStationCopy } from '@/components/inventory/mailroom-dock-ui';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
+import { portalMailroomMobileWorkflow } from '@/components/inventory/mailroom-mobile-workflow-portal';
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone?: 'danger' | 'warning' }) {
   return (
@@ -896,11 +897,13 @@ export function PoMailroomBoard() {
             ))
           )}
         </ScrollView>
-        <MailroomColumnBodyResizeHandle
-          columnId={meta.column}
-          currentHeightPx={mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow)}
-          onResize={boardLayout.setColumnBodyHeight}
-        />
+        {!isPhone ? (
+          <MailroomColumnBodyResizeHandle
+            columnId={meta.column}
+            currentHeightPx={mailroomColumnBodyHeightPx(meta.column, boardLayout.columnsForFlow)}
+            onResize={boardLayout.setColumnBodyHeight}
+          />
+        ) : null}
       </View>
     );
   };
@@ -1008,11 +1011,13 @@ export function PoMailroomBoard() {
             ))
           )}
         </ScrollView>
-        <MailroomColumnBodyResizeHandle
-          columnId={columnId}
-          currentHeightPx={mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow)}
-          onResize={boardLayout.setColumnBodyHeight}
-        />
+        {!isPhone ? (
+          <MailroomColumnBodyResizeHandle
+            columnId={columnId}
+            currentHeightPx={mailroomColumnBodyHeightPx(columnId, boardLayout.columnsForFlow)}
+            onResize={boardLayout.setColumnBodyHeight}
+          />
+        ) : null}
       </View>
     );
   };
@@ -1214,51 +1219,81 @@ export function PoMailroomBoard() {
         </View>
       ) : null}
 
-      {isPhone && Platform.OS === 'web' && mobileDrag && mobileDropTargets.length > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          className="absolute left-0 right-0 z-[9999]"
-          style={[
-            Platform.OS === 'web' ? ({ position: 'fixed', bottom: 0, zIndex: 9999 } as object) : { bottom: 0, zIndex: 9999 },
-            { transform: [{ translateY: targetDockEntrance }] },
-          ]}
-        >
-          <MailroomWorkflowDestinationTray bottomInset={safeAreaInsets.bottom} webBottomOffset={88}>
-            {renderWorkflowDockStations()}
-          </MailroomWorkflowDestinationTray>
-        </Animated.View>
-      ) : null}
-
-      {isPhone && Platform.OS === 'web' && mobileDrag && !mobilePoFlight ? (
-        <MailroomPoDragPreview card={mobileDrag.card} x={mobileDrag.x} y={mobileDrag.y} />
-      ) : null}
-
-      {isPhone && Platform.OS === 'web' && mobilePoFlight ? (
-        <Animated.View
-          pointerEvents="none"
-          className="absolute left-0 top-0 z-[10001] rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
-          style={[
-            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 10002 } as object) : { zIndex: 30, elevation: 30 },
+      {portalMailroomMobileWorkflow(
+        <View
+          pointerEvents="box-none"
+          style={
             {
-              width: 208,
-              transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
-              opacity: poFlightOpacity,
-              shadowColor: '#0f172a',
-              shadowOpacity: 0.24,
-              shadowRadius: 12,
-            },
-          ]}
+              position: 'fixed',
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: '100%',
+              zIndex: 9998,
+            } as object
+          }
         >
-          <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
-            <Ionicons name="document-text-outline" size={18} color="#0369a1" />
-          </View>
-          <View className="flex-1">
-            <Text className="text-[9px] font-semibold tracking-wide text-slate-500">PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES</Text>
-            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}</Text>
-            <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobilePoFlight.card.customerName}</Text>
-          </View>
-        </Animated.View>
-      ) : null}
+          {mobileDrag && mobileDropTargets.length > 0 ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                width: '100%',
+                bottom: 88 + safeAreaInsets.bottom,
+              }}
+            >
+              <Animated.View style={{ transform: [{ translateY: targetDockEntrance }] }}>
+                <MailroomWorkflowDestinationTray
+                  docked
+                  bottomInset={safeAreaInsets.bottom}
+                  webBottomOffset={88}
+                >
+                  {renderWorkflowDockStations()}
+                </MailroomWorkflowDestinationTray>
+              </Animated.View>
+            </View>
+          ) : null}
+          {mobileDrag && !mobilePoFlight ? (
+            <MailroomPoDragPreview card={mobileDrag.card} x={mobileDrag.x} y={mobileDrag.y} />
+          ) : null}
+          {mobilePoFlight ? (
+            <Animated.View
+              pointerEvents="none"
+              className="rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
+              style={[
+                { position: 'fixed', zIndex: 10002 } as object,
+                {
+                  width: 208,
+                  transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
+                  opacity: poFlightOpacity,
+                  shadowColor: '#0f172a',
+                  shadowOpacity: 0.24,
+                  shadowRadius: 12,
+                },
+              ]}
+            >
+              <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
+                <Ionicons name="document-text-outline" size={18} color="#0369a1" />
+              </View>
+              <View className="flex-1">
+                <Text className="text-[9px] font-semibold tracking-wide text-slate-500">
+                  PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES
+                </Text>
+                <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>
+                  {mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}
+                </Text>
+                <Text className="text-[9px] text-slate-500" numberOfLines={1}>
+                  {mobilePoFlight.card.customerName}
+                </Text>
+              </View>
+            </Animated.View>
+          ) : null}
+        </View>,
+        isPhone && Platform.OS === 'web' && (mobileDrag != null || mobilePoFlight != null),
+      )}
 
 
 
@@ -1287,7 +1322,7 @@ export function PoMailroomBoard() {
                   { transform: [{ translateY: targetDockEntrance }] },
                 ]}
               >
-                <MailroomWorkflowDestinationTray bottomInset={0} fixedOnWeb={false}>
+                <MailroomWorkflowDestinationTray docked bottomInset={0}>
                   {renderWorkflowDockStations()}
                 </MailroomWorkflowDestinationTray>
               </Animated.View>

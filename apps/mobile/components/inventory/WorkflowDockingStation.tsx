@@ -135,8 +135,11 @@ export function WorkflowDockingStation({
       ref={(node) => onRef?.(node)}
       onLayout={measureHitTarget}
       pointerEvents="none"
-      className="flex-1 rounded-[20px] border"
+      className="rounded-[20px] border"
       style={{
+        flex: 1,
+        minWidth: 0,
+        maxWidth: '100%',
         minHeight: STATION_HEIGHT,
         backgroundColor: '#f8fafc',
         borderColor: state === 'error' ? '#fca5a5' : active || isReceiving ? tone : '#e2e8f0',
