@@ -18,3 +18,17 @@ export function mailroomGlassSurface(strength: 'soft' | 'firm' = 'soft') {
     borderWidth: 1,
   };
 }
+
+/** Full-viewport scrim behind mobile mailroom drag UI. */
+export function mailroomGlassBackdrop() {
+  if (Platform.OS === 'web') {
+    return {
+      backgroundColor: 'rgba(248, 250, 252, 0.52)',
+      backdropFilter: 'blur(16px) saturate(160%)',
+      WebkitBackdropFilter: 'blur(16px) saturate(160%)',
+    } as object;
+  }
+  return {
+    backgroundColor: 'rgba(241, 245, 249, 0.88)',
+  };
+}

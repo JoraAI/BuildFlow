@@ -86,6 +86,7 @@ import {
 } from '@/components/inventory/MailroomColumnHeader';
 import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
 import { MailroomWorkflowFloatingDock } from '@/components/inventory/MailroomWorkflowFloatingDock';
+import { MailroomWorkflowGlassOverlay } from '@/components/inventory/MailroomWorkflowGlassOverlay';
 import { MailroomPoDragPreview, MailroomPoGlassChip } from '@/components/inventory/MailroomPoDragPreview';
 import { deriveDockStationState, mailroomDockStationCopy } from '@/components/inventory/mailroom-dock-ui';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
@@ -730,6 +731,8 @@ export function PoMailroomBoard() {
           label={copy.label}
           description={copy.description}
           tone={copy.tone}
+          lidTint={copy.lidTint}
+          cavityTint={copy.cavityTint}
           active={activeVisual}
           state={state}
           onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
@@ -1232,6 +1235,7 @@ export function PoMailroomBoard() {
             } as object
           }
         >
+          <MailroomWorkflowGlassOverlay visible={mobileDrag != null || mobilePoFlight != null} />
           {mobileDrag && mobileDropTargets.length > 0 ? (
             <View
               pointerEvents="none"
@@ -1241,6 +1245,7 @@ export function PoMailroomBoard() {
                 right: 0,
                 width: '100%',
                 bottom: 88 + safeAreaInsets.bottom,
+                zIndex: 2,
               }}
             >
               <Animated.View style={{ transform: [{ translateY: targetDockEntrance }] }}>
@@ -1290,6 +1295,7 @@ export function PoMailroomBoard() {
           }}
         >
           <View pointerEvents="box-none" style={{ flex: 1 }}>
+            <MailroomWorkflowGlassOverlay visible={mobileDrag != null || mobilePoFlight != null} />
             {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
               <Animated.View
                 pointerEvents="none"
