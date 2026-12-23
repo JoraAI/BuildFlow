@@ -2,7 +2,7 @@
  * Enterprise IM — PO mailroom kanban (open → packaging → dispatched).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing, Dimensions } from 'react-native';
+import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing, Dimensions, Modal } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1175,7 +1175,7 @@ export function PoMailroomBoard() {
         </View>
       ) : null}
 
-      {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
+      {isPhone && Platform.OS === 'web' && mobileDrag && mobileDropTargets.length > 0 ? (
         <Animated.View pointerEvents="none" className="absolute z-[9999]"
           style={[Platform.OS === 'web' ? ({ position: 'fixed', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 9999 } as object) : { left: 0, right: 0, bottom: safeAreaInsets.bottom }, { transform: [{ translateY: targetDockEntrance }] }]}>
           <View className="w-full rounded-t-[24px] border-t border-slate-200 bg-slate-50 px-3 pt-3 pb-4"
@@ -1203,7 +1203,7 @@ export function PoMailroomBoard() {
         </Animated.View>
       ) : null}
 
-      {isPhone && mobilePoFlight ? (
+      {isPhone && Platform.OS === 'web' && mobilePoFlight ? (
         <Animated.View
           pointerEvents="none"
           className="absolute left-0 top-0 z-[10001] rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
@@ -1230,6 +1230,69 @@ export function PoMailroomBoard() {
         </Animated.View>
       ) : null}
 
+
+
+      {/* Native drag UI lives in a transparent window-level modal so its
+          measureInWindow targets and PanResponder page coordinates share the
+          same coordinate space, independent of parent scroll/overflow. */}
+      {Platform.OS !== 'web' ? (
+        <Modal
+          transparent
+          visible={isPhone && (mobileDrag != null || mobilePoFlight != null)}
+          animationType="none"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => {
+            if (mobileOperationLock.current) return;
+            setMobileDrag(null);
+            setMobilePoFlight(null);
+          }}
+        >
+          <View pointerEvents="box-none" style={{ flex: 1 }}>
+            {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
+              <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: safeAreaInsets.bottom, zIndex: 20 }, { transform: [{ translateY: targetDockEntrance }] }]}>
+                <View className="w-full rounded-t-[24px] border-t border-slate-200 bg-slate-50 px-3 pt-3 pb-4"
+                  style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22 }}>
+                  <View className="flex-row items-center justify-between px-1 mb-3">
+                    <View><Text className="text-[12px] font-bold text-slate-900">Workflow destinations</Text><Text className="text-[10px] text-slate-500">Guide the PO into the next stage</Text></View>
+                    <View className="rounded-full bg-white border border-slate-200 px-2.5 py-1"><Text className="text-[8px] font-bold tracking-wide text-slate-500">DOCK TO MOVE</Text></View>
+                  </View>
+                  <View className="flex-row gap-2">
+                    {mobileDropTargets.map((target) => {
+                      const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partial dispatch';
+                      const description = target === 'packing' ? 'Prepare shipment' : target === 'dispatched' ? 'Complete shipment' : 'Record balance';
+                      const tone = target === 'packing' ? '#5145cd' : target === 'dispatched' ? '#087f5b' : '#b66a08';
+                      const bounds = mobileTargetBounds[target];
+                      const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
+                      const storedState = mobileDockStates[target];
+                      const state = active && (!storedState || storedState === 'idle') ? 'receiving' : storedState ?? 'idle';
+                      return <WorkflowDockingStation key={target} destination={target} label={label} description={description} tone={tone}
+                        active={active || state === 'receiving' || state === 'consuming'} state={state}
+                        onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
+                        onRef={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }} />;
+                    })}
+                  </View>
+                </View>
+              </Animated.View>
+            ) : null}
+            {isPhone && mobilePoFlight ? (
+              <Animated.View pointerEvents="none" className="absolute left-0 top-0 rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
+                style={[{ position: 'absolute', zIndex: 10, elevation: 10, width: 208 },
+                  { transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }], opacity: poFlightOpacity,
+                    shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 12 }]}>
+                <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
+                  <Ionicons name="document-text-outline" size={18} color="#0369a1" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-[9px] font-semibold tracking-wide text-slate-500">PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES</Text>
+                  <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}</Text>
+                  <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobilePoFlight.card.customerName}</Text>
+                </View>
+              </Animated.View>
+            ) : null}
+          </View>
+        </Modal>
+      ) : null}
 
 
       <MailroomDispatchConfirmModal
