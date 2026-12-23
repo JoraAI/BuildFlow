@@ -85,8 +85,8 @@ import {
   MailroomCollapsedColumnRail,
 } from '@/components/inventory/MailroomColumnHeader';
 import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
-import { MailroomWorkflowDestinationTray } from '@/components/inventory/MailroomWorkflowDestinationTray';
-import { MailroomPoDragPreview } from '@/components/inventory/MailroomPoDragPreview';
+import { MailroomWorkflowFloatingDock } from '@/components/inventory/MailroomWorkflowFloatingDock';
+import { MailroomPoDragPreview, MailroomPoGlassChip } from '@/components/inventory/MailroomPoDragPreview';
 import { deriveDockStationState, mailroomDockStationCopy } from '@/components/inventory/mailroom-dock-ui';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 import { portalMailroomMobileWorkflow } from '@/components/inventory/mailroom-mobile-workflow-portal';
@@ -730,8 +730,6 @@ export function PoMailroomBoard() {
           label={copy.label}
           description={copy.description}
           tone={copy.tone}
-          lidTint={copy.lidTint}
-          cavityTint={copy.cavityTint}
           active={activeVisual}
           state={state}
           onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
@@ -1246,13 +1244,9 @@ export function PoMailroomBoard() {
               }}
             >
               <Animated.View style={{ transform: [{ translateY: targetDockEntrance }] }}>
-                <MailroomWorkflowDestinationTray
-                  docked
-                  bottomInset={safeAreaInsets.bottom}
-                  webBottomOffset={88}
-                >
+                <MailroomWorkflowFloatingDock>
                   {renderWorkflowDockStations()}
-                </MailroomWorkflowDestinationTray>
+                </MailroomWorkflowFloatingDock>
               </Animated.View>
             </View>
           ) : null}
@@ -1262,33 +1256,15 @@ export function PoMailroomBoard() {
           {mobilePoFlight ? (
             <Animated.View
               pointerEvents="none"
-              className="rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
               style={[
                 { position: 'fixed', zIndex: 10002 } as object,
                 {
-                  width: 208,
                   transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
                   opacity: poFlightOpacity,
-                  shadowColor: '#0f172a',
-                  shadowOpacity: 0.24,
-                  shadowRadius: 12,
                 },
               ]}
             >
-              <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
-                <Ionicons name="document-text-outline" size={18} color="#0369a1" />
-              </View>
-              <View className="flex-1">
-                <Text className="text-[9px] font-semibold tracking-wide text-slate-500">
-                  PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES
-                </Text>
-                <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>
-                  {mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}
-                </Text>
-                <Text className="text-[9px] text-slate-500" numberOfLines={1}>
-                  {mobilePoFlight.card.customerName}
-                </Text>
-              </View>
+              <MailroomPoGlassChip card={mobilePoFlight.card} />
             </Animated.View>
           ) : null}
         </View>,
@@ -1318,13 +1294,13 @@ export function PoMailroomBoard() {
               <Animated.View
                 pointerEvents="none"
                 style={[
-                  { position: 'absolute', left: 0, right: 0, bottom: safeAreaInsets.bottom, zIndex: 20 },
+                  { position: 'absolute', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 20 },
                   { transform: [{ translateY: targetDockEntrance }] },
                 ]}
               >
-                <MailroomWorkflowDestinationTray docked bottomInset={0}>
+                <MailroomWorkflowFloatingDock>
                   {renderWorkflowDockStations()}
-                </MailroomWorkflowDestinationTray>
+                </MailroomWorkflowFloatingDock>
               </Animated.View>
             ) : null}
             {isPhone && mobileDrag && !mobilePoFlight ? (
@@ -1336,18 +1312,17 @@ export function PoMailroomBoard() {
               />
             ) : null}
             {isPhone && mobilePoFlight ? (
-              <Animated.View pointerEvents="none" className="absolute left-0 top-0 rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
-                style={[{ position: 'absolute', zIndex: 10, elevation: 10, width: 208 },
-                  { transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }], opacity: poFlightOpacity,
-                    shadowColor: '#0f172a', shadowOpacity: 0.24, shadowRadius: 12 }]}>
-                <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
-                  <Ionicons name="document-text-outline" size={18} color="#0369a1" />
-                </View>
-                <View className="flex-1">
-                  <Text className="text-[9px] font-semibold tracking-wide text-slate-500">PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES</Text>
-                  <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}</Text>
-                  <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobilePoFlight.card.customerName}</Text>
-                </View>
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  { position: 'absolute', left: 0, top: 0, zIndex: 10, elevation: 10 },
+                  {
+                    transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
+                    opacity: poFlightOpacity,
+                  },
+                ]}
+              >
+                <MailroomPoGlassChip card={mobilePoFlight.card} />
               </Animated.View>
             ) : null}
           </View>
