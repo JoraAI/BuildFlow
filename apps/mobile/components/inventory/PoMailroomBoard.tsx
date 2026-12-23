@@ -156,7 +156,7 @@ export function PoMailroomBoard() {
     y: number;
   } | null>(null);
   const [mobileDockStates, setMobileDockStates] = useState<Partial<Record<MailroomColumnId, WorkflowDockState>>>({});
-  const [mobilePoFlight, setMobilePoFlight] = useState<{ title: string; target: MailroomColumnId } | null>(null);
+  const [mobilePoFlight, setMobilePoFlight] = useState<{ card: MailroomPoCard; target: MailroomColumnId } | null>(null);
   const poFlightX = React.useRef(new Animated.Value(0)).current;
   const poFlightY = React.useRef(new Animated.Value(0)).current;
   const poFlightScale = React.useRef(new Animated.Value(1)).current;
@@ -617,13 +617,13 @@ export function PoMailroomBoard() {
 
     mobileOperationLock.current = true;
     const destinationX = (bounds.left + bounds.right) / 2;
-    const destinationY = bounds.top + 65;
+    const destinationY = (bounds.top + bounds.bottom) / 2;
     poFlightX.setValue(x - 104);
     poFlightY.setValue(y - 34);
     poFlightScale.setValue(1);
     poFlightOpacity.setValue(1);
     setMobileDockStates((current) => ({ ...current, [target]: 'receiving' }));
-    setMobilePoFlight({ title: snapshot.card.poNumber, target });
+    setMobilePoFlight({ card: snapshot.card, target });
 
     const runAnimation = (animations: Animated.CompositeAnimation[]) =>
       new Promise<boolean>((resolve) => {
@@ -1189,8 +1189,9 @@ export function PoMailroomBoard() {
             <Ionicons name="document-text-outline" size={18} color="#0369a1" />
           </View>
           <View className="flex-1">
-            <Text className="text-[10px] font-semibold text-slate-500">MOVING PURCHASE ORDER</Text>
-            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.title}</Text>
+            <Text className="text-[9px] font-semibold tracking-wide text-slate-500">PURCHASE ORDER · {mobilePoFlight.card.lineCount} LINES</Text>
+            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.card.externalPoNumber || mobilePoFlight.card.soNumber}</Text>
+            <Text className="text-[9px] text-slate-500" numberOfLines={1}>{mobilePoFlight.card.customerName}</Text>
           </View>
         </Animated.View>
       ) : null}
