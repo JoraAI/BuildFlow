@@ -48,6 +48,7 @@ import {
   type PartialReasonRow,
 } from '@/components/inventory/MailroomPartialReasonModal';
 import { MailroomPoDetailDrawer } from '@/components/inventory/MailroomPoDetailDrawer';
+import { MailroomPoLinesSheet } from '@/components/inventory/MailroomPoLinesSheet';
 import { MailroomColumnReorderSheet } from '@/components/inventory/MailroomColumnReorderSheet';
 import { MailroomColumnResizeHandle } from '@/components/inventory/MailroomColumnResizeHandle';
 import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
@@ -171,6 +172,10 @@ export function PoMailroomBoard() {
     lineIds: string[];
   } | null>(null);
   const [detailSalesOrderId, setDetailSalesOrderId] = useState<string | null>(null);
+  const [mailroomPoInspect, setMailroomPoInspect] = useState<{
+    card: MailroomPoCard;
+    columnId: MailroomColumnId;
+  } | null>(null);
   const [mobileDrag, setMobileDrag] = useState<{
     sourceColumn: MailroomColumnId;
     card: MailroomPoCard;
@@ -693,6 +698,46 @@ export function PoMailroomBoard() {
     const bounds = mobileTargetBounds[target];
     if (!bounds || lineIds.length === 0) { setMobileDrag(null); return; }
 
+    const needsConfirmationModal = target === 'dispatched' || target === 'partial_dispatched';
+    const fastLaneMove = !needsConfirmationModal;
+    const movePayload = { card: snapshot.card, lineIds };
+    const moveKind = snapshot.line ? ('line' as const) : ('po' as const);
+
+    if (fastLaneMove && target === 'packing') {
+      mobileOperationLock.current = true;
+      mobilePendingDockTarget.current = target;
+      setMobileDrag(null);
+      setMobileDockStates((current) => ({
+        ...current,
+        [target]: transitionWorkflowDockState(current[target], 'receiving'),
+      }));
+      void (async () => {
+        try {
+          const result = await applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind);
+          mobilePendingDockTarget.current = null;
+          setMobileDockStates((current) => ({
+            ...current,
+            [target]: transitionWorkflowDockState(current[target], result === 'completed' ? 'accepted' : 'error'),
+          }));
+          if (result === 'completed') {
+            await refetchMailroomBoard();
+            focusMobileStage(mailroomStageAfterTransition(snapshot.sourceColumn, target));
+          }
+        } catch (error) {
+          setMobileDockStates((current) => ({
+            ...current,
+            [target]: transitionWorkflowDockState(current[target], 'error'),
+          }));
+          toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
+          mobilePendingDockTarget.current = null;
+        } finally {
+          mobileOperationLock.current = false;
+          setMobileDockStates({});
+        }
+      })();
+      return;
+    }
+
     mobileOperationLock.current = true;
     mobilePendingDockTarget.current = target;
     const destinationX = (bounds.left + bounds.right) / 2;
@@ -704,10 +749,6 @@ export function PoMailroomBoard() {
     setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'receiving') }));
     setMobilePoFlight({ card: snapshot.card, target });
     let awaitingConfirmation = false;
-    const needsConfirmationModal = target === 'dispatched' || target === 'partial_dispatched';
-    const fastLaneMove = !needsConfirmationModal;
-    const movePayload = { card: snapshot.card, lineIds };
-    const moveKind = snapshot.line ? ('line' as const) : ('po' as const);
     const laneMovePromise = fastLaneMove
       ? applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind)
       : null;
@@ -1105,9 +1146,18 @@ export function PoMailroomBoard() {
                 key={`${columnId}-${card.salesOrderId}`}
                 card={card}
                 wide={wide}
-                expanded={expandedPoIds.has(card.salesOrderId)}
-                onToggleExpand={() => togglePoExpanded(card.salesOrderId)}
-                onOpenDetails={() => setDetailSalesOrderId(card.salesOrderId)}
+                summaryOnly={mailroomCompactStages}
+                expanded={mailroomCompactStages ? false : expandedPoIds.has(card.salesOrderId)}
+                onToggleExpand={() =>
+                  mailroomCompactStages
+                    ? setMailroomPoInspect({ card, columnId })
+                    : togglePoExpanded(card.salesOrderId)
+                }
+                onOpenDetails={() =>
+                  mailroomCompactStages
+                    ? setMailroomPoInspect({ card, columnId })
+                    : setDetailSalesOrderId(card.salesOrderId)
+                }
                 poDragHandle={
                   allowDrag && card.lines[0]?.mailroomLane !== 'DISPATCHED' ? (
                     <PoMailroomDragGrip
@@ -1589,6 +1639,8 @@ export function PoMailroomBoard() {
         }}
         onSubmit={submitPartialReasons}
       />
+
+      <MailroomPoLinesSheet inspect={mailroomPoInspect} onClose={() => setMailroomPoInspect(null)} />
 
       <MailroomPoDetailDrawer
         salesOrderId={detailSalesOrderId}

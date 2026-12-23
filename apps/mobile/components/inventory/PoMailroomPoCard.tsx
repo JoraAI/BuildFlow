@@ -129,6 +129,7 @@ export function PoMailroomPoCardHeader({
   leading,
   wide,
   onOpenDetails,
+  summaryOnly,
 }: {
   card: MailroomPoCard;
   expanded: boolean;
@@ -136,6 +137,7 @@ export function PoMailroomPoCardHeader({
   leading?: React.ReactNode;
   wide?: boolean;
   onOpenDetails?: () => void;
+  summaryOnly?: boolean;
 }) {
   const poLabel = poLabelFromCard(card);
   const urgency = mailroomCardUrgencyBadge(card);
@@ -203,11 +205,21 @@ export function PoMailroomPoCardHeader({
                 <Ionicons name="document-text-outline" size={18} color="#64748b" />
               </Pressable>
             ) : null}
-            <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color="#64748b" />
+            {summaryOnly ? (
+              <Ionicons name="chevron-forward" size={20} color="#64748b" />
+            ) : (
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={20} color="#64748b" />
+            )}
           </View>
         </View>
         {!expanded ? (
-          <Text className="text-[10px] text-muted mt-1.5">{Platform.OS === 'web' ? 'Expand items · drag ≡ to move stage' : 'Expand items · hold the move grip, then drop on a pulsing destination'}</Text>
+          <Text className="text-[10px] text-muted mt-1.5">
+            {summaryOnly
+              ? 'Tap for items · hold ≡ to move stage'
+              : Platform.OS === 'web'
+                ? 'Expand items · drag ≡ to move stage'
+                : 'Expand items · hold the move grip, then drop on a pulsing destination'}
+          </Text>
         ) : null}
       </Pressable>
     </View>
@@ -222,6 +234,8 @@ type PoCardProps = {
   renderLine?: (line: MailroomBoardLine) => React.ReactNode;
   wide?: boolean;
   onOpenDetails?: () => void;
+  /** List shows PO summary only; tap opens the lines sheet. */
+  summaryOnly?: boolean;
 };
 
 export function PoMailroomPoCard({
@@ -232,7 +246,9 @@ export function PoMailroomPoCard({
   renderLine,
   wide,
   onOpenDetails,
+  summaryOnly = false,
 }: PoCardProps) {
+  const showLinesInline = expanded && !summaryOnly;
   return (
     <View
       className={`rounded-2xl border-2 bg-card overflow-hidden mb-3 ${mailroomPoSlaBorder(card)}`}
@@ -240,13 +256,14 @@ export function PoMailroomPoCard({
     >
       <PoMailroomPoCardHeader
         card={card}
-        expanded={expanded}
+        expanded={showLinesInline}
         onToggleExpand={onToggleExpand}
         leading={poDragHandle}
         wide={wide}
         onOpenDetails={onOpenDetails}
+        summaryOnly={summaryOnly}
       />
-      {expanded ? (
+      {showLinesInline ? (
         <View className="border-t border-border/80">
           <Text className="text-[10px] font-semibold text-muted uppercase tracking-wide px-3 pt-2 pb-1">
             Items on this PO

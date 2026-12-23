@@ -733,31 +733,42 @@ export async function patchMailroomLane(
   // Validate the return-to-Packing operation before clearing any hold. A failed
   // validation must leave the line in Partial Dispatched with its active reason.
   if (input.lane === 'PACKAGING' && fromLane === 'PARTIAL_DISPATCHED') {
+    const salesOrderIds = [...new Set(lines.map((line) => line.salesOrderId))];
+    const poLines = await prisma.salesOrderLine.findMany({
+      where: {
+        salesOrderId: { in: salesOrderIds },
+        mailroomLane: 'PARTIAL_DISPATCHED',
+        salesOrder: { companyId },
+      },
+      select: { id: true, quantity: true, deliveredQty: true },
+    });
+    const expandedIds = poLines.map((line) => line.id);
     const openLines = await listOpenShipments(companyId, userId, role);
     const openById = new Map(openLines.map((line) => [line.salesOrderLineId, line]));
-    for (const line of lines) {
+    const hasOutstanding = poLines.some((line) => {
       const remaining =
         openById.get(line.id)?.remainingQty ??
         Number(line.quantity) - Number(line.deliveredQty);
-      if (remaining <= 0.0001) {
-        throw ApiError.badRequest('Nothing outstanding — dispatch remaining qty instead');
-      }
+      return remaining > 0.0001;
+    });
+    if (!hasOutstanding) {
+      throw ApiError.badRequest('Nothing outstanding — dispatch remaining qty instead');
     }
     const now = new Date();
     await prisma.$transaction(async (tx) => {
       const updated = await tx.salesOrderLine.updateMany({
-        where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: 'PARTIAL_DISPATCHED' },
+        where: { id: { in: expandedIds }, salesOrder: { companyId }, mailroomLane: 'PARTIAL_DISPATCHED' },
         data: { mailroomLane: 'PACKAGING' },
       });
-      if (updated.count !== ids.length) {
+      if (updated.count !== expandedIds.length) {
         throw ApiError.conflict('One or more lines changed while returning to Packing. Refresh and retry.');
       }
       await tx.salesOrderLinePartialHold.updateMany({
-        where: { companyId, salesOrderLineId: { in: ids }, active: true },
+        where: { companyId, salesOrderLineId: { in: expandedIds }, active: true },
         data: { active: false, clearedAt: now },
       });
     });
-    return { updated: ids.length, lane: input.lane };
+    return { updated: expandedIds.length, lane: input.lane };
   }
 
   if (input.lane === 'PARTIAL_DISPATCHED') {
