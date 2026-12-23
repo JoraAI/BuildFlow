@@ -568,7 +568,7 @@ export function PoMailroomBoard() {
       return;
     }
     setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'idle'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
-  }, [mobileDrag != null, mobileDropTargets]);
+  }, [mobileDrag?.sourceColumn]);
 
   const measureMobileDockTarget = useCallback((target: MailroomColumnId, bounds: { left: number; top: number; right: number; bottom: number }) => {
     setMobileTargetBounds((current) => ({ ...current, [target]: bounds }));
@@ -620,10 +620,12 @@ export function PoMailroomBoard() {
         if (!consumed) { setMobileDrag(null); setMobileDockStates({}); return; }
         setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
         setTimeout(() => {
-          setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
-          setMobileDrag(null);
           applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
-          setTimeout(() => setMobileDockStates({}), 420);
+          setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+          setTimeout(() => {
+            setMobileDrag(null);
+            setMobileDockStates({});
+          }, 420);
         }, 270);
       });
     });
