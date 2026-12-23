@@ -31,8 +31,8 @@ const STATION_HEIGHT = 132;
 const APERTURE_HEIGHT = 66;
 
 /**
- * Fixed-size industrial receiving bay. The body and aperture never resize;
- * only the shutter, chamber illumination and status indicators animate.
+ * Fixed-size industrial receiving bay with a clearly visible hinged lid. The body and aperture never resize;
+ * only the hinged receiving lid, chamber illumination and status indicators animate.
  */
 export function WorkflowDockingStation({
   destination,
@@ -111,7 +111,7 @@ export function WorkflowDockingStation({
     };
   }, [state, windowWidth, windowHeight, active]);
 
-  const trayRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-58deg'] });
+  const trayRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '58deg'] });
   const trayLift = trayTilt.interpolate({ inputRange: [0, 1], outputRange: [0, -13] });
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
@@ -176,30 +176,7 @@ export function WorkflowDockingStation({
         <View className="absolute right-0 top-0 bottom-0 w-1 bg-cyan-200/70" />
         <View className="absolute left-3 right-3 bottom-4 h-1 rounded-full bg-cyan-200/50" />
 
-        {/* Visible hinged receiving lid: the raised face, side cheeks and hinge
-            pins make the open angle readable even at narrow phone widths. */}
-        <View pointerEvents="none" className="absolute left-2 bottom-0 w-3 h-8 rounded-t-md border border-slate-400" style={{ backgroundColor: '#40576a' }} />
-        <View pointerEvents="none" className="absolute right-2 bottom-0 w-3 h-8 rounded-t-md border border-slate-400" style={{ backgroundColor: '#40576a' }} />
-        <Animated.View
-          pointerEvents="none"
-          className="absolute left-3 right-3 bottom-0 h-10 rounded-t-xl border-2 items-center justify-center"
-          style={{
-            transform: [{ perspective: 360 }, { translateY: trayLift }, { rotateX: trayRotation }],
-            backgroundColor: isReceiving ? '#b9fff3' : '#9aaebe',
-            borderColor: isReceiving ? '#e0fffb' : '#d5e0e9',
-            shadowColor: isReceiving ? '#5eead4' : '#020617',
-            shadowOpacity: isReceiving ? 0.9 : 0.42,
-            shadowRadius: isReceiving ? 14 : 8,
-            elevation: 12,
-          }}
-        >
-          <View className="absolute left-2 right-2 top-1 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#087f83' : '#526779' }} />
-          <View className="w-20 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#526779' }} />
-          <View className="absolute left-1 top-1 bottom-1 w-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#647b8d' }} />
-          <View className="absolute right-1 top-1 bottom-1 w-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#647b8d' }} />
-        </Animated.View>
-        <View pointerEvents="none" className="absolute left-4 bottom-0 w-2 h-2 rounded-full border border-cyan-100" style={{ backgroundColor: '#647b8d' }} />
-        <View pointerEvents="none" className="absolute right-4 bottom-0 w-2 h-2 rounded-full border border-cyan-100" style={{ backgroundColor: '#647b8d' }} />
+
 
         <Animated.View pointerEvents="none" className="absolute right-2 top-1" style={{ opacity: pulseOpacity, transform: [{ scale: pulseScale }] }}>
           <Ionicons name="checkmark-circle" size={19} color="#34d399" />
@@ -209,6 +186,30 @@ export function WorkflowDockingStation({
         </Animated.View>
       </View>
 
+      {/* The lid is layered above the aperture, outside its clipping viewport,
+          so its raised angle remains clearly visible on narrow mobile screens. */}
+      <View pointerEvents="none" className="absolute left-5 right-5 bottom-7 h-2 rounded-full border border-slate-400" style={{ backgroundColor: '#647b8d', zIndex: 4 }} />
+      <View pointerEvents="none" className="absolute left-5 bottom-7 w-3 h-3 rounded-full border-2 border-slate-200" style={{ backgroundColor: '#526779', zIndex: 6 }} />
+      <View pointerEvents="none" className="absolute right-5 bottom-7 w-3 h-3 rounded-full border-2 border-slate-200" style={{ backgroundColor: '#526779', zIndex: 6 }} />
+      <Animated.View
+        pointerEvents="none"
+        className="absolute left-5 right-5 bottom-7 h-11 rounded-t-xl border-2 items-center justify-center"
+        style={{
+          zIndex: 5,
+          transform: [{ perspective: 420 }, { translateY: trayLift }, { rotateX: trayRotation }],
+          backgroundColor: isReceiving ? '#c8fff7' : '#a9bac8',
+          borderColor: isReceiving ? '#ecfffd' : '#e0e8ef',
+          shadowColor: isReceiving ? '#5eead4' : '#020617',
+          shadowOpacity: isReceiving ? 0.95 : 0.38,
+          shadowRadius: isReceiving ? 16 : 7,
+          elevation: 14,
+        }}
+      >
+        <View className="absolute left-2 right-2 top-1 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#526779' }} />
+        <View className="w-20 h-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#526779' }} />
+        <View className="absolute left-1 top-1 bottom-1 w-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#647b8d' }} />
+        <View className="absolute right-1 top-1 bottom-1 w-1 rounded-full" style={{ backgroundColor: isReceiving ? '#0f766e' : '#647b8d' }} />
+      </Animated.View>
       <View className="h-2 flex-row bg-slate-800 border-t border-slate-600">
         <View className="flex-1 bg-slate-700" />
         <View className="w-10 bg-slate-500" />
