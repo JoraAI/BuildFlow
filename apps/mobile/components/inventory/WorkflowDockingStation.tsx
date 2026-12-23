@@ -111,7 +111,7 @@ export function WorkflowDockingStation({
     };
   }, [state, windowWidth, windowHeight, active]);
 
-  const trayRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '58deg'] });
+  const trayRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-55deg'] });
   const trayLift = trayTilt.interpolate({ inputRange: [0, 1], outputRange: [0, -13] });
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
@@ -189,7 +189,7 @@ export function WorkflowDockingStation({
       {/* Open-top receiving tub with a broad hinged lid. The lid rotates in
           the screen XY plane so the 45-degree open state remains visible on web. */}
       <View pointerEvents="none" className="absolute left-4 right-4 bottom-8 h-9 rounded-b-xl border-2 overflow-hidden"
-        style={{ zIndex: 3, backgroundColor: '#071b2a', borderColor: '#8ca5b7' }}>
+        style={{ zIndex: 3, backgroundColor: '#071b2a', borderColor: '#8ca5b7', shadowColor: '#020617', shadowOpacity: 0.45, shadowRadius: 8, elevation: 5 }}>
         <View className="absolute left-2 right-2 top-1 h-1 rounded-full" style={{ backgroundColor: '#0e7490' }} />
         <View className="absolute left-2 right-2 bottom-1 h-1 rounded-full" style={{ backgroundColor: '#155e75' }} />
         <View className="absolute left-0 top-0 bottom-0 w-2" style={{ backgroundColor: '#647b8d' }} />
@@ -201,10 +201,10 @@ export function WorkflowDockingStation({
         style={{ zIndex: 7, backgroundColor: '#526779' }} />
       <Animated.View
         pointerEvents="none"
-        className="absolute left-5 right-5 bottom-8 h-9 rounded-xl border-2 items-center justify-center"
+        className="absolute left-5 right-5 bottom-8 h-10 rounded-xl border-2 items-center justify-center"
         style={{
           zIndex: 6,
-          transform: [{ rotateZ: trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-45deg'] }) }],
+          transform: [{ perspective: 520 }, { translateY: trayLift }, { rotateX: trayRotation }],
           backgroundColor: isReceiving ? '#bafff4' : '#aebfcd',
           borderColor: isReceiving ? '#ecfffd' : '#e5edf3',
           shadowColor: isReceiving ? '#5eead4' : '#020617',
