@@ -105,7 +105,7 @@ export function WorkflowDockingStation({
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.02, 0.52] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
   const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
-  const errorOpacity = errorPulse.interpolate({ inputRange: [0, 1], outputRange: [0, 1] };
+  const errorOpacity = errorPulse.interpolate({ inputRange: [0, 1], outputRange: [0, 1] });
 
   return (
     <View
