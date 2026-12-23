@@ -44,7 +44,6 @@ export function WorkflowDockingStation({
   onMeasured,
   onRef,
 }: Props) {
-  const stationRef = useRef<View>(null);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const apertureRef = useRef<View>(null);
   const measureFrame = useRef<number | null>(null);
@@ -120,7 +119,6 @@ export function WorkflowDockingStation({
   return (
     <View
       ref={(node) => {
-        stationRef.current = node;
         onRef?.(node);
       }}
       onLayout={measureAperture}

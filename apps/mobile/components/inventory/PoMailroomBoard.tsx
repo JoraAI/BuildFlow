@@ -1248,7 +1248,7 @@ export function PoMailroomBoard() {
           visible={isPhone && (mobileDrag != null || mobilePoFlight != null)}
           animationType="none"
           statusBarTranslucent
-          navigationBarTranslucent
+          {...(Platform.OS === 'android' ? { navigationBarTranslucent: true } : {})}
           onRequestClose={() => {
             if (mobileOperationLock.current) return;
             setMobileDrag(null);

@@ -101,11 +101,11 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
                 const iconName =
                   key === 'STOCK_UNAVAILABLE' ? 'cube-outline' :
                   key === 'SUPPLIER_DELAY' ? 'time-outline' :
-                  key === 'QUALITY_INSPECTION_PENDING' ? 'shield-checkmark-outline' :
-                  key === 'CUSTOMER_REQUESTED_HOLD' ? 'pause-circle-outline' :
-                  key === 'TRANSPORTATION_UNAVAILABLE' ? 'car-outline' :
+                  key === 'QUALITY_INSPECTION' ? 'shield-checkmark-outline' :
+                  key === 'CUSTOMER_HOLD' ? 'pause-circle-outline' :
+                  key === 'TRANSPORT_UNAVAILABLE' ? 'car-outline' :
                   key === 'DOCUMENTATION_PENDING' ? 'document-text-outline' :
-                  key === 'PRICING_PO_CLARIFICATION' ? 'receipt-outline' : 'ellipsis-horizontal-circle-outline';
+                  key === 'PRICING_CLARIFICATION' ? 'receipt-outline' : 'ellipsis-horizontal-circle-outline';
                 return (
                   <Pressable
                     key={key}
