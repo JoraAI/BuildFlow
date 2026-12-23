@@ -216,16 +216,33 @@ function buildCardsForLane(
 
     const extract = row.extractJson as { externalPoNumber?: string | null } | null;
 
-    const lines: BoardLine[] = [];
-
+    const includeWholePoOnCard = lane === 'DISPATCHED' || lane === 'PARTIAL_DISPATCHED';
+    let cardQualifies = false;
     for (const sol of so.lines) {
       const open = openByLineId.get(sol.id);
       const remainingQty = open?.remainingQty ?? 0;
       const hasActivePartialHold = holdByLineId.has(sol.id);
-      if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) continue;
+      if (mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
+        cardQualifies = true;
+        break;
+      }
+    }
+    if (!cardQualifies) continue;
+
+    const lines: BoardLine[] = [];
+    for (const sol of so.lines) {
+      const open = openByLineId.get(sol.id);
+      const remainingQty = open?.remainingQty ?? 0;
+      const hasActivePartialHold = holdByLineId.has(sol.id);
+      if (
+        !includeWholePoOnCard &&
+        !mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })
+      ) {
+        continue;
+      }
 
       const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
-      const boardLine: BoardLine = {
+      lines.push({
         salesOrderLineId: sol.id,
         itemName: sol.itemName,
         remainingQty,
@@ -238,8 +255,7 @@ function buildCardsForLane(
         orderedQty: Number(sol.quantity),
         rate: Number(sol.rate),
         partialHold: holdByLineId.get(sol.id),
-      };
-      lines.push(boardLine);
+      });
     }
 
     if (lines.length === 0) continue;

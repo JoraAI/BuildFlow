@@ -123,15 +123,6 @@ export function WorkflowDockingStation({
     outputRange: ['0deg', `${LID_OPEN_DEG}deg`],
   });
 
-  const statusLabel =
-    state === 'error'
-      ? 'Try again'
-      : state === 'accepted'
-        ? 'Received'
-        : isReceiving
-          ? 'Open'
-          : 'Ready';
-
   const scale = lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.04] });
   const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -4] });
 
@@ -178,24 +169,6 @@ export function WorkflowDockingStation({
             },
           ]}
         >
-          <View className="absolute right-2 top-1.5 z-20">
-            <View
-              className="rounded-full px-2 py-px"
-              style={{
-                backgroundColor: 'rgba(255,255,255,0.75)',
-                borderWidth: 1,
-                borderColor: state === 'error' ? '#fecaca' : `${tone}35`,
-              }}
-            >
-              <Text
-                className="text-[7px] font-bold tracking-wide"
-                style={{ color: state === 'error' ? '#b91c1c' : tone }}
-              >
-                {statusLabel}
-              </Text>
-            </View>
-          </View>
-
           <View
             pointerEvents="none"
             style={{

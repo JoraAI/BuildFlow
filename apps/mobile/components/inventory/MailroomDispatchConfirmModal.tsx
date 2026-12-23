@@ -1,7 +1,7 @@
 /**
  * Enterprise mailroom — upload dispatch proof, verify matches, pick vehicle, approve dispatch.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -37,11 +37,15 @@ export type MailroomDispatchPreset = {
   lineIds: string[];
 };
 
+export type MailroomDispatchSuccess = {
+  dispatchHadPartialBalance?: boolean;
+};
+
 type Props = {
   visible: boolean;
   preset: MailroomDispatchPreset | null;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (result?: MailroomDispatchSuccess) => void | Promise<void>;
 };
 
 export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSuccess }: Props) {
@@ -167,34 +171,55 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     setDriverName(f.defaultDriverName ?? '');
   };
 
+  const validation = useMemo(() => {
+    const selected = matches.filter((r) => r.selected);
+    const lineQtyErrors: Record<string, string> = {};
+    let hasPartialBalance = false;
+    for (const r of selected) {
+      const raw = r.quantity.trim();
+      if (!raw) {
+        lineQtyErrors[r.salesOrderLineId] = 'Enter a quantity';
+        continue;
+      }
+      const q = Number(raw);
+      if (!Number.isFinite(q) || q <= 0) {
+        lineQtyErrors[r.salesOrderLineId] = 'Must be greater than zero';
+        continue;
+      }
+      if (q > r.maxQty + 0.0001) {
+        lineQtyErrors[r.salesOrderLineId] = `Max ${r.maxQty}`;
+        continue;
+      }
+      if (r.maxQty - q > 0.0001) hasPartialBalance = true;
+    }
+    return {
+      vehicle: fleetVehicleId ? null : 'Select a vehicle to dispatch',
+      lines: selected.length === 0 ? 'Select at least one line to ship' : null,
+      partialNote:
+        hasPartialBalance && !partialDispatchNote.trim()
+          ? 'Add a reason for the outstanding balance'
+          : null,
+      lineQtyErrors,
+      hasPartialBalance,
+      canApprove:
+        Boolean(fleetVehicleId) &&
+        selected.length > 0 &&
+        Object.keys(lineQtyErrors).length === 0 &&
+        (!hasPartialBalance || Boolean(partialDispatchNote.trim())),
+    };
+  }, [matches, fleetVehicleId, partialDispatchNote]);
+
   const approve = () => {
     void (async () => {
       if (confirmBusy || uploadBusy) return;
-      if (!fleetVehicleId) {
-        toast.error('Select a vehicle');
-        return;
-      }
+      if (!validation.canApprove) return;
       const selected = matches.filter((r) => r.selected);
-      if (selected.length === 0) {
-        toast.error('Select at least one line');
-        return;
-      }
-      let hasOutstanding = false;
-      for (const r of selected) {
-        const q = Number(r.quantity);
-        if (!Number.isFinite(q) || q <= 0 || q > r.maxQty + 0.0001) {
-          toast.error(`Invalid qty for ${r.itemName}`);
-          return;
-        }
-        if (r.maxQty - q > 0.0001) hasOutstanding = true;
-      }
-      if (hasOutstanding && !partialDispatchNote.trim()) {
-        toast.error('Add one reason for the outstanding balance');
-        return;
-      }
+      const hasOutstanding = validation.hasPartialBalance;
+      const vehicleId = fleetVehicleId;
+      if (!vehicleId) return;
       try {
         const dispatchInput = {
-          fleetVehicleId,
+          fleetVehicleId: vehicleId,
           driverName: driverName.trim() || null,
           matches: selected.map((r) => ({
             salesOrderLineId: r.salesOrderLineId,
@@ -220,7 +245,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
           return;
         }
         toast.success('Dispatched — stock updated');
-        onSuccess();
+        await onSuccess({ dispatchHadPartialBalance: hasOutstanding });
         onClose();
       } catch (e) {
         toast.error(errorMessageFromUnknown(e, 'Could not confirm dispatch'));
@@ -350,6 +375,9 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
               ) : null}
 
               <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">Vehicle</Text>
+              {validation.vehicle ? (
+                <Text className="text-xs text-danger mb-2">{validation.vehicle}</Text>
+              ) : null}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
                 <View className="flex-row gap-2">
                   {(fleetQ.data ?? []).map((f: FleetVehicle) => (
@@ -374,6 +402,9 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 onChangeText={setDriverName}
               />
 
+              {validation.lines ? (
+                <Text className="text-xs text-danger mb-2">{validation.lines}</Text>
+              ) : null}
               {matches.length > 0 ? (
                 <>
                   <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
@@ -383,12 +414,19 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                     If any selected quantity is below its available balance, provide one dispatch-level reason for all outstanding lines.
                   </Text>
                   <TextInput
-                    className="border border-border rounded-lg px-3 py-2 text-sm text-text mb-3 min-h-[64px]"
+                    className={`border rounded-lg px-3 py-2 text-sm text-text mb-1 min-h-[64px] ${
+                      validation.partialNote ? 'border-danger' : 'border-border'
+                    }`}
                     multiline
                     placeholder="Reason for outstanding balance (required only for partial dispatch)"
                     value={partialDispatchNote}
                     onChangeText={setPartialDispatchNote}
                   />
+                  {validation.partialNote ? (
+                    <Text className="text-xs text-danger mb-3">{validation.partialNote}</Text>
+                  ) : (
+                    <View className="mb-3" />
+                  )}
                   {matches.map((r) => (
                     <Card key={r.salesOrderLineId} className="p-3 mb-2 border border-border">
                       <Pressable onPress={() =>
@@ -420,7 +458,9 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         ) : null}
                       </Pressable>
                       <TextInput
-                        className="border border-border rounded-lg px-2 py-1.5 mt-2 text-sm"
+                        className={`border rounded-lg px-2 py-1.5 mt-2 text-sm ${
+                          validation.lineQtyErrors[r.salesOrderLineId] ? 'border-danger' : 'border-border'
+                        }`}
                         value={r.quantity}
                         keyboardType="decimal-pad"
                         editable={r.selected}
@@ -432,7 +472,13 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                           )
                         }
                       />
-                      <Text className="text-[10px] text-muted mt-1">Max {r.maxQty}</Text>
+                      {validation.lineQtyErrors[r.salesOrderLineId] ? (
+                        <Text className="text-[10px] text-danger mt-1">
+                          {validation.lineQtyErrors[r.salesOrderLineId]}
+                        </Text>
+                      ) : (
+                        <Text className="text-[10px] text-muted mt-1">Max {r.maxQty}</Text>
+                      )}
                     </Card>
                   ))}
                 </>
@@ -451,7 +497,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 variant="accent"
                 className="flex-1"
                 onPress={approve}
-                disabled={!preset || uploadBusy || confirmBusy}
+                disabled={!preset || uploadBusy || confirmBusy || !validation.canApprove}
               />
             </View>
           </Pressable>

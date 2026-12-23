@@ -98,6 +98,7 @@ import {
   mailroomDockStationCopy,
   mailroomIncomingReviewDockCopy,
 } from '@/components/inventory/mailroom-dock-ui';
+import { mailroomStageAfterTransition } from '@/components/inventory/mailroom-mobile-stage-focus';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 import { portalMailroomMobileWorkflow } from '@/components/inventory/mailroom-mobile-workflow-portal';
 
@@ -525,6 +526,18 @@ export function PoMailroomBoard() {
     [patchLane],
   );
 
+  const focusMobileStage = useCallback(
+    (stage: MailroomColumnId) => {
+      if (!mailroomCompactStages || boardFilters.stage !== 'all') return;
+      setMobileStage(stage);
+    },
+    [mailroomCompactStages, boardFilters.stage],
+  );
+
+  const refetchMailroomBoard = useCallback(async () => {
+    await qc.refetchQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+  }, [qc]);
+
   const handleDragEnd = useCallback(
     (result: DropResult) => {
       if (!result.destination || !boardData) return;
@@ -547,9 +560,13 @@ export function PoMailroomBoard() {
       if (!payload) return;
 
       const dragKind = baseId.startsWith('line-') ? 'line' : 'po';
-      applyMailroomMove(srcCol.column, destCol.column, payload, dragKind);
+      void applyMailroomMove(srcCol.column, destCol.column, payload, dragKind).then(async (result) => {
+        if (result !== 'completed') return;
+        await refetchMailroomBoard();
+        focusMobileStage(mailroomStageAfterTransition(srcCol.column, destCol.column));
+      });
     },
-    [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove],
+    [boardData, resolveDragPayload, openIncomingReview, applyMailroomMove, refetchMailroomBoard, focusMobileStage],
   );
 
   const mobileDragSource = mobileDrag?.sourceColumn;
@@ -686,6 +703,13 @@ export function PoMailroomBoard() {
     setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'receiving') }));
     setMobilePoFlight({ card: snapshot.card, target });
     let awaitingConfirmation = false;
+    const needsConfirmationModal = target === 'dispatched' || target === 'partial_dispatched';
+    const fastLaneMove = !needsConfirmationModal;
+    const movePayload = { card: snapshot.card, lineIds };
+    const moveKind = snapshot.line ? ('line' as const) : ('po' as const);
+    const laneMovePromise = fastLaneMove
+      ? applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind)
+      : null;
 
     const runAnimation = (animations: Animated.CompositeAnimation[]) =>
       new Promise<boolean>((resolve) => {
@@ -694,34 +718,32 @@ export function PoMailroomBoard() {
 
     void (async () => {
       try {
+        const flightMs = fastLaneMove ? 200 : 360;
+        const consumeMs = fastLaneMove ? 140 : 210;
+        const closingMs = fastLaneMove ? 90 : 260;
         const arrived = await runAnimation([
-          Animated.timing(poFlightX, { toValue: destinationX - 104, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
-          Animated.timing(poFlightY, { toValue: destinationY - 34, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightX, { toValue: destinationX - 104, duration: flightMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightY, { toValue: destinationY - 34, duration: flightMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
         ]);
         if (!arrived || mobileUnmounted.current) throw new Error('PO docking animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'po-entering') }));
         const consumed = await runAnimation([
-          Animated.timing(poFlightY, { toValue: destinationY - 18, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-          Animated.timing(poFlightScale, { toValue: 0.08, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightY, { toValue: destinationY - 18, duration: consumeMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightScale, { toValue: 0.08, duration: consumeMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         ]);
         if (!consumed || mobileUnmounted.current) throw new Error('PO consumption animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'consuming') }));
-        // Keep the PO visible as it is swallowed by the open aperture. Only
-        // after the preview has collapsed do we close the receiving shutter.
-        await runAnimation([Animated.delay(150)]);
+        await runAnimation([Animated.delay(fastLaneMove ? 60 : 150)]);
         if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
         setMobilePoFlight(null);
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'closing') }));
-        await runAnimation([Animated.delay(260)]);
+        await runAnimation([Animated.delay(closingMs)]);
         if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
-        const result = await applyMailroomMove(
-          snapshot.sourceColumn,
-          target,
-          { card: snapshot.card, lineIds },
-          snapshot.line ? 'line' : 'po',
-        );
+        const result = laneMovePromise
+          ? await laneMovePromise
+          : await applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind);
 
         if (result === 'confirmation') {
           awaitingConfirmation = true;
@@ -731,7 +753,8 @@ export function PoMailroomBoard() {
         mobilePendingDockTarget.current = null;
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], result === 'completed' ? 'accepted' : 'error') }));
         if (result === 'completed') {
-          void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+          await refetchMailroomBoard();
+          focusMobileStage(mailroomStageAfterTransition(snapshot.sourceColumn, target));
         }
       } catch (error) {
         if (!mobileUnmounted.current) {
@@ -747,7 +770,18 @@ export function PoMailroomBoard() {
         }
       }
     })();
-  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity, qc]);
+  }, [
+    mobileDrag,
+    mobileDropTargets,
+    mobileTargetBounds,
+    applyMailroomMove,
+    poFlightX,
+    poFlightY,
+    poFlightScale,
+    poFlightOpacity,
+    refetchMailroomBoard,
+    focusMobileStage,
+  ]);
 
   const renderWorkflowDockStations = useCallback(() => {
     if (!mobileDrag) return null;
@@ -829,7 +863,8 @@ export function PoMailroomBoard() {
           mobileOperationLock.current = false;
         }
         toast.success('Moved to Partial Dispatched');
-        await qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+        await refetchMailroomBoard();
+        focusMobileStage('partial_dispatched');
       } catch (e) {
         toast.error(errorMessageFromUnknown(e, 'Could not save reasons'));
         throw e;
@@ -837,7 +872,7 @@ export function PoMailroomBoard() {
         if (!mobilePendingDockTarget.current) mobileOperationLock.current = false;
       }
     },
-    [partialPreset, patchLane, qc],
+    [partialPreset, patchLane, refetchMailroomBoard, focusMobileStage],
   );
 
   const emptyQueue = (
@@ -1512,7 +1547,7 @@ export function PoMailroomBoard() {
             mobileOperationLock.current = false;
           }
         }}
-        onSuccess={() => {
+        onSuccess={async (result) => {
           setDispatchPreset(null);
           const target = mobilePendingDockTarget.current;
           if (target) {
@@ -1520,7 +1555,15 @@ export function PoMailroomBoard() {
             mobilePendingDockTarget.current = null;
             mobileOperationLock.current = false;
           }
-          void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+          await refetchMailroomBoard();
+          focusMobileStage(
+            mailroomStageAfterTransition('packing', 'dispatched', {
+              dispatchHadPartialBalance: result?.dispatchHadPartialBalance,
+            }),
+          );
+          if (result?.dispatchHadPartialBalance) {
+            toast.info('Shipped qty is in Dispatched · balance is in Partial Dispatched');
+          }
         }}
       />
 

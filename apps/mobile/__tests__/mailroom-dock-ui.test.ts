@@ -1,4 +1,5 @@
 import { deriveDockStationState, mailroomDockStationCopy } from '../components/inventory/mailroom-dock-ui';
+import { mailroomStageAfterTransition } from '../components/inventory/mailroom-mobile-stage-focus';
 
 describe('mailroom dock station UI helpers', () => {
   it('opens only the hovered destination while idle', () => {
@@ -25,5 +26,15 @@ describe('mailroom dock station UI helpers', () => {
   it('does not show success while still receiving', () => {
     expect(deriveDockStationState('receiving', false)).toBe('receiving');
     expect(deriveDockStationState('error', false)).toBe('error');
+  });
+
+  it('lands compact mailroom on the destination stage after lane moves', () => {
+    expect(mailroomStageAfterTransition('to_be_dispatched', 'packing')).toBe('packing');
+    expect(mailroomStageAfterTransition('packing', 'dispatched', { dispatchHadPartialBalance: false })).toBe(
+      'dispatched',
+    );
+    expect(mailroomStageAfterTransition('packing', 'dispatched', { dispatchHadPartialBalance: true })).toBe(
+      'partial_dispatched',
+    );
   });
 });
