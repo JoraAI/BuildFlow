@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Platform, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { MailroomColumnId } from './mailroom-queue-lanes';
 import type { WorkflowDockState } from './workflow-dock-state';
@@ -24,9 +24,8 @@ type Props = {
 const STATION_MIN_HEIGHT = 156;
 const BIN_BODY_H = 76;
 const BIN_WIDTH_PCT = '88%';
-/** Lid swings up toward the user (2D trash-can hinge at the back edge). */
-const LID_OPEN_DEG = -62;
-const LID_PERSPECTIVE = 760;
+/** Lid swings in the screen plane (2D hinge along full width at the back edge). */
+const LID_OPEN_DEG = -58;
 
 function destinationIcon(destination: MailroomColumnId): keyof typeof Ionicons.glyphMap {
   if (destination === 'po') return 'file-tray-full-outline';
@@ -290,18 +289,18 @@ export function WorkflowDockingStation({
                 />
               </View>
 
-              {/* Hinged lid */}
+              {/* Hinged lid — full width; rotates in screen plane around bottom edge */}
               <Animated.View
                 pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  left: 4,
-                  right: 4,
+                  left: 0,
+                  right: 0,
                   top: 0,
                   height: 26,
                   zIndex: 5,
-                  ...(Platform.OS === 'web' ? ({ transformOrigin: '50% 100%' } as object) : null),
-                  transform: [{ perspective: LID_PERSPECTIVE }, { rotateX: lidRotate }],
+                  transformOrigin: '50% 100%',
+                  transform: [{ rotate: lidRotate }],
                 }}
               >
                 <View
@@ -317,6 +316,34 @@ export function WorkflowDockingStation({
                     shadowOffset: { width: 0, height: 4 },
                   }}
                 >
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      left: 6,
+                      bottom: -1,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#e2e8f0',
+                      borderWidth: 1,
+                      borderColor: '#94a3b8',
+                    }}
+                  />
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      position: 'absolute',
+                      right: 6,
+                      bottom: -1,
+                      width: 8,
+                      height: 8,
+                      borderRadius: 4,
+                      backgroundColor: '#e2e8f0',
+                      borderWidth: 1,
+                      borderColor: '#94a3b8',
+                    }}
+                  />
                   <View
                     style={{
                       position: 'absolute',
