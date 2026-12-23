@@ -521,7 +521,21 @@ export function PoMailroomBoard() {
   useEffect(() => {
     if (mobileDrag) {
       targetDockEntrance.setValue(48);
-      Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start();
+      Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start(({ finished }) => {
+        if (!finished) return;
+        requestAnimationFrame(() => {
+          const measured: typeof mobileTargetBounds = {};
+          let remaining = mobileDropTargets.length;
+          if (!remaining) return;
+          mobileDropTargets.forEach((target) => {
+            mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
+              measured[target] = { left, top, right: left + width, bottom: top + height };
+              remaining -= 1;
+              if (remaining === 0) setMobileTargetBounds(measured);
+            });
+          });
+        });
+      });
     } else {
       targetDockEntrance.setValue(1);
     }
