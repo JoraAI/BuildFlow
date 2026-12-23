@@ -523,6 +523,7 @@ export function PoMailroomBoard() {
       targetDockEntrance.setValue(48);
       Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start(({ finished }) => {
         if (!finished) return;
+        setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, current[target] === 'receiving' ? 'receiving' : 'idle'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
         requestAnimationFrame(() => {
           const measured: typeof mobileTargetBounds = {};
           let remaining = mobileDropTargets.length;
@@ -581,7 +582,7 @@ export function PoMailroomBoard() {
       setMobileDockStates({});
       return;
     }
-    setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'idle'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
+    setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'entering'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
   }, [mobileDrag?.sourceColumn]);
 
   const measureMobileDockTarget = useCallback((target: MailroomColumnId, bounds: { left: number; top: number; right: number; bottom: number }) => {
@@ -624,7 +625,7 @@ export function PoMailroomBoard() {
       Animated.timing(poFlightY, { toValue: destinationY - 34, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
     ]).start(({ finished }) => {
       if (!finished) { setMobilePoFlight(null); setMobileDrag(null); setMobileDockStates({}); return; }
-      setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
+      setMobileDockStates((current) => ({ ...current, [target]: 'po-entering' }));
       Animated.parallel([
         Animated.timing(poFlightY, { toValue: destinationY - 48, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         Animated.timing(poFlightScale, { toValue: 0.08, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
@@ -632,7 +633,8 @@ export function PoMailroomBoard() {
       ]).start(({ finished: consumed }) => {
         setMobilePoFlight(null);
         if (!consumed) { setMobileDrag(null); setMobileDockStates({}); return; }
-        setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
+        setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
+        setTimeout(() => setMobileDockStates((current) => ({ ...current, [target]: 'closing' })), 80);
         setTimeout(() => {
           applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
           setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
