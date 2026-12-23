@@ -154,6 +154,8 @@ export function PoMailroomBoard() {
     x: number;
     y: number;
   } | null>(null);
+  const [mobileDropFeedback, setMobileDropFeedback] = useState<{ target: MailroomColumnId; label: string } | null>(null);
+  const targetDockEntrance = React.useRef(new Animated.Value(1)).current;
   const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(
     null,
   );
@@ -511,6 +513,15 @@ export function PoMailroomBoard() {
 
   const targetPulse = React.useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    if (mobileDrag) {
+      targetDockEntrance.setValue(48);
+      Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start();
+    } else {
+      targetDockEntrance.setValue(1);
+    }
+  }, [mobileDrag != null, targetDockEntrance]);
+
+  useEffect(() => {
     if (!mobileDrag) {
       targetPulse.stopAnimation();
       targetPulse.setValue(0);
@@ -590,7 +601,12 @@ export function PoMailroomBoard() {
     const lineIds = mobileDrag.line
       ? [mobileDrag.line.salesOrderLineId]
       : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
-    applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
+    const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partially Dispatched';
+    setMobileDropFeedback({ target, label });
+    setTimeout(() => {
+      setMobileDropFeedback(null);
+      applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
+    }, 260);
   }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove]);
 
   const WebDnD =
@@ -1052,49 +1068,69 @@ export function PoMailroomBoard() {
       ) : null}
 
       {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
-        <View
+        <Animated.View
           pointerEvents="none"
           className="absolute left-0 right-0 z-50"
-          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 174, zIndex: 9999 } as object) : { bottom: 0, height: 210 }}
+          style={[
+            Platform.OS === 'web' ? ({ position: 'fixed', bottom: 88, height: 184, zIndex: 9999 } as object) : { bottom: 0, height: 220 },
+            { transform: [{ translateY: targetDockEntrance }] },
+          ]}
         >
-          <View className="absolute inset-0 bg-slate-950/15" />
-          <View className="flex-1 items-center justify-end pb-5 px-4">
-            <View className="mb-3 rounded-full bg-slate-900 px-4 py-2 flex-row items-center gap-2" style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 8, elevation: 8 }}>
-              <Ionicons name="move" size={14} color="#ffffff" />
-              <Text className="text-[11px] font-semibold text-white">Drop PO into a destination</Text>
+          <View className="absolute inset-0 bg-slate-950/20" />
+          <View className="flex-1 justify-end pb-5 px-3">
+            <View className="self-center mb-3 rounded-lg bg-slate-900 px-3 py-2 flex-row items-center gap-2">
+              <Ionicons name="git-branch-outline" size={14} color="#fff" />
+              <Text className="text-[11px] font-semibold text-white">Move PO to a workflow stage</Text>
             </View>
-            <View className="w-full flex-row justify-center gap-3">
+            <View className="flex-row gap-2">
               {mobileDropTargets.map((target) => {
-                const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'car-sport-outline' : 'time-outline';
-                const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partially dispatched';
-                const hint = target === 'packing' ? 'Return to packing' : target === 'dispatched' ? 'Complete dispatch' : 'Record a shortfall';
-                const tone = target === 'packing' ? '#7c3aed' : target === 'dispatched' ? '#059669' : '#d97706';
+                const icon = target === 'packing' ? 'cube-outline' : target === 'dispatched' ? 'truck-outline' : 'alert-circle-outline';
+                const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partial dispatch';
+                const hint = target === 'packing' ? 'Resume preparation' : target === 'dispatched' ? 'Complete shipment' : 'Record outstanding items';
+                const tone = target === 'packing' ? '#6d5bd0' : target === 'dispatched' ? '#16845b' : '#bd7916';
                 const bounds = mobileTargetBounds[target];
                 const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
                 return (
-                  <Animated.View
+                  <View
                     key={target}
-                    className="flex-1 max-w-[176px] items-center"
-                    style={{ opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }}
+                    ref={(node) => {
+                      if (node) mobileTargetRefs.current.set(target, node);
+                      else mobileTargetRefs.current.delete(target);
+                    }}
+                    className={`flex-1 min-h-[104px] rounded-xl border px-3 py-3 justify-between ${active ? 'bg-white border-emerald-500' : 'bg-slate-50 border-slate-200'}`}
+                    style={{ shadowColor: '#0f172a', shadowOpacity: active ? 0.22 : 0.12, shadowRadius: 10, elevation: 12 }}
                   >
-                    <View
-                      ref={(node) => {
-                        if (node) mobileTargetRefs.current.set(target, node);
-                        else mobileTargetRefs.current.delete(target);
-                      }}
-                      className={`w-full min-h-[92px] rounded-2xl border-2 px-3 py-2 items-center justify-center ${active ? 'bg-white border-emerald-500' : 'bg-white/95 border-white'}`}
-                      style={{ shadowColor: tone, shadowOpacity: active ? 0.32 : 0.16, shadowRadius: active ? 16 : 9, elevation: 12 }}
-                    >
-                      <View className="w-11 h-11 rounded-full items-center justify-center" style={{ backgroundColor: active ? tone : `${tone}18` }}>
-                        <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={25} color={active ? '#ffffff' : tone} />
+                    <View className="flex-row items-center justify-between">
+                      <View className="w-10 h-10 rounded-lg items-center justify-center" style={{ backgroundColor: `${tone}18` }}>
+                        <Ionicons name={icon as keyof typeof Ionicons.glyphMap} size={23} color={tone} />
                       </View>
-                      <Text className="mt-1.5 text-[12px] font-bold text-slate-900">{label}</Text>
-                      <Text className="text-[9px] text-slate-500 text-center" numberOfLines={1}>{active ? 'Release to move' : hint}</Text>
+                      {active ? <Ionicons name="checkmark-circle" size={19} color="#16845b" /> : <Ionicons name="arrow-down-circle-outline" size={18} color="#64748b" />}
                     </View>
-                    <Animated.View className="absolute -inset-1 rounded-[20px] border-2" style={{ borderColor: active ? tone : '#94a3b8', opacity: targetPulse.interpolate({ inputRange: [0, 1], outputRange: [0.28, active ? 0.72 : 0.42] }) }} />
-                  </Animated.View>
+                    <View>
+                      <Text className="text-[12px] font-bold text-slate-900">{label}</Text>
+                      <Text className="text-[9px] text-slate-500 mt-0.5" numberOfLines={2}>{active ? 'Release to move here' : hint}</Text>
+                    </View>
+                  </View>
                 );
               })}
+            </View>
+          </View>
+        </Animated.View>
+      ) : null}
+
+      {isPhone && mobileDropFeedback ? (
+        <View
+          pointerEvents="none"
+          className="absolute left-4 right-4 z-50"
+          style={Platform.OS === 'web' ? ({ position: 'fixed', bottom: 104, zIndex: 10000 } as object) : { bottom: 96 }}
+        >
+          <View className="rounded-xl bg-slate-900 px-4 py-3 flex-row items-center gap-3 shadow-lg">
+            <View className="w-9 h-9 rounded-lg bg-emerald-500/20 items-center justify-center">
+              <Ionicons name="checkmark-done" size={20} color="#34d399" />
+            </View>
+            <View className="flex-1">
+              <Text className="text-[12px] font-bold text-white">PO accepted</Text>
+              <Text className="text-[10px] text-slate-300">Preparing move to {mobileDropFeedback.label}</Text>
             </View>
           </View>
         </View>
