@@ -47,6 +47,7 @@ export function WorkflowDockingStation({
   const stationRef = useRef<View>(null);
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const apertureRef = useRef<View>(null);
+  const measureFrame = useRef<number | null>(null);
   const shutterY = useRef(new Animated.Value(0)).current;
   const chamberGlow = useRef(new Animated.Value(0)).current;
   const acceptPulse = useRef(new Animated.Value(0)).current;
@@ -92,9 +93,10 @@ export function WorkflowDockingStation({
       : 'layers-outline';
 
   const measureAperture = () => {
-    // measureInWindow must run after the native layout pass. Cancel stale
-    // callbacks when the station is removed or the window is resized.
-    requestAnimationFrame(() => {
+    // Coalesce layout notifications so the last completed layout wins.
+    if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
+    measureFrame.current = requestAnimationFrame(() => {
+      measureFrame.current = null;
       apertureRef.current?.measureInWindow((left, top, width, height) => {
         if (width <= 0 || height <= 0) return;
         onMeasured?.({ left, top, right: left + width, bottom: top + height });
@@ -104,6 +106,10 @@ export function WorkflowDockingStation({
 
   useEffect(() => {
     measureAperture();
+    return () => {
+      if (measureFrame.current != null) cancelAnimationFrame(measureFrame.current);
+      measureFrame.current = null;
+    };
   }, [state, windowWidth, windowHeight, active]);
 
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.02, 0.52] });
