@@ -1128,7 +1128,8 @@ export function PoMailroomBoard() {
                 const state = active && (!storedState || storedState === 'idle') ? 'receiving' : storedState ?? 'idle';
                 return <WorkflowDockingStation key={target} destination={target} label={label} description={description} tone={tone}
                   active={active || state === 'receiving' || state === 'consuming'} state={state}
-                  onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)} />;
+                  onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)}
+                  onRef={(node) => { if (node) mobileTargetRefs.current.set(target, node); else mobileTargetRefs.current.delete(target); }} />;
               })}
             </View>
           </View>
