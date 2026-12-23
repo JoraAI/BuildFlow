@@ -20,10 +20,14 @@ type Props = {
   onRef?: (node: View | null) => void;
 };
 
-const STATION_MIN_HEIGHT = 172;
-const BIN_SCENE_HEIGHT = 124;
+const STATION_MIN_HEIGHT = 178;
+const BIN_SCENE_HEIGHT = 128;
 /** Hinge opens toward the user (~55°), matching mailroom reference art. */
-const LID_OPEN_DEG = -56;
+const LID_OPEN_DEG = -58;
+/** Isometric tilt so the cavity reads as a box, not a flat card (reference mock ~3/4 view). */
+const BIN_ISO_ROTATE_X = -15;
+const BIN_ISO_ROTATE_Y = 11;
+const BIN_PERSPECTIVE = 920;
 
 function destinationIcon(destination: MailroomColumnId): keyof typeof Ionicons.glyphMap {
   if (destination === 'po') return 'file-tray-full-outline';
@@ -137,8 +141,16 @@ export function WorkflowDockingStation({
 
   const scale = lift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.03] });
   const translateY = lift.interpolate({ inputRange: [0, 1], outputRange: [0, -8] });
+  const isoTiltX = lift.interpolate({
+    inputRange: [0, 1],
+    outputRange: [`${BIN_ISO_ROTATE_X}deg`, `${BIN_ISO_ROTATE_X - 3}deg`],
+  });
 
   const icon = destinationIcon(destination);
+  const preserve3d =
+    Platform.OS === 'web'
+      ? ({ transformStyle: 'preserve-3d' as const, backfaceVisibility: 'hidden' as const } as object)
+      : null;
   const hingeMetal = '#cbd5e1';
   const binBody = '#ffffff';
   const binShadow = highlighted ? tone : '#64748b';
@@ -199,16 +211,78 @@ export function WorkflowDockingStation({
             </View>
           </View>
 
-          <View style={{ height: BIN_SCENE_HEIGHT, marginTop: 4, overflow: 'visible' }}>
+          <View style={{ height: BIN_SCENE_HEIGHT, marginTop: 6, overflow: 'visible' }}>
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                {
+                  height: BIN_SCENE_HEIGHT - 4,
+                  marginHorizontal: 6,
+                  overflow: 'visible',
+                },
+                preserve3d,
+                {
+                  transform: [
+                    { perspective: BIN_PERSPECTIVE },
+                    { rotateX: isoTiltX },
+                    { rotateY: `${BIN_ISO_ROTATE_Y}deg` },
+                  ],
+                },
+              ]}
+            >
+            {/* Side walls (depth cues) */}
+            <View
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 22,
+                bottom: 34,
+                width: 9,
+                borderTopLeftRadius: 10,
+                borderBottomLeftRadius: 8,
+                backgroundColor: '#e2e8f0',
+                borderWidth: 1,
+                borderColor: '#cbd5e1',
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: 22,
+                bottom: 34,
+                width: 9,
+                borderTopRightRadius: 10,
+                borderBottomRightRadius: 8,
+                backgroundColor: '#cbd5e1',
+                borderWidth: 1,
+                borderColor: '#94a3b8',
+              }}
+            />
+            {/* Top rim */}
+            <View
+              style={{
+                position: 'absolute',
+                left: 6,
+                right: 6,
+                top: 14,
+                height: 7,
+                borderRadius: 6,
+                backgroundColor: '#f8fafc',
+                borderWidth: 1,
+                borderColor: '#e2e8f0',
+              }}
+            />
+
             {/* Rear wall + interior well */}
             <View
               style={{
                 position: 'absolute',
-                left: 4,
-                right: 4,
-                top: 18,
-                bottom: 36,
-                borderRadius: 16,
+                left: 8,
+                right: 8,
+                top: 20,
+                bottom: 34,
+                borderRadius: 14,
                 backgroundColor: '#f1f5f9',
                 borderWidth: 1,
                 borderColor: '#e2e8f0',
@@ -217,11 +291,11 @@ export function WorkflowDockingStation({
             <View
               style={{
                 position: 'absolute',
-                left: 10,
-                right: 10,
-                top: 26,
-                bottom: 44,
-                borderRadius: 12,
+                left: 14,
+                right: 14,
+                top: 28,
+                bottom: 42,
+                borderRadius: 11,
                 backgroundColor: cavityTint,
                 borderWidth: 1,
                 borderColor: 'rgba(148, 163, 184, 0.45)',
@@ -231,11 +305,11 @@ export function WorkflowDockingStation({
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                left: 12,
-                right: 12,
-                top: 30,
-                bottom: 48,
-                borderRadius: 10,
+                left: 16,
+                right: 16,
+                top: 32,
+                bottom: 46,
+                borderRadius: 9,
                 backgroundColor: tone,
                 opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.42] }),
               }}
@@ -244,11 +318,11 @@ export function WorkflowDockingStation({
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                left: 18,
-                right: 18,
-                top: 38,
-                bottom: 56,
-                borderRadius: 8,
+                left: 22,
+                right: 22,
+                top: 40,
+                bottom: 54,
+                borderRadius: 7,
                 backgroundColor: '#ecfeff',
                 opacity: receiveGlow.interpolate({ inputRange: [0, 1], outputRange: [0, 0.85] }),
               }}
@@ -258,42 +332,48 @@ export function WorkflowDockingStation({
             <View
               style={{
                 position: 'absolute',
-                left: 14,
-                top: 20,
+                left: 16,
+                top: 22,
                 width: 10,
                 height: 10,
                 borderRadius: 5,
                 backgroundColor: hingeMetal,
                 borderWidth: 1,
                 borderColor: '#94a3b8',
+                zIndex: 4,
               }}
             />
             <View
               style={{
                 position: 'absolute',
-                right: 14,
-                top: 20,
+                right: 16,
+                top: 22,
                 width: 10,
                 height: 10,
                 borderRadius: 5,
                 backgroundColor: hingeMetal,
                 borderWidth: 1,
                 borderColor: '#94a3b8',
+                zIndex: 4,
               }}
             />
 
             {/* Hinged lid */}
             <Animated.View
               pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: 8,
-                right: 8,
-                top: 8,
-                height: 36,
-                ...(Platform.OS === 'web' ? ({ transformOrigin: '50% 100%' } as object) : null),
-                transform: [{ perspective: 640 }, { rotateX: lidRotate }],
-              }}
+              style={[
+                preserve3d,
+                {
+                  position: 'absolute',
+                  left: 10,
+                  right: 10,
+                  top: 6,
+                  height: 38,
+                  zIndex: 5,
+                  ...(Platform.OS === 'web' ? ({ transformOrigin: '50% 100%' } as object) : null),
+                  transform: [{ perspective: BIN_PERSPECTIVE }, { rotateX: lidRotate }],
+                },
+              ]}
             >
               <View
                 style={{
@@ -340,8 +420,9 @@ export function WorkflowDockingStation({
                 pointerEvents="none"
                 style={{
                   position: 'absolute',
-                  right: 6,
-                  top: 4,
+                  right: 8,
+                  top: 2,
+                  zIndex: 6,
                   opacity: sparkPulse.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }),
                   transform: [{ rotate: '12deg' }],
                 }}
@@ -354,9 +435,9 @@ export function WorkflowDockingStation({
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                left: 16,
-                right: 16,
-                bottom: 38,
+                left: 18,
+                right: 18,
+                bottom: 36,
                 height: 3,
                 borderRadius: 2,
                 backgroundColor: tone,
@@ -372,17 +453,36 @@ export function WorkflowDockingStation({
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                right: 8,
-                top: 6,
+                right: 10,
+                top: 4,
+                zIndex: 6,
                 opacity: successPulse,
                 transform: [{ scale: successPulse.interpolate({ inputRange: [0, 1], outputRange: [0.65, 1] }) }],
               }}
             >
               <Ionicons name="checkmark-circle" size={20} color="#10b981" />
             </Animated.View>
-            <Animated.View pointerEvents="none" style={{ position: 'absolute', right: 8, top: 6, opacity: errorPulse }}>
+            <Animated.View
+              pointerEvents="none"
+              style={{ position: 'absolute', right: 10, top: 4, zIndex: 6, opacity: errorPulse }}
+            >
               <Ionicons name="alert-circle" size={20} color="#ef4444" />
             </Animated.View>
+            </Animated.View>
+
+            {/* Ground shadow under tilted bin */}
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 20,
+                right: 12,
+                bottom: 2,
+                height: 10,
+                borderRadius: 999,
+                backgroundColor: 'rgba(15, 23, 42, 0.12)',
+              }}
+            />
           </View>
 
           {/* Front label (reference: on the bin body) */}
