@@ -584,7 +584,7 @@ export function PoMailroomBoard() {
       return;
     }
     setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'entering'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
-  }, [mobileDrag?.sourceColumn]);
+  }, [mobileDrag?.sourceColumn, mobileDropTargets]);
 
   const measureMobileDockTarget = useCallback((target: MailroomColumnId, bounds: { left: number; top: number; right: number; bottom: number }) => {
     setMobileTargetBounds((current) => ({ ...current, [target]: bounds }));
