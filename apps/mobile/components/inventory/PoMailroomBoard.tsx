@@ -1185,8 +1185,8 @@ export function PoMailroomBoard() {
       {isPhone && Platform.OS === 'web' && mobileDrag && mobileDropTargets.length > 0 ? (
         <Animated.View pointerEvents="none" className="absolute z-[9999]"
           style={[Platform.OS === 'web' ? ({ position: 'fixed', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 9999 } as object) : { left: 0, right: 0, bottom: safeAreaInsets.bottom }, { transform: [{ translateY: targetDockEntrance }] }]}>
-          <View className="w-full rounded-t-[24px] border-t border-slate-200 bg-slate-50 px-3 pt-3 pb-4"
-            style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22 }}>
+          <View className="w-full rounded-t-[24px] border-t border-white/70 bg-white/65 px-3 pt-3 pb-4"
+            style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22, ...(Platform.OS === 'web' ? { backdropFilter: 'blur(22px) saturate(180%)', WebkitBackdropFilter: 'blur(22px) saturate(180%)', backgroundColor: 'rgba(255,255,255,0.72)' } : { backgroundColor: 'rgba(248,250,252,0.94)' }) }}>
             <View className="flex-row items-center justify-between px-1 mb-3">
               <View><Text className="text-[12px] font-bold text-slate-900">Workflow destinations</Text><Text className="text-[10px] text-slate-500">Guide the PO into the next stage</Text></View>
               <View className="rounded-full bg-white border border-slate-200 px-2.5 py-1"><Text className="text-[8px] font-bold tracking-wide text-slate-500">DOCK TO MOVE</Text></View>
@@ -1270,7 +1270,7 @@ export function PoMailroomBoard() {
           <View pointerEvents="box-none" style={{ flex: 1 }}>
             {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
               <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, right: 0, bottom: safeAreaInsets.bottom, zIndex: 20 }, { transform: [{ translateY: targetDockEntrance }] }]}>
-                <View className="w-full rounded-t-[24px] border-t border-slate-200 bg-slate-50 px-3 pt-3 pb-4"
+                <View className="w-full rounded-t-[24px] border-t border-white/70 bg-white/65 px-3 pt-3 pb-4"
                   style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22 }}>
                   <View className="flex-row items-center justify-between px-1 mb-3">
                     <View><Text className="text-[12px] font-bold text-slate-900">Workflow destinations</Text><Text className="text-[10px] text-slate-500">Guide the PO into the next stage</Text></View>
