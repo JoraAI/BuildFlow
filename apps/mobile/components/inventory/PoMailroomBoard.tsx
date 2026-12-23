@@ -570,13 +570,16 @@ export function PoMailroomBoard() {
   const mobileOperationLock = useRef(false);
   const mobilePendingDockTarget = useRef<MailroomColumnId | null>(null);
   const mobileUnmounted = useRef(false);
-  useEffect(() => () => {
+  useEffect(() => {
+    mobileUnmounted.current = false;
+    return () => {
     mobileUnmounted.current = true;
     poFlightX.stopAnimation();
     poFlightY.stopAnimation();
     poFlightScale.stopAnimation();
     poFlightOpacity.stopAnimation();
     mobileOperationLock.current = false;
+    };
   }, [poFlightX, poFlightY, poFlightScale, poFlightOpacity]);
   const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
@@ -715,7 +718,9 @@ export function PoMailroomBoard() {
 
   const submitPartialReasons = useCallback(
     async (rows: PartialReasonRow[]) => {
-      if (!partialPreset || mobileOperationLock.current) return;
+      if (!partialPreset) return;
+      const confirmationOwnsLock = mobilePendingDockTarget.current != null;
+      if (mobileOperationLock.current && !confirmationOwnsLock) return;
       mobileOperationLock.current = true;
       try {
         await patchLane.mutateAsync({
@@ -742,7 +747,7 @@ export function PoMailroomBoard() {
         toast.error(errorMessageFromUnknown(e, 'Could not save reasons'));
         throw e;
       } finally {
-        mobileOperationLock.current = false;
+        if (!mobilePendingDockTarget.current) mobileOperationLock.current = false;
       }
     },
     [partialPreset, patchLane, qc],
