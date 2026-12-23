@@ -531,18 +531,7 @@ export function PoMailroomBoard() {
       Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start(({ finished }) => {
         if (!finished) return;
         setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, current[target] === 'receiving' ? 'receiving' : 'idle'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
-        requestAnimationFrame(() => {
-          const measured: typeof mobileTargetBounds = {};
-          let remaining = mobileDropTargets.length;
-          if (!remaining) return;
-          mobileDropTargets.forEach((target) => {
-            mobileTargetRefs.current.get(target)?.measureInWindow((left, top, width, height) => {
-              measured[target] = { left, top, right: left + width, bottom: top + height };
-              remaining -= 1;
-              if (remaining === 0) setMobileTargetBounds(measured);
-            });
-          });
-        });
+        // Each station reports its aperture bounds after its own layout. Do not overwrite them with the outer station bounds.
       });
     } else {
       targetDockEntrance.setValue(1);
@@ -593,7 +582,6 @@ export function PoMailroomBoard() {
   useEffect(() => {
     if (!mobileDrag) {
       setMobileTargetBounds({});
-      setMobileDockStates({});
       return;
     }
     setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'entering'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
