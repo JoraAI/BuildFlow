@@ -10,7 +10,7 @@ export type WorkflowDockState =
   | 'error';
 
 const transitions: Record<WorkflowDockState, readonly WorkflowDockState[]> = {
-  hidden: ['entering', 'idle'],
+  hidden: ['entering', 'idle', 'receiving'],
   entering: ['idle', 'receiving', 'hidden', 'error'],
   idle: ['entering', 'receiving', 'hidden'],
   receiving: ['po-entering', 'closing', 'error', 'idle'],
