@@ -190,7 +190,9 @@ export function mailroomLineInBoardColumn(
       if (remainingQty <= 0.0001 || partialOutstanding) return false;
       return line.mailroomLane === 'PACKAGING';
     case 'PARTIAL_DISPATCHED':
-      return remainingQty > 0 && partialOutstanding;
+      // After a partial ship the whole PO is tracked here (including fully shipped lines on the order).
+      if (line.mailroomLane === 'PARTIAL_DISPATCHED') return true;
+      return remainingQty > 0.0001 && partialOutstanding;
     case 'DISPATCHED':
       // Partial ships: same line can appear here (shipped qty) and in PARTIAL_DISPATCHED (balance).
       return delivered > 0;
@@ -215,13 +217,16 @@ function buildCardsForLane(
 
     const extract = row.extractJson as { externalPoNumber?: string | null } | null;
 
+    const poOnOutstandingLane = so.lines.some((sol) => sol.mailroomLane === 'PARTIAL_DISPATCHED');
     const lines: BoardLine[] = [];
 
     for (const sol of so.lines) {
       const open = openByLineId.get(sol.id);
       const remainingQty = open?.remainingQty ?? 0;
       const hasActivePartialHold = holdByLineId.has(sol.id);
-      if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
+      if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
+        // Show every item on the PO in Outstanding items once any partial dispatch occurred.
+      } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
         continue;
       }
 
@@ -606,7 +611,7 @@ export async function exportMailroomBoardCsv(
   const stage = filters?.stage;
   if (!stage || stage === 'to_be_dispatched') appendCards('To be Dispatched', board.openPos);
   if (!stage || stage === 'packing') appendCards('Packing', board.yetToDispatch);
-  if (!stage || stage === 'partial_dispatched') appendCards('Partial Dispatched', board.partialDispatched);
+  if (!stage || stage === 'partial_dispatched') appendCards('Outstanding items', board.partialDispatched);
   if (!stage || stage === 'dispatched') appendCards('Dispatched', board.dispatched);
   if (!stage || stage === 'po') {
     const incoming = board.needsReview.filter((row) => {
@@ -756,25 +761,50 @@ export async function patchMailroomLane(
   }
 
   if (input.lane === 'PARTIAL_DISPATCHED') {
+    const salesOrderIds = [...new Set(lines.map((line) => line.salesOrderId))];
+    const poLines = await prisma.salesOrderLine.findMany({
+      where: {
+        salesOrderId: { in: salesOrderIds },
+        mailroomLane: fromLane,
+        salesOrder: { companyId },
+      },
+      select: { id: true, quantity: true, deliveredQty: true },
+    });
+    const expandedIds = poLines.map((line) => line.id);
+    const openLines = await listOpenShipments(companyId, userId, role);
+    const openById = new Map(openLines.map((line) => [line.salesOrderLineId, line]));
+    const idsNeedingReason = poLines
+      .filter((line) => {
+        const remaining =
+          openById.get(line.id)?.remainingQty ??
+          Number(line.quantity) - Number(line.deliveredQty);
+        return remaining > 0.0001;
+      })
+      .map((line) => line.id);
     const reasons = input.partialReason
-      ? ids.map((salesOrderLineId) => ({ salesOrderLineId, ...input.partialReason! }))
+      ? idsNeedingReason.map((salesOrderLineId) => ({ salesOrderLineId, ...input.partialReason! }))
       : input.partialReasons ?? [];
     const reasonIds = reasons.map((reason) => reason.salesOrderLineId);
-    if (reasonIds.length !== ids.length || new Set(reasonIds).size !== ids.length ||
-        ids.some((id) => !reasonIds.includes(id))) {
-      throw ApiError.badRequest('Provide one dispatch-level reason and note for the selected lines');
+    if (
+      reasonIds.length !== idsNeedingReason.length ||
+      new Set(reasonIds).size !== reasonIds.length ||
+      idsNeedingReason.some((id) => !reasonIds.includes(id))
+    ) {
+      throw ApiError.badRequest('Provide one dispatch-level reason and note for the outstanding lines');
     }
     await prisma.$transaction(async (tx) => {
       const updated = await tx.salesOrderLine.updateMany({
-        where: { id: { in: ids }, salesOrder: { companyId }, mailroomLane: fromLane },
+        where: { id: { in: expandedIds }, salesOrder: { companyId }, mailroomLane: fromLane },
         data: { mailroomLane: input.lane },
       });
-      if (updated.count !== ids.length) {
+      if (updated.count !== expandedIds.length) {
         throw ApiError.conflict('One or more PO lines changed. Refresh and retry.');
       }
-      await applyPartialHoldsForLines(companyId, userId, reasons, tx);
+      if (reasons.length > 0) {
+        await applyPartialHoldsForLines(companyId, userId, reasons, tx);
+      }
     });
-    return { updated: ids.length, lane: input.lane };
+    return { updated: expandedIds.length, lane: input.lane };
   }
 
   const updated = await prisma.salesOrderLine.updateMany({
@@ -1261,29 +1291,33 @@ export async function confirmMailroomDispatch(
       quantity: m.quantity,
     })),
     onDispatchTransaction: async (tx, runId) => {
-      const updated = await tx.salesOrderLine.updateMany({
-        where: {
-          id: { in: lineIds },
-          salesOrderId: doc.salesOrderId,
-          mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
-        },
-        data: { mailroomLane: 'DISPATCHED' },
-      });
-      if (updated.count !== lines.length) {
-        throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-      }
       if (partialLineIds.length > 0) {
-        await tx.salesOrderLine.updateMany({
-          where: { id: { in: partialLineIds }, salesOrderId: doc.salesOrderId },
+        const moved = await tx.salesOrderLine.updateMany({
+          where: { salesOrderId: doc.salesOrderId, salesOrder: { companyId } },
           data: { mailroomLane: 'PARTIAL_DISPATCHED' },
         });
+        if (moved.count < 1) {
+          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+        }
         await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      }
-      if (fullyShippedLineIds.length > 0) {
-        await tx.salesOrderLinePartialHold.updateMany({
-          where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
-          data: { active: false, clearedAt: dispatchedAt },
+      } else {
+        const updated = await tx.salesOrderLine.updateMany({
+          where: {
+            id: { in: lineIds },
+            salesOrderId: doc.salesOrderId,
+            mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
+          },
+          data: { mailroomLane: 'DISPATCHED' },
         });
+        if (updated.count !== lines.length) {
+          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+        }
+        if (fullyShippedLineIds.length > 0) {
+          await tx.salesOrderLinePartialHold.updateMany({
+            where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
+            data: { active: false, clearedAt: dispatchedAt },
+          });
+        }
       }
       const applied = await tx.externalDispatchDocument.updateMany({
         where: { id: doc.id, companyId, status: 'REVIEW' },
@@ -1474,29 +1508,33 @@ export async function directVehicleDispatch(
       quantity: m.quantity,
     })),
     onDispatchTransaction: async (tx) => {
-      const updated = await tx.salesOrderLine.updateMany({
-        where: {
-          id: { in: lineIds },
-          salesOrderId: input.salesOrderId,
-          mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
-        },
-        data: { mailroomLane: 'DISPATCHED' },
-      });
-      if (updated.count !== lines.length) {
-        throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-      }
-      if (partialLineIds.length) {
-        await tx.salesOrderLine.updateMany({
-          where: { id: { in: partialLineIds }, salesOrderId: input.salesOrderId },
+      if (partialLineIds.length > 0) {
+        const moved = await tx.salesOrderLine.updateMany({
+          where: { salesOrderId: input.salesOrderId, salesOrder: { companyId } },
           data: { mailroomLane: 'PARTIAL_DISPATCHED' },
         });
+        if (moved.count < 1) {
+          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+        }
         await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      }
-      if (fullyShippedLineIds.length) {
-        await tx.salesOrderLinePartialHold.updateMany({
-          where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
-          data: { active: false, clearedAt: dispatchedAt },
+      } else {
+        const updated = await tx.salesOrderLine.updateMany({
+          where: {
+            id: { in: lineIds },
+            salesOrderId: input.salesOrderId,
+            mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
+          },
+          data: { mailroomLane: 'DISPATCHED' },
         });
+        if (updated.count !== lines.length) {
+          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
+        }
+        if (fullyShippedLineIds.length > 0) {
+          await tx.salesOrderLinePartialHold.updateMany({
+            where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
+            data: { active: false, clearedAt: dispatchedAt },
+          });
+        }
       }
     },
   });

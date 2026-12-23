@@ -129,7 +129,7 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
         <SummaryCard label="To be Dispatched" value={summary.toBeDispatchedCount ?? summary.openPoCount} />
         <SummaryCard label="Packing" value={summary.packingCount ?? summary.packagingPoCount} />
         <SummaryCard label="Dispatched" value={summary.dispatchedPoCount} />
-        <SummaryCard label="Partial Dispatched" value={summary.partialDispatchedCount ?? 0} />
+        <SummaryCard label="Outstanding items" value={summary.partialDispatchedCount ?? 0} />
         <SummaryCard label="Overdue Items" value={summary.overduePartialItems ?? 0} tone="danger" />
       </ScrollView>
     </View>
@@ -490,9 +490,10 @@ export function PoMailroomBoard() {
       }
 
       if (destColumn === 'partial_dispatched') {
-        const lineIds = moveKind === 'po' && srcColumn === 'packing'
-          ? mailroomLineIdsForPoDrag(payload.card, 'packing')
-          : payload.lineIds;
+        const lineIds =
+          moveKind === 'po'
+            ? payload.card.lines.map((l) => l.salesOrderLineId)
+            : payload.lineIds;
         setPartialPreset({ card: payload.card, lineIds });
         return 'confirmation';
       }
@@ -862,7 +863,7 @@ export function PoMailroomBoard() {
           mobilePendingDockTarget.current = null;
           mobileOperationLock.current = false;
         }
-        toast.success('Moved to Partial Dispatched');
+        toast.success('Moved to Outstanding items');
         await refetchMailroomBoard();
         focusMobileStage('partial_dispatched');
       } catch (e) {
@@ -1086,7 +1087,7 @@ export function PoMailroomBoard() {
                     : columnId === 'packing'
                       ? 'Nothing in packing yet. Move confirmed POs here when ready to pack.'
                       : columnId === 'partial_dispatched'
-                        ? 'No partial shipments awaiting follow-up.'
+                        ? 'No POs with outstanding balance yet.'
                         : 'Empty'}
               </Text>
               {columnId === 'to_be_dispatched' ? (
@@ -1562,7 +1563,7 @@ export function PoMailroomBoard() {
             }),
           );
           if (result?.dispatchHadPartialBalance) {
-            toast.info('Shipped qty is in Dispatched · balance is in Partial Dispatched');
+            toast.info('Shipped qty is in Dispatched · full PO is under Outstanding items');
           }
         }}
       />

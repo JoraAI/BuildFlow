@@ -16,6 +16,9 @@ export function mailroomLineIdsForPoDrag(card: MailroomPoCard, sourceColumn: Mai
         )
         .map((l) => l.salesOrderLineId);
     case 'partial_dispatched':
+      if (card.lines.some((l) => l.mailroomLane === 'PARTIAL_DISPATCHED')) {
+        return card.lines.map((l) => l.salesOrderLineId);
+      }
       return card.lines
         .filter((l) => l.mailroomLane === 'PARTIAL_DISPATCHED' || l.remainingQty > 0.0001)
         .map((l) => l.salesOrderLineId);

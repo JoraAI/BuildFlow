@@ -1,5 +1,5 @@
 /**
- * Capture one operation-level reason for all lines moved to Partial Dispatched.
+ * Capture one operation-level reason when moving a PO to Outstanding items.
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, Modal, ScrollView, TextInput, Pressable, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
@@ -72,7 +72,7 @@ export function MailroomPartialReasonModal({ visible, lines, busy, onClose, onSu
           }}
         >
           <View className="px-4 py-3 border-b border-border">
-            <Text className="text-base font-bold text-text">Partial dispatch reason</Text>
+            <Text className="text-base font-bold text-text">Outstanding items reason</Text>
             <Text className="text-xs text-muted mt-1">
               Select the reason for the outstanding quantities. This reason will be recorded against every affected line.
             </Text>

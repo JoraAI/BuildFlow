@@ -18,9 +18,9 @@ describe('mailroom dock station UI helpers', () => {
     const partial = mailroomDockStationCopy('partial_dispatched');
     expect(dispatched.tone).not.toBe(partial.tone);
     expect(dispatched.label).toBe('Dispatched');
-    expect(partial.label).toBe('Partial dispatch');
+    expect(partial.label).toBe('Outstanding items');
     expect(dispatched.description).toContain('Complete');
-    expect(partial.description).toContain('balance');
+    expect(partial.description.toLowerCase()).toContain('balance');
   });
 
   it('does not show success while still receiving', () => {

@@ -42,8 +42,8 @@ export function mailroomDockStationCopy(target: MailroomColumnId): MailroomDockS
   }
   if (target === 'partial_dispatched') {
     return {
-      label: 'Partial dispatch',
-      description: 'Record balance',
+      label: 'Outstanding items',
+      description: 'Balance still to ship',
       tone: '#b66a08',
       lidTint: '#fff3d6',
       cavityTint: '#ffe8cc',
