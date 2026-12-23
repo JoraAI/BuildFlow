@@ -111,7 +111,7 @@ export function WorkflowDockingStation({
     };
   }, [state, windowWidth, windowHeight, active]);
 
-  const lidRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-48deg'] });
+  const lidRotation = trayTilt.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-55deg'] });
   const glowOpacity = chamberGlow.interpolate({ inputRange: [0, 1], outputRange: [0.10, 0.92] });
   const pulseScale = acceptPulse.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] });
   const pulseOpacity = acceptPulse.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
@@ -127,8 +127,8 @@ export function WorkflowDockingStation({
       className="flex-1 overflow-hidden rounded-[18px] border"
       style={{
         height: STATION_HEIGHT,
-        backgroundColor: '#17212d',
-        borderColor: state === 'error' ? '#ef4444' : active ? tone : '#475569',
+        backgroundColor: '#f1f5f9',
+        borderColor: state === 'error' ? '#ef4444' : active ? tone : '#cbd5e1',
         borderWidth: active || state === 'error' ? 1.8 : 1,
         shadowColor: state === 'error' ? '#ef4444' : tone,
         shadowOpacity: active || isReceiving || state === 'error' ? 0.42 : 0.12,
@@ -160,31 +160,31 @@ export function WorkflowDockingStation({
         onLayout={measureAperture}
         className="mx-3 mt-2 flex-1 rounded-t-xl overflow-hidden border"
         style={{
-          borderColor: isReceiving ? '#5eead4' : active ? tone : '#64748b',
+          borderColor: isReceiving ? '#0ea5e9' : active ? tone : '#94a3b8',
           borderBottomWidth: 0,
-          backgroundColor: isReceiving ? '#123b43' : '#142632',
+          backgroundColor: isReceiving ? '#e0f2fe' : '#e2e8f0',
           height: APERTURE_HEIGHT,
         }}
       >
-        <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: tone, opacity: glowOpacity }} />
+        <Animated.View pointerEvents="none" className="absolute inset-0" style={{ backgroundColor: '#bae6fd', opacity: glowOpacity }} />
         {/* Simple receiving bin: clear body silhouette and a hinged lid. */}
         <View className="absolute self-center w-20 h-9 rounded-b-lg border-2 items-center justify-center"
-          style={{ top: 19, backgroundColor: '#0b2635', borderColor: isReceiving ? '#67e8f9' : '#8297a8' }}>
+          style={{ top: 23, backgroundColor: isReceiving ? '#f0f9ff' : '#f8fafc', borderColor: isReceiving ? '#0284c7' : '#94a3b8' }}>
           <View className="w-1 h-5 rounded-full" style={{ backgroundColor: '#5b7b8c' }} />
           <View className="absolute left-2 right-2 bottom-1 h-px" style={{ backgroundColor: '#67e8f9' }} />
         </View>
         <View className="absolute self-center w-20 h-1.5 rounded-full"
-          style={{ top: 16, backgroundColor: '#647b8d', zIndex: 4 }} />
+          style={{ top: 16, backgroundColor: '#64748b', zIndex: 4 }} />
         <Animated.View
           pointerEvents="none"
-          className="absolute self-center w-20 h-2 rounded-full border"
+          className="absolute self-center w-20 h-5 rounded-t-md border-2 items-center justify-center"
           style={{
-            top: 14,
+            top: 15,
             zIndex: 5,
-            transform: [{ translateX: -31 }, { rotateZ: lidRotation }],
-            backgroundColor: isReceiving ? '#d8fffa' : '#c1ced8',
-            borderColor: isReceiving ? '#5eead4' : '#e2e8f0',
-            shadowColor: isReceiving ? '#5eead4' : '#020617',
+            transform: [{ perspective: 150 }, { rotateX: lidRotation }],
+            backgroundColor: isReceiving ? '#38bdf8' : '#cbd5e1',
+            borderColor: isReceiving ? '#0369a1' : '#64748b',
+            shadowColor: isReceiving ? '#0284c7' : '#475569',
             shadowOpacity: isReceiving ? 0.9 : 0.35,
             shadowRadius: 6,
             elevation: 8,
@@ -202,9 +202,9 @@ export function WorkflowDockingStation({
         </Animated.View>
       </View>
 
-      <View className="h-2 flex-row bg-slate-800 border-t border-slate-600">
-        <View className="flex-1 bg-slate-700" />
-        <View className="w-10 bg-slate-500" />
+      <View className="h-2 flex-row bg-slate-300 border-t border-slate-400">
+        <View className="flex-1 bg-slate-300" />
+        <View className="w-10 bg-slate-400" />
         <View className="flex-1 bg-slate-700" />
       </View>
     </View>
