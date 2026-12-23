@@ -670,7 +670,14 @@ export function PoMailroomBoard() {
         if (!consumed || mobileUnmounted.current) throw new Error('PO consumption animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'consuming') }));
+        // Keep the PO visible as it is swallowed by the open aperture. Only
+        // after the preview has collapsed do we close the receiving shutter.
+        await runAnimation([Animated.delay(150)]);
+        if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
         setMobilePoFlight(null);
+        setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'closing') }));
+        await runAnimation([Animated.delay(260)]);
+        if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
         const result = await applyMailroomMove(
           snapshot.sourceColumn,
           target,
@@ -1208,7 +1215,7 @@ export function PoMailroomBoard() {
           pointerEvents="none"
           className="absolute left-0 top-0 z-[10001] rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
           style={[
-            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 9998 } as object) : { zIndex: 9998, elevation: 20 },
+            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 10002 } as object) : { zIndex: 30, elevation: 30 },
             {
               width: 208,
               transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
