@@ -3,6 +3,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, ScrollView, Platform, Pressable, PanResponder, Animated, Easing, Dimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
@@ -121,6 +122,7 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
 
 export function PoMailroomBoard() {
   const router = useRouter();
+  const safeAreaInsets = useSafeAreaInsets();
   const { isPhone, isDesktop, width: viewportWidth } = useViewport();
   const phoneSectionWidth = viewportWidth * 0.9;
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
@@ -566,6 +568,16 @@ export function PoMailroomBoard() {
 
 
   const mobileOperationLock = useRef(false);
+  const mobilePendingDockTarget = useRef<MailroomColumnId | null>(null);
+  const mobileUnmounted = useRef(false);
+  useEffect(() => () => {
+    mobileUnmounted.current = true;
+    poFlightX.stopAnimation();
+    poFlightY.stopAnimation();
+    poFlightScale.stopAnimation();
+    poFlightOpacity.stopAnimation();
+    mobileOperationLock.current = false;
+  }, [poFlightX, poFlightY, poFlightScale, poFlightOpacity]);
   const mobileTargetRefs = React.useRef(new Map<MailroomColumnId, View>());
   const [mobileTargetBounds, setMobileTargetBounds] = useState<
     Partial<Record<MailroomColumnId, { left: number; top: number; right: number; bottom: number }>>
@@ -613,9 +625,10 @@ export function PoMailroomBoard() {
       ? [snapshot.line.salesOrderLineId]
       : mailroomLineIdsForPoDrag(snapshot.card, snapshot.sourceColumn);
     const bounds = mobileTargetBounds[target];
-    if (!bounds) { setMobileDrag(null); return; }
+    if (!bounds || lineIds.length === 0) { setMobileDrag(null); return; }
 
     mobileOperationLock.current = true;
+    mobilePendingDockTarget.current = target;
     const destinationX = (bounds.left + bounds.right) / 2;
     const destinationY = (bounds.top + bounds.bottom) / 2;
     poFlightX.setValue(x - 104);
@@ -624,6 +637,7 @@ export function PoMailroomBoard() {
     poFlightOpacity.setValue(1);
     setMobileDockStates((current) => ({ ...current, [target]: 'receiving' }));
     setMobilePoFlight({ card: snapshot.card, target });
+    let awaitingConfirmation = false;
 
     const runAnimation = (animations: Animated.CompositeAnimation[]) =>
       new Promise<boolean>((resolve) => {
@@ -636,15 +650,14 @@ export function PoMailroomBoard() {
           Animated.timing(poFlightX, { toValue: destinationX - 104, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
           Animated.timing(poFlightY, { toValue: destinationY - 34, duration: 360, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
         ]);
-        if (!arrived) throw new Error('PO docking animation was interrupted');
+        if (!arrived || mobileUnmounted.current) throw new Error('PO docking animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: 'po-entering' }));
         const consumed = await runAnimation([
-          Animated.timing(poFlightY, { toValue: destinationY - 48, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-          Animated.timing(poFlightScale, { toValue: 0.08, duration: 180, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
-          Animated.timing(poFlightOpacity, { toValue: 0, duration: 150, delay: 30, useNativeDriver: true }),
+          Animated.timing(poFlightY, { toValue: destinationY - 18, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+          Animated.timing(poFlightScale, { toValue: 0.08, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         ]);
-        if (!consumed) throw new Error('PO consumption animation was interrupted');
+        if (!consumed || mobileUnmounted.current) throw new Error('PO consumption animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
         setMobilePoFlight(null);
@@ -655,25 +668,33 @@ export function PoMailroomBoard() {
           snapshot.line ? 'line' : 'po',
         );
 
-        setMobileDockStates((current) => ({
-          ...current,
-          [target]: result === 'completed' ? 'accepted' : result === 'failed' ? 'error' : 'closing',
-        }));
-        if (result === 'failed') {
-          setMobilePoFlight(null);
+        if (result === 'confirmation') {
+          awaitingConfirmation = true;
+          setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
           return;
         }
+        setMobileDockStates((current) => ({ ...current, [target]: result === 'completed' ? 'accepted' : 'error' }));
         if (result === 'completed') {
+          mobilePendingDockTarget.current = null;
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }
       } catch (error) {
-        setMobilePoFlight(null);
-        setMobileDockStates((current) => ({ ...current, [target]: 'error' }));
-        toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
+        if (!mobileUnmounted.current) {
+          setMobilePoFlight(null);
+          setMobileDockStates((current) => ({ ...current, [target]: 'error' }));
+          toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
+        }
+        mobilePendingDockTarget.current = null;
       } finally {
-        mobileOperationLock.current = false;
         setMobileDrag(null);
-        setTimeout(() => setMobileDockStates((current) => ({ ...current, [target]: 'idle' })), 900);
+        if (!awaitingConfirmation) {
+          mobileOperationLock.current = false;
+          setTimeout(() => {
+            if (!mobileUnmounted.current && mobilePendingDockTarget.current !== target) {
+              setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
+            }
+          }, 1200);
+        }
       }
     })();
   }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity, qc]);
@@ -709,6 +730,12 @@ export function PoMailroomBoard() {
             : undefined,
         });
         setPartialPreset(null);
+        if (mobilePendingDockTarget.current) {
+          const target = mobilePendingDockTarget.current;
+          setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+          mobilePendingDockTarget.current = null;
+          mobileOperationLock.current = false;
+        }
         toast.success('Moved to Partial Dispatched');
         await qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
       } catch (e) {
@@ -1143,7 +1170,7 @@ export function PoMailroomBoard() {
 
       {isPhone && mobileDrag && mobileDropTargets.length > 0 ? (
         <Animated.View pointerEvents="none" className="absolute z-[9999]"
-          style={[Platform.OS === 'web' ? ({ position: 'fixed', left: 0, right: 0, bottom: 88, zIndex: 9999 } as object) : { left: 0, right: 0, bottom: 0 }, { transform: [{ translateY: targetDockEntrance }] }]}>
+          style={[Platform.OS === 'web' ? ({ position: 'fixed', left: 0, right: 0, bottom: 88 + safeAreaInsets.bottom, zIndex: 9999 } as object) : { left: 0, right: 0, bottom: safeAreaInsets.bottom }, { transform: [{ translateY: targetDockEntrance }] }]}>
           <View className="w-full rounded-t-[24px] border-t border-slate-200 bg-slate-50 px-3 pt-3 pb-4"
             style={{ shadowColor: '#0f172a', shadowOpacity: 0.2, shadowRadius: 22, shadowOffset: { width: 0, height: -6 }, elevation: 22 }}>
             <View className="flex-row items-center justify-between px-1 mb-3">
@@ -1174,7 +1201,7 @@ export function PoMailroomBoard() {
           pointerEvents="none"
           className="absolute left-0 top-0 z-[10001] rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
           style={[
-            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 10001 } as object) : { elevation: 24 },
+            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 9998 } as object) : { zIndex: 9998, elevation: 20 },
             {
               width: 208,
               transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
@@ -1201,9 +1228,23 @@ export function PoMailroomBoard() {
       <MailroomDispatchConfirmModal
         visible={dispatchPreset != null}
         preset={dispatchPreset}
-        onClose={() => setDispatchPreset(null)}
+        onClose={() => {
+          setDispatchPreset(null);
+          const target = mobilePendingDockTarget.current;
+          if (target) {
+            setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
+            mobilePendingDockTarget.current = null;
+            mobileOperationLock.current = false;
+          }
+        }}
         onSuccess={() => {
           setDispatchPreset(null);
+          const target = mobilePendingDockTarget.current;
+          if (target) {
+            setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+            mobilePendingDockTarget.current = null;
+            mobileOperationLock.current = false;
+          }
           void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
         }}
       />
@@ -1218,7 +1259,15 @@ export function PoMailroomBoard() {
             : []
         }
         busy={patchLane.isPending}
-        onClose={() => setPartialPreset(null)}
+        onClose={() => {
+          setPartialPreset(null);
+          const target = mobilePendingDockTarget.current;
+          if (target) {
+            setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
+            mobilePendingDockTarget.current = null;
+            mobileOperationLock.current = false;
+          }
+        }}
         onSubmit={submitPartialReasons}
       />
 
