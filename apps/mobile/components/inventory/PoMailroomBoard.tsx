@@ -155,6 +155,11 @@ export function PoMailroomBoard() {
     y: number;
   } | null>(null);
   const [mobileDropFeedback, setMobileDropFeedback] = useState<{ target: MailroomColumnId; label: string } | null>(null);
+  const [mobilePoFlight, setMobilePoFlight] = useState<{ title: string; target: MailroomColumnId } | null>(null);
+  const poFlightX = React.useRef(new Animated.Value(0)).current;
+  const poFlightY = React.useRef(new Animated.Value(0)).current;
+  const poFlightScale = React.useRef(new Animated.Value(1)).current;
+  const poFlightOpacity = React.useRef(new Animated.Value(1)).current;
   const targetDockEntrance = React.useRef(new Animated.Value(1)).current;
   const [mobileIncomingDrag, setMobileIncomingDrag] = useState<{ id: string; x: number; y: number } | null>(
     null,
@@ -602,12 +607,35 @@ export function PoMailroomBoard() {
       ? [mobileDrag.line.salesOrderLineId]
       : mailroomLineIdsForPoDrag(mobileDrag.card, mobileDrag.sourceColumn);
     const label = target === 'packing' ? 'Packing' : target === 'dispatched' ? 'Dispatched' : 'Partially Dispatched';
-    setMobileDropFeedback({ target, label });
-    setTimeout(() => {
-      setMobileDropFeedback(null);
+    const bounds = mobileTargetBounds[target];
+    const destinationX = bounds ? (bounds.left + bounds.right) / 2 : x;
+    const destinationY = bounds ? (bounds.top + bounds.bottom) / 2 : y;
+    const startX = x - 104;
+    const startY = y - 34;
+    poFlightX.setValue(startX);
+    poFlightY.setValue(startY);
+    poFlightScale.setValue(1);
+    poFlightOpacity.setValue(1);
+    setMobilePoFlight({ title: mobileDrag.card.poNumber, target });
+    Animated.parallel([
+      Animated.timing(poFlightX, { toValue: destinationX - 72, duration: 420, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      Animated.timing(poFlightY, { toValue: destinationY - 28, duration: 420, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
+      Animated.sequence([
+        Animated.delay(300),
+        Animated.timing(poFlightScale, { toValue: 0.12, duration: 120, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
+      ]),
+      Animated.sequence([
+        Animated.delay(300),
+        Animated.timing(poFlightOpacity, { toValue: 0, duration: 120, useNativeDriver: true }),
+      ]),
+    ]).start(({ finished }) => {
+      setMobilePoFlight(null);
+      if (!finished) return;
+      setMobileDropFeedback({ target, label });
       applyMailroomMove(mobileDrag.sourceColumn, target, { card: mobileDrag.card, lineIds }, mobileDrag.line ? 'line' : 'po');
-    }, 260);
-  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove]);
+      setTimeout(() => setMobileDropFeedback(null), 900);
+    });
+  }, [mobileDrag, mobileDropTargets, mobileTargetBounds, applyMailroomMove, poFlightX, poFlightY, poFlightScale, poFlightOpacity]);
 
   const WebDnD =
     Platform.OS === 'web'
@@ -1114,6 +1142,32 @@ export function PoMailroomBoard() {
                 );
               })}
             </View>
+          </View>
+        </Animated.View>
+      ) : null}
+
+      {isPhone && mobilePoFlight ? (
+        <Animated.View
+          pointerEvents="none"
+          className="absolute left-0 top-0 z-[10001] rounded-xl border border-sky-300 bg-white px-3 py-2 flex-row items-center gap-2"
+          style={[
+            Platform.OS === 'web' ? ({ position: 'fixed', zIndex: 10001 } as object) : { elevation: 24 },
+            {
+              width: 208,
+              transform: [{ translateX: poFlightX }, { translateY: poFlightY }, { scale: poFlightScale }],
+              opacity: poFlightOpacity,
+              shadowColor: '#0f172a',
+              shadowOpacity: 0.24,
+              shadowRadius: 12,
+            },
+          ]}
+        >
+          <View className="w-8 h-8 rounded-lg bg-sky-50 items-center justify-center">
+            <Ionicons name="document-text-outline" size={18} color="#0369a1" />
+          </View>
+          <View className="flex-1">
+            <Text className="text-[10px] font-semibold text-slate-500">MOVING PURCHASE ORDER</Text>
+            <Text className="text-[12px] font-bold text-slate-900" numberOfLines={1}>{mobilePoFlight.title}</Text>
           </View>
         </Animated.View>
       ) : null}
