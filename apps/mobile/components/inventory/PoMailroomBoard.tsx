@@ -84,7 +84,8 @@ import {
   MailroomColumnHeader,
   MailroomCollapsedColumnRail,
 } from '@/components/inventory/MailroomColumnHeader';
-import { WorkflowDockingStation, type WorkflowDockState } from '@/components/inventory/WorkflowDockingStation';
+import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
+import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 
 function SummaryCard({ label, value, tone }: { label: string; value: number; tone?: 'danger' | 'warning' }) {
   return (
@@ -548,7 +549,7 @@ export function PoMailroomBoard() {
       targetDockEntrance.setValue(48);
       Animated.spring(targetDockEntrance, { toValue: 0, speed: 22, bounciness: 0, useNativeDriver: true }).start(({ finished }) => {
         if (!finished) return;
-        setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, current[target] === 'receiving' ? 'receiving' : 'idle'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
+        setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, transitionWorkflowDockState(current[target], 'idle')])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
         // Each station reports its aperture bounds after its own layout. Do not overwrite them with the outer station bounds.
       });
     } else {
@@ -602,7 +603,7 @@ export function PoMailroomBoard() {
       setMobileTargetBounds({});
       return;
     }
-    setMobileDockStates(Object.fromEntries(mobileDropTargets.map((target) => [target, 'entering'])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
+    setMobileDockStates((current) => Object.fromEntries(mobileDropTargets.map((target) => [target, transitionWorkflowDockState(current[target], 'entering')])) as Partial<Record<MailroomColumnId, WorkflowDockState>>);
   }, [mobileDrag?.sourceColumn, mobileDropTargets]);
 
   const measureMobileDockTarget = useCallback((target: MailroomColumnId, bounds: { left: number; top: number; right: number; bottom: number }) => {
@@ -644,7 +645,7 @@ export function PoMailroomBoard() {
     poFlightY.setValue(y - 34);
     poFlightScale.setValue(1);
     poFlightOpacity.setValue(1);
-    setMobileDockStates((current) => ({ ...current, [target]: 'receiving' }));
+    setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'receiving') }));
     setMobilePoFlight({ card: snapshot.card, target });
     let awaitingConfirmation = false;
 
@@ -661,14 +662,14 @@ export function PoMailroomBoard() {
         ]);
         if (!arrived || mobileUnmounted.current) throw new Error('PO docking animation was interrupted');
 
-        setMobileDockStates((current) => ({ ...current, [target]: 'po-entering' }));
+        setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'po-entering') }));
         const consumed = await runAnimation([
           Animated.timing(poFlightY, { toValue: destinationY - 18, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
           Animated.timing(poFlightScale, { toValue: 0.08, duration: 210, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         ]);
         if (!consumed || mobileUnmounted.current) throw new Error('PO consumption animation was interrupted');
 
-        setMobileDockStates((current) => ({ ...current, [target]: 'consuming' }));
+        setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'consuming') }));
         setMobilePoFlight(null);
         const result = await applyMailroomMove(
           snapshot.sourceColumn,
@@ -679,7 +680,7 @@ export function PoMailroomBoard() {
 
         if (result === 'confirmation') {
           awaitingConfirmation = true;
-          setMobileDockStates((current) => ({ ...current, [target]: 'closing' }));
+          setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'closing') }));
           return;
         }
         mobilePendingDockTarget.current = null;
@@ -690,7 +691,7 @@ export function PoMailroomBoard() {
       } catch (error) {
         if (!mobileUnmounted.current) {
           setMobilePoFlight(null);
-          setMobileDockStates((current) => ({ ...current, [target]: 'error' }));
+          setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'error') }));
           toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
         }
         mobilePendingDockTarget.current = null;
@@ -738,7 +739,7 @@ export function PoMailroomBoard() {
         setPartialPreset(null);
         if (mobilePendingDockTarget.current) {
           const target = mobilePendingDockTarget.current;
-          setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+          setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'accepted') }));
           mobilePendingDockTarget.current = null;
           mobileOperationLock.current = false;
         }
@@ -1238,7 +1239,7 @@ export function PoMailroomBoard() {
           setDispatchPreset(null);
           const target = mobilePendingDockTarget.current;
           if (target) {
-            setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
+            setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'idle') }));
             mobilePendingDockTarget.current = null;
             mobileOperationLock.current = false;
           }
@@ -1247,7 +1248,7 @@ export function PoMailroomBoard() {
           setDispatchPreset(null);
           const target = mobilePendingDockTarget.current;
           if (target) {
-            setMobileDockStates((current) => ({ ...current, [target]: 'accepted' }));
+            setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'accepted') }));
             mobilePendingDockTarget.current = null;
             mobileOperationLock.current = false;
           }
@@ -1269,7 +1270,7 @@ export function PoMailroomBoard() {
           setPartialPreset(null);
           const target = mobilePendingDockTarget.current;
           if (target) {
-            setMobileDockStates((current) => ({ ...current, [target]: 'idle' }));
+            setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'idle') }));
             mobilePendingDockTarget.current = null;
             mobileOperationLock.current = false;
           }
