@@ -1122,7 +1122,8 @@ export function PoMailroomBoard() {
                 const tone = target === 'packing' ? '#5145cd' : target === 'dispatched' ? '#087f5b' : '#b66a08';
                 const bounds = mobileTargetBounds[target];
                 const active = !!bounds && mobileDrag.x >= bounds.left && mobileDrag.x <= bounds.right && mobileDrag.y >= bounds.top && mobileDrag.y <= bounds.bottom;
-                const state = mobileDockStates[target] ?? (active ? 'receiving' : 'idle');
+                const storedState = mobileDockStates[target];
+                const state = active && (!storedState || storedState === 'idle') ? 'receiving' : storedState ?? 'idle';
                 return <WorkflowDockingStation key={target} destination={target} label={label} description={description} tone={tone}
                   active={active || state === 'receiving' || state === 'consuming'} state={state}
                   onMeasured={(nextBounds) => measureMobileDockTarget(target, nextBounds)} />;
