@@ -149,8 +149,8 @@ export function PoMailroomBoard() {
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
     ...DEFAULT_MAILROOM_BOARD_FILTERS,
-    // Phone shows one stage at a time via `mobileStage`; keep filter on "all" so swipe + chips work.
-    stage: 'all',
+    // Compact/mobile mailroom starts on the PO inbox; the Stage dropdown controls the visible lane.
+    stage: mailroomCompactStages ? 'po' : 'all',
   }));
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
@@ -1332,17 +1332,6 @@ export function PoMailroomBoard() {
         }
         showLayoutToggle={!isPhone}
       />
-      {!isDesktop && mailroomStageTabs.length > 0 ? (
-        <MailroomStageNav
-          tabs={mailroomStageTabs}
-          value={mobileStage}
-          onChange={(next) => {
-            setMobileStage(next);
-            setBoardFilters((prev) => ({ ...prev, stage: 'all' }));
-          }}
-          className="pt-0.5 pb-1"
-        />
-      ) : null}
       </View>
       <View
         {...(mailroomCompactStages ? mobileStagePan.panHandlers : {})}
