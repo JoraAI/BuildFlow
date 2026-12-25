@@ -9,6 +9,9 @@ import { invalidateTransactions } from '@/services/sales.queries';
 import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
 import {
   appendTailPageEntry,
+  canStartLaneLoadMore,
+  cursorsAfterAcceptedPage,
+  cursorsAfterIncomingPage,
   cursorsFromBoard,
   mergeBoardWithTailPages,
   shouldApplyLoadMoreResult,
@@ -405,7 +408,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
   }, [query.data, tailPages, filterKey]);
 
   const loadMoreAccepted = useCallback(async () => {
-    if (!cursors.acceptedNextCursor || loadingMoreAccepted) return;
+    if (!canStartLaneLoadMore(loadingMoreAccepted, cursors.acceptedNextCursor)) return;
     setLoadMoreError((prev) => ({ ...prev, accepted: undefined }));
     const requestGeneration = boardGenerationRef.current;
     const requestFilterKey = filterKey;
@@ -413,7 +416,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
     setLoadingMoreAccepted(true);
     try {
       const page = await apiFetch<MailroomBoard>(
-        mailroomBoardQueryString(filters, { acceptedCursor: cursor }),
+        mailroomBoardQueryString(filters, { acceptedCursor: cursor ?? undefined }),
       );
       if (
         !shouldApplyLoadMoreResult({
@@ -433,11 +436,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
           page,
         }),
       );
-      setCursors((prev) => ({
-        ...prev,
-        hasMoreAccepted: page.meta?.pageInfo?.accepted?.hasMore ?? false,
-        acceptedNextCursor: page.meta?.pageInfo?.accepted?.nextCursor ?? null,
-      }));
+      setCursors((prev) => cursorsAfterAcceptedPage(prev, page));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not load more accepted POs';
       setLoadMoreError((prev) => ({ ...prev, accepted: message }));
@@ -447,7 +446,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
   }, [cursors.acceptedNextCursor, filters, filterKey, loadingMoreAccepted]);
 
   const loadMoreIncoming = useCallback(async () => {
-    if (!cursors.incomingNextCursor || loadingMoreIncoming) return;
+    if (!canStartLaneLoadMore(loadingMoreIncoming, cursors.incomingNextCursor)) return;
     setLoadMoreError((prev) => ({ ...prev, incoming: undefined }));
     const requestGeneration = boardGenerationRef.current;
     const requestFilterKey = filterKey;
@@ -455,7 +454,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
     setLoadingMoreIncoming(true);
     try {
       const page = await apiFetch<MailroomBoard>(
-        mailroomBoardQueryString(filters, { incomingCursor: cursor }),
+        mailroomBoardQueryString(filters, { incomingCursor: cursor ?? undefined }),
       );
       if (
         !shouldApplyLoadMoreResult({
@@ -475,11 +474,7 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
           page,
         }),
       );
-      setCursors((prev) => ({
-        ...prev,
-        hasMoreIncoming: page.meta?.pageInfo?.incoming?.hasMore ?? false,
-        incomingNextCursor: page.meta?.pageInfo?.incoming?.nextCursor ?? null,
-      }));
+      setCursors((prev) => cursorsAfterIncomingPage(prev, page));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not load more incoming POs';
       setLoadMoreError((prev) => ({ ...prev, incoming: message }));

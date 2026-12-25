@@ -400,6 +400,36 @@ describe('PO mailroom board (integration)', () => {
     return rows.map((r) => r.id);
   }
 
+  it('accept without linked sales order creates a confirmed SO in the same transaction', async () => {
+    const { inboundId } = await seedInboundWithoutLinkedSalesOrder(`accept-no-so-${suffix}`);
+    const accepted = await authPost(token, `${INBOUND}/${inboundId}/accept`);
+    expect(accepted.status).toBe(200);
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: inboundId } });
+    expect(row.status).toBe('ACCEPTED');
+    expect(row.salesOrderId).toBeTruthy();
+    const so = await prisma.salesOrder.findFirstOrThrow({ where: { id: row.salesOrderId! } });
+    expect(so.status).toBe('CONFIRMED');
+  });
+
+  it('reject then accept does not leave orphan drafts or confirm SO', async () => {
+    const { inboundId } = await seedInboundWithoutLinkedSalesOrder(`reject-then-accept-${suffix}`);
+    const orphansBefore = new Set(await orphanDraftSalesOrderIds());
+    const reject = await authPost(token, `${INBOUND}/${inboundId}/reject`);
+    expect(reject.status).toBe(200);
+    const accept = await authPost(token, `${INBOUND}/${inboundId}/accept`);
+    expect(accept.status).toBeGreaterThanOrEqual(400);
+    expect(accept.status).toBeLessThan(500);
+    const orphansAfter = await orphanDraftSalesOrderIds();
+    const newOrphans = orphansAfter.filter((id) => !orphansBefore.has(id));
+    expect(newOrphans).toHaveLength(0);
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: inboundId } });
+    expect(row.status).toBe('REJECTED');
+    if (row.salesOrderId) {
+      const so = await prisma.salesOrder.findFirst({ where: { id: row.salesOrderId } });
+      expect(so?.status).not.toBe('CONFIRMED');
+    }
+  });
+
   it('does not leave orphan draft SO when reject wins accept without linked SO', async () => {
     const { inboundId } = await seedInboundWithoutLinkedSalesOrder(`no-linked-so-${suffix}`);
     const orphansBefore = new Set(await orphanDraftSalesOrderIds());

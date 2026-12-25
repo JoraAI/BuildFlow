@@ -35,6 +35,8 @@ import {
   SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
+import { resolveEffectiveRates } from './price-list.service';
+import { nextSequentialNumberTx } from '../lib/id-generator';
 import { isMaskedSecret } from './integration.service';
 import type {
   InboundOrderExtract,
@@ -420,6 +422,123 @@ async function rebuildDraftSalesOrder(
     await updateSalesOrderStatus(companyId, userId, role, existingSalesOrderId, 'cancel', CANCEL_DRAFT_KEEP_INBOX).catch(
       () => undefined,
     );
+  }
+
+  return so.id;
+}
+
+function roundInboundMoney(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+async function resolveInboundDraftProjectId(companyId: string, userId: string, role: string) {
+  const projectId = await getDefaultProjectId(companyId);
+  if (!projectId) {
+    throw ApiError.badRequest('Default inventory project is not configured for this company');
+  }
+  await assertProjectAccess(companyId, userId, role as never, projectId);
+  return projectId;
+}
+
+/** Draft SO rebuild — all writes use the caller's transaction (accept/reject lock holder). */
+async function rebuildDraftSalesOrderInTx(
+  tx: InboundTx,
+  companyId: string,
+  userId: string,
+  role: string,
+  channel: InboundOrderChannel,
+  extract: InboundOrderExtract,
+  existingSalesOrderId: string | null,
+): Promise<string | null> {
+  const kept: InboundOrderLine[] = extract.lines.filter(
+    (l: InboundOrderLine) => l.keep !== false && Boolean(l.resourceId),
+  );
+  if (kept.length === 0) {
+    if (existingSalesOrderId) {
+      await tx.salesOrder.updateMany({
+        where: { id: existingSalesOrderId, companyId, status: 'DRAFT' },
+        data: { status: 'CANCELLED' },
+      });
+    }
+    return null;
+  }
+
+  const projectId = await resolveInboundDraftProjectId(companyId, userId, role);
+  const customer = await resolveCustomer(companyId, extract);
+  const customerName =
+    customer?.name ||
+    extract.customerName ||
+    (extract.customerPhone ? `WhatsApp ${extract.customerPhone}` : null) ||
+    'Unknown customer';
+
+  const resources = await tx.resource.findMany({
+    where: { id: { in: kept.map((l) => l.resourceId!) }, companyId },
+    select: { id: true, name: true, unit: true },
+  });
+  const byId = new Map(resources.map((r) => [r.id, r]));
+  const effectiveRates = await resolveEffectiveRates(
+    companyId,
+    customer?.id ?? extract.customerId ?? null,
+    kept.filter((l) => !l.rate || l.rate <= 0).map((l) => l.resourceId!),
+  );
+
+  let subtotal = 0;
+  let gstAmount = 0;
+  const lineRows = kept.map((l: InboundOrderLine) => {
+    const r = byId.get(l.resourceId!);
+    if (!r) throw ApiError.notFound('Resource not found');
+    const rate = l.rate && l.rate > 0 ? l.rate : effectiveRates.get(l.resourceId!) ?? 0;
+    const quantity = Number(l.quantity);
+    const amount = roundInboundMoney(quantity * rate);
+    const gstRate = l.gstRate && l.gstRate > 0 ? l.gstRate : 18;
+    subtotal += amount;
+    gstAmount += roundInboundMoney(amount * (gstRate / 100));
+    return {
+      id: randomUUID(),
+      resourceId: l.resourceId!,
+      itemName: r.name,
+      unit: (l.unit && l.unit.trim()) || r.unit,
+      quantity,
+      rate,
+      amount,
+      gstRate,
+      deliveredQty: 0,
+    };
+  });
+  const total = roundInboundMoney(subtotal + gstAmount);
+  const noteParts = [
+    extract.externalPoNumber ? `Customer PO: ${extract.externalPoNumber}` : null,
+    extract.notes,
+    `Source: inbound ${channel.toLowerCase()}`,
+  ].filter(Boolean);
+
+  const so = await tx.salesOrder.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      projectId,
+      soNumber: await nextSequentialNumberTx(tx, companyId, 'so'),
+      customerId: customer?.id ?? extract.customerId ?? null,
+      customerName,
+      status: 'DRAFT',
+      source: sourceForChannel(channel),
+      orderDate: parseDate(extract.orderDate) ?? new Date(),
+      expectedDelivery: parseDate(extract.expectedDelivery),
+      notes: noteParts.join('\n') || null,
+      subtotal,
+      gstAmount,
+      total,
+      createdBy: userId,
+      lines: { create: lineRows },
+    },
+    select: { id: true },
+  });
+
+  if (existingSalesOrderId && existingSalesOrderId !== so.id) {
+    await tx.salesOrder.updateMany({
+      where: { id: existingSalesOrderId, companyId, status: 'DRAFT' },
+      data: { status: 'CANCELLED' },
+    });
   }
 
   return so.id;
@@ -983,9 +1102,6 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     );
   }
 
-  /** Draft SO created while holding inbound lock; cancelled if accept does not finalize. */
-  const pendingOrphanDraftIds: string[] = [];
-
   let txResult: {
     accepted: Awaited<ReturnType<typeof loadInboundWithSalesOrderTx>>;
     salesOrderId: string;
@@ -993,8 +1109,7 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     linkedAlreadyConfirmed: boolean;
   };
 
-  try {
-    txResult = await prisma.$transaction(
+  txResult = await prisma.$transaction(
       async (tx) => {
         const locked = await lockInboundMessageRow(tx, companyId, id);
         if (locked.status === 'ACCEPTED') {
@@ -1012,7 +1127,8 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
 
         let salesOrderId = locked.salesOrderId;
         if (!salesOrderId) {
-          const created = await rebuildDraftSalesOrder(
+          const created = await rebuildDraftSalesOrderInTx(
+            tx,
             companyId,
             userId,
             role,
@@ -1022,14 +1138,14 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
           );
           if (!created) throw ApiError.badRequest('Could not build draft sales order');
           salesOrderId = created;
-          pendingOrphanDraftIds.push(created);
         } else {
           const linkedSo = await tx.salesOrder.findFirst({
             where: { id: salesOrderId, companyId },
             select: { status: true },
           });
           if (linkedSo?.status !== 'DRAFT' && linkedSo?.status !== 'CONFIRMED') {
-            const rebuilt = await rebuildDraftSalesOrder(
+            const rebuilt = await rebuildDraftSalesOrderInTx(
+              tx,
               companyId,
               userId,
               role,
@@ -1038,7 +1154,6 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
               salesOrderId,
             );
             if (!rebuilt) throw ApiError.badRequest('Could not build draft sales order');
-            if (rebuilt !== salesOrderId) pendingOrphanDraftIds.push(rebuilt);
             salesOrderId = rebuilt;
           }
         }
@@ -1060,12 +1175,6 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
       },
       { maxWait: 15_000, timeout: 15_000 },
     );
-  } catch (error) {
-    for (const draftId of pendingOrphanDraftIds) {
-      await cancelDraftSalesOrderLinkedToInbound(companyId, draftId);
-    }
-    throw error;
-  }
 
   if (!txResult.linkedAlreadyConfirmed) {
     await ensureSalesOrderDefaultShipBy(companyId, txResult.salesOrderId, txResult.receivedAt);

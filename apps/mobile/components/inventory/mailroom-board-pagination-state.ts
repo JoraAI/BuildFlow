@@ -59,3 +59,29 @@ export function mergeBoardWithTailPages(
 ): MailroomBoard {
   return entries.reduce((acc, entry) => mergePages(acc, entry.page), firstPage);
 }
+
+export function canStartLaneLoadMore(loading: boolean, cursor: string | null | undefined): boolean {
+  return Boolean(cursor) && !loading;
+}
+
+export function cursorsAfterAcceptedPage(
+  prev: MailroomPageCursors,
+  page: MailroomBoard,
+): MailroomPageCursors {
+  return {
+    ...prev,
+    hasMoreAccepted: page.meta?.pageInfo?.accepted?.hasMore ?? false,
+    acceptedNextCursor: page.meta?.pageInfo?.accepted?.nextCursor ?? null,
+  };
+}
+
+export function cursorsAfterIncomingPage(
+  prev: MailroomPageCursors,
+  page: MailroomBoard,
+): MailroomPageCursors {
+  return {
+    ...prev,
+    hasMoreIncoming: page.meta?.pageInfo?.incoming?.hasMore ?? false,
+    incomingNextCursor: page.meta?.pageInfo?.incoming?.nextCursor ?? null,
+  };
+}

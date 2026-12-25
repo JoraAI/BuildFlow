@@ -785,9 +785,16 @@ export function PoMailroomBoard() {
           return;
         }
         mobilePendingDockTarget.current = null;
-        setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], result === 'completed' ? 'accepted' : 'error') }));
+        const dockVisual =
+          result === 'completed' ? 'accepted' : result === 'failed' ? 'error' : 'closing';
+        setMobileDockStates((current) => ({
+          ...current,
+          [target]: transitionWorkflowDockState(current[target], dockVisual),
+        }));
         if (result === 'completed') {
           await afterLaneMoveCompleted(snapshot.sourceColumn, target);
+        } else if (result === 'failed') {
+          await refetchMailroomBoard();
         }
       } catch (error) {
         if (!isMoveStale()) {
@@ -815,6 +822,7 @@ export function PoMailroomBoard() {
     poFlightScale,
     poFlightOpacity,
     afterLaneMoveCompleted,
+    refetchMailroomBoard,
   ]);
 
   const renderWorkflowDockStations = useCallback(() => {

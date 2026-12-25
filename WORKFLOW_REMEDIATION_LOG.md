@@ -45,3 +45,16 @@ No new DB migrations in this pass.
 - **Pagination:** tail entries keyed by filter + generation; first-page refetch clears tail; stale load-more discarded; per-lane errors surfaced.
 - **Mobile dock:** lane API runs after animation; move epoch + unmount-safe promise handling.
 - Tests: integration orphan-draft race; expanded pagination lifecycle unit tests.
+
+## Final third-pass verification (`1f2cf1e` →)
+
+- **Finding:** `rebuildDraftSalesOrder()` used global `prisma` inside accept `$transaction` (draft SO escaped outer rollback).
+- **Fix:** `rebuildDraftSalesOrderInTx()` — SO create/cancel + `nextSequentialNumberTx` on transaction client; reads (customer/rates) stay global.
+- Pagination: `canStartLaneLoadMore`, independent cursor helpers; failed dock refetches board.
+- **Commands run:**
+  - `pnpm --filter @buildflow/shared run build` — pass
+  - `apps/backend pnpm exec tsc --noEmit` — pass
+  - `pnpm test mailroom-dispatch-reconciliation mailroom-board inbound-order.accept-failure` — 30 pass
+  - `pnpm test mailroom-board.integration.test.ts` — 14 pass
+  - `EXPO_PUBLIC_ENTERPRISE_IM=1 pnpm --filter @buildflow/mobile run typecheck` — pass
+  - `pnpm test mailroom-board-pagination mailroom-mobile-dock-lifecycle` — 8 pass

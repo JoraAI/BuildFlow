@@ -1,9 +1,13 @@
 import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
 import {
   appendTailPageEntry,
+  canStartLaneLoadMore,
+  cursorsAfterAcceptedPage,
+  cursorsAfterIncomingPage,
   mergeBoardWithTailPages,
   shouldApplyLoadMoreResult,
   tailPagesAfterFirstPageSync,
+  type MailroomPageCursors,
 } from '@/components/inventory/mailroom-board-pagination-state';
 import type { MailroomBoard } from '@/services/inbound-orders.queries';
 
@@ -87,6 +91,42 @@ describe('mailroom board pagination lifecycle', () => {
         currentBoardGeneration: 2,
       }),
     ).toBe(false);
+  });
+
+  it('blocks rapid duplicate load-more while a lane request is in flight', () => {
+    expect(canStartLaneLoadMore(true, 'cursor-abc')).toBe(false);
+    expect(canStartLaneLoadMore(false, null)).toBe(false);
+    expect(canStartLaneLoadMore(false, 'cursor-abc')).toBe(true);
+  });
+
+  it('advances accepted and incoming cursors independently from page meta', () => {
+    const base: MailroomPageCursors = {
+      hasMoreAccepted: true,
+      hasMoreIncoming: true,
+      acceptedNextCursor: 'a1',
+      incomingNextCursor: 'i1',
+    };
+    const page = boardSlice({
+      meta: {
+        acceptedInboundTotal: 2,
+        incomingTotal: 2,
+        acceptedInboundLoaded: 1,
+        incomingLoaded: 1,
+        truncated: false,
+        pageInfo: {
+          accepted: { hasMore: false, nextCursor: null },
+          incoming: { hasMore: true, nextCursor: 'i2' },
+        },
+      },
+    });
+    const afterAccepted = cursorsAfterAcceptedPage(base, page);
+    expect(afterAccepted.hasMoreAccepted).toBe(false);
+    expect(afterAccepted.acceptedNextCursor).toBeNull();
+    expect(afterAccepted.incomingNextCursor).toBe('i1');
+
+    const afterIncoming = cursorsAfterIncomingPage(base, page);
+    expect(afterIncoming.incomingNextCursor).toBe('i2');
+    expect(afterIncoming.acceptedNextCursor).toBe('a1');
   });
 
   it('merges accepted and incoming tail pages independently by append order', () => {
