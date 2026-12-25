@@ -238,14 +238,7 @@ export async function registerCompany(
   const inventoryVertical = isInventory ? input.inventoryVertical : undefined;
 
   const gstinForDb = normalizeGstinValue(input.gstin);
-  if (!gstinForDb) {
-    // One-time legacy rows used ''; migration clears them — safe to run when column is nullable.
-    try {
-      await prisma.$executeRaw`UPDATE companies SET gstin = NULL WHERE gstin = ''`;
-    } catch {
-      /* Migration may not be applied yet; migrate deploy on deploy/start. */
-    }
-  } else {
+  if (gstinForDb) {
     const gstinTaken = await prisma.company.findFirst({
       where: { gstin: gstinForDb },
       select: { id: true },
