@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, Text, ActivityIndicator, View, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useViewport } from '@/hooks/useViewport';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent';
 type Size = 'sm' | 'md' | 'lg';
@@ -67,6 +68,7 @@ export function Button({
   className = '',
   accessibilityLabel,
 }: ButtonProps) {
+  const { isPhone } = useViewport();
   return (
     <Pressable
       onPress={onPress}
@@ -76,7 +78,7 @@ export function Button({
       // feels like a real web app and is keyboard-navigable. hitSlop ensures
       // 44px minimum touch target on phones (UI-M12).
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-      className={`rounded-lg min-h-[44px] flex-row items-center justify-center ${variants[variant]} ${sizes[size]} ${disabled ? 'opacity-50' : 'active:opacity-90'} ${Platform.OS === 'web' ? 'hover:opacity-95 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none transition-opacity' : ''} ${fullWidth ? 'w-full' : ''} ${className}`}
+      className={`rounded-lg ${isPhone ? 'min-h-[44px]' : ''} flex-row items-center justify-center ${variants[variant]} ${sizes[size]} ${disabled ? 'opacity-50' : 'active:opacity-90'} ${Platform.OS === 'web' ? 'hover:opacity-95 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:outline-none transition-opacity' : ''} ${fullWidth ? 'w-full' : ''} ${className}`}
     >
       {loading ? (
         <ActivityIndicator color={loaderColors[variant]} />
