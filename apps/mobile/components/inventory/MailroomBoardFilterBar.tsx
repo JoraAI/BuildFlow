@@ -249,51 +249,86 @@ export function MailroomBoardFilterBar({
   if (compactToolbar) {
     return (
       <View className="mb-2 gap-1.5 border-b border-border pb-2">
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: 8, alignItems: 'center', paddingRight: 4 }}
-        >
-          <View style={{ width: isPhone ? 200 : 260 }}>
-            <Input
-              compact
-              fullWidth
-              value={value.q}
-              onChangeText={(q) => onChange({ ...value, q })}
-              placeholder="Search PO, customer…"
-              autoCapitalize="none"
-              accessibilityLabel="Search mailroom board"
-            />
+        {isPhone ? (
+          <View className="gap-2">
+            <View className="w-full">
+              <Input
+                compact
+                fullWidth
+                value={value.q}
+                onChangeText={(q) => onChange({ ...value, q })}
+                placeholder="Search PO, customer…"
+                autoCapitalize="none"
+                accessibilityLabel="Search mailroom board"
+              />
+            </View>
+            <View className="w-full flex-row items-center gap-2">
+              <View className="flex-1 min-w-0">
+                <Select
+                  compact
+                  clearable={false}
+                  value={value.stage === 'all' ? 'po' : value.stage}
+                  options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
+                  placeholder="Stage"
+                  title="Stage"
+                  onChange={(stage) =>
+                    onChange({
+                      ...value,
+                      stage: (stage ?? 'po') as MailroomBoardFilterState['stage'],
+                    })
+                  }
+                />
+              </View>
+              {filtersToggle}
+            </View>
           </View>
-          <View style={{ width: isPhone ? 128 : 148 }}>
-            <Select
-              compact
-              clearable={!isPhone}
-              value={value.stage === 'all' ? undefined : value.stage}
-              options={STAGE_OPTIONS.filter((o) => o.value !== 'all')}
-              placeholder="Stage"
-              title="Stage"
-              onChange={(stage) =>
-                onChange({
-                  ...value,
-                  stage: (stage ?? 'all') as MailroomBoardFilterState['stage'],
-                })
-              }
-            />
-          </View>
-          {filtersToggle}
-          {showLayoutToggle ? layoutToggle : null}
-          {onResetLayout ? (
-            <Pressable
-              onPress={onResetLayout}
-              className="px-3 py-2 rounded-xl border border-border bg-card shrink-0"
-              accessibilityRole="button"
-            >
-              <Text className="text-xs font-semibold text-muted">Reset</Text>
-            </Pressable>
-          ) : null}
-        </ScrollView>
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ gap: 8, alignItems: 'center', paddingRight: 4 }}
+          >
+            <View style={{ width: 260 }}>
+              <Input
+                compact
+                fullWidth
+                value={value.q}
+                onChangeText={(q) => onChange({ ...value, q })}
+                placeholder="Search PO, customer…"
+                autoCapitalize="none"
+                accessibilityLabel="Search mailroom board"
+              />
+            </View>
+            <View style={{ width: 148 }}>
+              <Select
+                compact
+                clearable
+                value={value.stage === 'all' ? undefined : value.stage}
+                options={STAGE_OPTIONS}
+                placeholder="Stage"
+                title="Stage"
+                onChange={(stage) =>
+                  onChange({
+                    ...value,
+                    stage: (stage ?? 'all') as MailroomBoardFilterState['stage'],
+                  })
+                }
+              />
+            </View>
+            {filtersToggle}
+            {showLayoutToggle ? layoutToggle : null}
+            {onResetLayout ? (
+              <Pressable
+                onPress={onResetLayout}
+                className="px-3 py-2 rounded-xl border border-border bg-card shrink-0"
+                accessibilityRole="button"
+              >
+                <Text className="text-xs font-semibold text-muted">Reset</Text>
+              </Pressable>
+            ) : null}
+          </ScrollView>
+        )}
 
         {advancedOpen ? (
           <View className="gap-2 pt-0.5">
@@ -406,13 +441,9 @@ export function MailroomBoardFilterBar({
           </View>
         ) : null}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8, alignItems: 'center' }}
-        >
+        <View className="flex-row flex-wrap items-center gap-2">
           {urgencyChips}
-        </ScrollView>
+        </View>
 
         {resultCount ? (
           <Text className="text-[10px] text-muted px-0.5" numberOfLines={1}>
