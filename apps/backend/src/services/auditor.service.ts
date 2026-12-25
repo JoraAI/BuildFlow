@@ -1192,8 +1192,12 @@ export async function exportGstHandoffPack(
   const supplierStateCode = resolveStateCode(company.state, company.gstin);
 
   if (opts.format === 'gstr1-json') {
+    const gstin = company.gstin?.trim();
+    if (!gstin) {
+      throw ApiError.badRequest('Add your company GSTIN in settings before exporting GSTR-1 JSON');
+    }
     const json = buildGstr1OfflineJson({
-      gstin: company.gstin,
+      gstin,
       periodEnd: detail.periodEnd,
       gst: gstr1Gst,
       supplierStateCode,

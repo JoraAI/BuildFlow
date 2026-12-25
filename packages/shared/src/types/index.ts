@@ -98,7 +98,7 @@ export interface AuthLoginResponse {
 export interface Company {
   id: string;
   name: string;
-  gstin: string;
+  gstin: string | null;
   pan: string;
   address: string | null;
   logoUrl: string | null;

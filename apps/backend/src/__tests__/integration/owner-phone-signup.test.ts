@@ -147,4 +147,19 @@ describe('owner signup with phone or email', () => {
     });
     expect(res.status).toBe(422);
   });
+
+  it('allows multiple construction signups when GSTIN is omitted', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      const phone = `95${stamp}${i}`.slice(0, 10);
+      const res = await request(app).post('/api/auth/register').send({
+        companyName: `No Gstin Co ${stamp}-${i}`,
+        state: 'Telangana',
+        ownerName: `Owner ${i}`,
+        ownerPhone: phone,
+        product: 'construction',
+      });
+      expect(res.status).toBe(201);
+      createdCompanyIds.push(res.body.data.user.companyId);
+    }
+  });
 });

@@ -23,6 +23,7 @@ import {
   INVENTORY_DEFAULT_PROJECT,
   InventoryBusinessProfile,
   type InventoryVertical,
+  normalizeGstinValue,
 } from '@buildflow/shared';
 import { SubscriptionPlan } from '@prisma/client';
 import type { RegisterCompanyInput, LoginInput } from '@buildflow/shared';
@@ -239,7 +240,7 @@ export async function registerCompany(
   const company = await prisma.company.create({
     data: {
       name: input.companyName,
-      gstin: input.gstin || '',
+      gstin: normalizeGstinValue(input.gstin),
       pan: input.pan || '',
       address: input.address || null,
       state: input.state,

@@ -383,7 +383,7 @@ enum TicketScope {
 model Company {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
-  gstin     String  @unique
+  gstin     String? @unique
   pan       String
   address   String?
   logoUrl   String?  @map("logo_url")
