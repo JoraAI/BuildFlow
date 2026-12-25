@@ -237,10 +237,21 @@ export async function registerCompany(
 
   const inventoryVertical = isInventory ? input.inventoryVertical : undefined;
 
+  const gstinForDb = normalizeGstinValue(input.gstin);
+  if (gstinForDb) {
+    const gstinTaken = await prisma.company.findFirst({
+      where: { gstin: gstinForDb },
+      select: { id: true },
+    });
+    if (gstinTaken) {
+      throw ApiError.conflict('This GSTIN is already registered to another company.');
+    }
+  }
+
   const company = await prisma.company.create({
     data: {
       name: input.companyName,
-      gstin: normalizeGstinValue(input.gstin),
+      gstin: gstinForDb,
       pan: input.pan || '',
       address: input.address || null,
       state: input.state,
