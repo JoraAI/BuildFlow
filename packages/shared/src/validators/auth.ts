@@ -2,7 +2,7 @@
  * BuildFlow - Auth Zod validators
  */
 import { z } from 'zod';
-import { gstinSchema, panSchema, phoneSchema } from './common';
+import { gstinSchema, panSchema, phoneSchema, normalizeGstinValue } from './common';
 import { inventoryVerticalSchema } from './inventory-catalog';
 
 /** Strong-ish password: 8+ chars, 1 upper, 1 lower, 1 number. */
@@ -61,7 +61,8 @@ export const registerCompanySchema = z
       .trim()
       .min(2, 'Company name must be at least 2 characters')
       .max(120, 'Company name is too long'),
-    gstin: gstinSchema,
+  // Normalize on validate so blank never reaches the DB as '' (unique on companies.gstin).
+    gstin: gstinSchema.transform((v) => normalizeGstinValue(v)),
     pan: panSchema,
     address: z.string().trim().max(500, 'Address is too long').optional().or(z.literal('')),
     state: z
