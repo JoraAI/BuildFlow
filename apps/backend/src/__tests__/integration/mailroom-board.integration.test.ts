@@ -354,6 +354,74 @@ describe('PO mailroom board (integration)', () => {
     expect(so.status).toBe('CONFIRMED');
   });
 
+  async function seedInboundWithoutLinkedSalesOrder(externalKey: string, resourceId: string = resourceA) {
+    const inboundId = randomUUID();
+    await prisma.inboundOrderMessage.create({
+      data: {
+        id: inboundId,
+        companyId,
+        channel: 'UPLOAD',
+        externalId: externalKey,
+        status: 'NEEDS_REVIEW',
+        receivedAt: new Date(),
+        attachments: [],
+        salesOrderId: null,
+        extractJson: {
+          customerName: `Buyer ${externalKey}`,
+          lines: [
+            {
+              description: `Item ${externalKey}`,
+              quantity: 2,
+              unit: 'NOS',
+              rate: 100,
+              resourceId,
+              keep: true,
+            },
+          ],
+        },
+      },
+    });
+    return { inboundId };
+  }
+
+  async function orphanDraftSalesOrderIds(): Promise<string[]> {
+    const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT so.id
+      FROM sales_orders so
+      WHERE so.company_id = ${companyId}::uuid
+        AND so.status = 'DRAFT'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM inbound_order_messages m
+          WHERE m.company_id = ${companyId}::uuid
+            AND m.sales_order_id = so.id
+        )
+    `;
+    return rows.map((r) => r.id);
+  }
+
+  it('does not leave orphan draft SO when reject wins accept without linked SO', async () => {
+    const { inboundId } = await seedInboundWithoutLinkedSalesOrder(`no-linked-so-${suffix}`);
+    const orphansBefore = new Set(await orphanDraftSalesOrderIds());
+
+    const results = await Promise.allSettled([
+      authPost(token, `${INBOUND}/${inboundId}/accept`),
+      authPost(token, `${INBOUND}/${inboundId}/reject`),
+    ]);
+    const httpStatuses = results.map((r) => (r.status === 'fulfilled' ? r.value.status : 0));
+    expect(httpStatuses.filter((s) => s === 200).length).toBe(1);
+
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: inboundId } });
+    const orphansAfter = await orphanDraftSalesOrderIds();
+    const newOrphans = orphansAfter.filter((id) => !orphansBefore.has(id));
+    if (row.status === 'REJECTED') {
+      expect(newOrphans).toHaveLength(0);
+    } else {
+      expect(row.status).toBe('ACCEPTED');
+      expect(row.salesOrderId).toBeTruthy();
+    }
+  });
+
   it('serializes accept vs reject — terminal state stays consistent', async () => {
     const { inboundId: raceId, salesOrderId: raceSoId } = await seedReviewInbound(
       `accept-reject-${suffix}`,

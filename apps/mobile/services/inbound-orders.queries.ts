@@ -1,11 +1,22 @@
 /**
  * Inbound customer POs → draft Sales Orders.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { INBOUND_PO_POLL_MS, inventoryLiveQueryOptions } from '@/lib/inventory-live';
 import { invalidateTransactions } from '@/services/sales.queries';
+import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
+import {
+  appendTailPageEntry,
+  cursorsFromBoard,
+  mergeBoardWithTailPages,
+  shouldApplyLoadMoreResult,
+  tailPagesAfterFirstPageSync,
+  type MailroomPageCursors,
+  type MailroomTailPageEntry,
+} from '@/components/inventory/mailroom-board-pagination-state';
+export { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
 
 const KEY = ['inbound-orders'] as const;
 const MAILROOM_KEY = ['inbound-orders', 'mailroom-board'] as const;
@@ -309,9 +320,6 @@ export function useMailroomDispatchStockReconciliation(enabled = true) {
 const MAILROOM_ACCEPTED_PAGE_SIZE = 100;
 const MAILROOM_INCOMING_PAGE_SIZE = 50;
 
-import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
-export { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
-
 function mailroomBoardQueryString(
   filters?: MailroomBoardFilters,
   cursors?: { acceptedCursor?: string; incomingCursor?: string },
@@ -342,20 +350,33 @@ function mailroomBoardQueryString(
 }
 
 export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters) {
-  const [tailPages, setTailPages] = useState<MailroomBoard[]>([]);
-  const [loadingMore, setLoadingMore] = useState<'accepted' | 'incoming' | null>(null);
-  const [hasMoreAccepted, setHasMoreAccepted] = useState(false);
-  const [hasMoreIncoming, setHasMoreIncoming] = useState(false);
-  const [acceptedNextCursor, setAcceptedNextCursor] = useState<string | null>(null);
-  const [incomingNextCursor, setIncomingNextCursor] = useState<string | null>(null);
+  const [tailPages, setTailPages] = useState<MailroomTailPageEntry[]>([]);
+  const [loadingMoreAccepted, setLoadingMoreAccepted] = useState(false);
+  const [loadingMoreIncoming, setLoadingMoreIncoming] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<{ accepted?: string; incoming?: string }>({});
+  const [cursors, setCursors] = useState<MailroomPageCursors>({
+    hasMoreAccepted: false,
+    hasMoreIncoming: false,
+    acceptedNextCursor: null,
+    incomingNextCursor: null,
+  });
   const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
+  const boardGenerationRef = useRef(0);
+  const filterKeyRef = useRef(filterKey);
+  const lastSyncedFirstPageAt = useRef(0);
 
   useEffect(() => {
+    if (filterKeyRef.current === filterKey) return;
+    filterKeyRef.current = filterKey;
+    boardGenerationRef.current += 1;
     setTailPages([]);
-    setHasMoreAccepted(false);
-    setHasMoreIncoming(false);
-    setAcceptedNextCursor(null);
-    setIncomingNextCursor(null);
+    setLoadMoreError({});
+    setCursors({
+      hasMoreAccepted: false,
+      hasMoreIncoming: false,
+      acceptedNextCursor: null,
+      incomingNextCursor: null,
+    });
   }, [filterKey]);
 
   const query = useQuery({
@@ -366,58 +387,117 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
   });
 
   useEffect(() => {
-    if (!query.data?.meta?.pageInfo) return;
-    if (tailPages.length === 0) {
-      setHasMoreAccepted(query.data.meta.pageInfo.accepted.hasMore);
-      setHasMoreIncoming(query.data.meta.pageInfo.incoming.hasMore);
-      setAcceptedNextCursor(query.data.meta.pageInfo.accepted.nextCursor);
-      setIncomingNextCursor(query.data.meta.pageInfo.incoming.nextCursor);
-    }
-  }, [query.data, tailPages.length]);
+    if (!query.data || query.isFetching) return;
+    if (query.dataUpdatedAt === lastSyncedFirstPageAt.current) return;
+    lastSyncedFirstPageAt.current = query.dataUpdatedAt;
+    setCursors(cursorsFromBoard(query.data));
+    setTailPages([]);
+  }, [query.data, query.dataUpdatedAt, query.isFetching, filterKey]);
 
   const data = useMemo(() => {
     if (!query.data) return undefined;
-    return tailPages.reduce((acc, page) => mergeMailroomBoardPages(acc, page), query.data);
-  }, [query.data, tailPages]);
+    const activeTail = tailPagesAfterFirstPageSync(
+      tailPages,
+      filterKey,
+      boardGenerationRef.current,
+    );
+    return mergeBoardWithTailPages(query.data, activeTail, mergeMailroomBoardPages);
+  }, [query.data, tailPages, filterKey]);
 
   const loadMoreAccepted = useCallback(async () => {
-    if (!acceptedNextCursor || loadingMore) return;
-    setLoadingMore('accepted');
+    if (!cursors.acceptedNextCursor || loadingMoreAccepted) return;
+    setLoadMoreError((prev) => ({ ...prev, accepted: undefined }));
+    const requestGeneration = boardGenerationRef.current;
+    const requestFilterKey = filterKey;
+    const cursor = cursors.acceptedNextCursor;
+    setLoadingMoreAccepted(true);
     try {
       const page = await apiFetch<MailroomBoard>(
-        mailroomBoardQueryString(filters, { acceptedCursor: acceptedNextCursor }),
+        mailroomBoardQueryString(filters, { acceptedCursor: cursor }),
       );
-      setTailPages((prev) => [...prev, page]);
-      setHasMoreAccepted(page.meta?.pageInfo?.accepted?.hasMore ?? false);
-      setAcceptedNextCursor(page.meta?.pageInfo?.accepted?.nextCursor ?? null);
+      if (
+        !shouldApplyLoadMoreResult({
+          requestFilterKey,
+          requestBoardGeneration: requestGeneration,
+          currentFilterKey: filterKeyRef.current,
+          currentBoardGeneration: boardGenerationRef.current,
+        })
+      ) {
+        return;
+      }
+      setTailPages((prev) =>
+        appendTailPageEntry(prev, {
+          filterKey: requestFilterKey,
+          boardGeneration: requestGeneration,
+          lane: 'accepted',
+          page,
+        }),
+      );
+      setCursors((prev) => ({
+        ...prev,
+        hasMoreAccepted: page.meta?.pageInfo?.accepted?.hasMore ?? false,
+        acceptedNextCursor: page.meta?.pageInfo?.accepted?.nextCursor ?? null,
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load more accepted POs';
+      setLoadMoreError((prev) => ({ ...prev, accepted: message }));
     } finally {
-      setLoadingMore(null);
+      setLoadingMoreAccepted(false);
     }
-  }, [acceptedNextCursor, filters, loadingMore]);
+  }, [cursors.acceptedNextCursor, filters, filterKey, loadingMoreAccepted]);
 
   const loadMoreIncoming = useCallback(async () => {
-    if (!incomingNextCursor || loadingMore) return;
-    setLoadingMore('incoming');
+    if (!cursors.incomingNextCursor || loadingMoreIncoming) return;
+    setLoadMoreError((prev) => ({ ...prev, incoming: undefined }));
+    const requestGeneration = boardGenerationRef.current;
+    const requestFilterKey = filterKey;
+    const cursor = cursors.incomingNextCursor;
+    setLoadingMoreIncoming(true);
     try {
       const page = await apiFetch<MailroomBoard>(
-        mailroomBoardQueryString(filters, { incomingCursor: incomingNextCursor }),
+        mailroomBoardQueryString(filters, { incomingCursor: cursor }),
       );
-      setTailPages((prev) => [...prev, page]);
-      setHasMoreIncoming(page.meta?.pageInfo?.incoming?.hasMore ?? false);
-      setIncomingNextCursor(page.meta?.pageInfo?.incoming?.nextCursor ?? null);
+      if (
+        !shouldApplyLoadMoreResult({
+          requestFilterKey,
+          requestBoardGeneration: requestGeneration,
+          currentFilterKey: filterKeyRef.current,
+          currentBoardGeneration: boardGenerationRef.current,
+        })
+      ) {
+        return;
+      }
+      setTailPages((prev) =>
+        appendTailPageEntry(prev, {
+          filterKey: requestFilterKey,
+          boardGeneration: requestGeneration,
+          lane: 'incoming',
+          page,
+        }),
+      );
+      setCursors((prev) => ({
+        ...prev,
+        hasMoreIncoming: page.meta?.pageInfo?.incoming?.hasMore ?? false,
+        incomingNextCursor: page.meta?.pageInfo?.incoming?.nextCursor ?? null,
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load more incoming POs';
+      setLoadMoreError((prev) => ({ ...prev, incoming: message }));
     } finally {
-      setLoadingMore(null);
+      setLoadingMoreIncoming(false);
     }
-  }, [incomingNextCursor, filters, loadingMore]);
+  }, [cursors.incomingNextCursor, filters, filterKey, loadingMoreIncoming]);
 
   return {
     ...query,
     data,
     loadMoreAccepted,
     loadMoreIncoming,
-    hasMoreAccepted,
-    hasMoreIncoming,
-    loadingMore,
+    hasMoreAccepted: cursors.hasMoreAccepted,
+    hasMoreIncoming: cursors.hasMoreIncoming,
+    loadingMore:
+      loadingMoreAccepted ? 'accepted' : loadingMoreIncoming ? 'incoming' : null,
+    loadMoreError,
   };
 }
 

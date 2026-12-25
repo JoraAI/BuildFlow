@@ -38,3 +38,10 @@ No new DB migrations in this pass.
 - Accept tx slim-down: mailroom ship-by, line seeding, and alias learning moved post-commit (lock + SO confirm + inbound terminal update only inside tx)
 - `EXPO_PUBLIC_ENTERPRISE_IM=1 pnpm --filter @buildflow/mobile run typecheck` — pass
 - `apps/mobile` `pnpm test mailroom-board-pagination` — pass
+
+## Third pass (`cb6bf25` →)
+
+- **Accept/reject:** draft SO create/rebuild only after `FOR UPDATE`; orphan draft cleanup on failed accept.
+- **Pagination:** tail entries keyed by filter + generation; first-page refetch clears tail; stale load-more discarded; per-lane errors surfaced.
+- **Mobile dock:** lane API runs after animation; move epoch + unmount-safe promise handling.
+- Tests: integration orphan-draft race; expanded pagination lifecycle unit tests.

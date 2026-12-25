@@ -983,63 +983,89 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     );
   }
 
-  let preparedSalesOrderId = preview.salesOrderId;
-  const previewSoStatus = preview.salesOrder?.status;
-  if (!preparedSalesOrderId) {
-    preparedSalesOrderId = await rebuildDraftSalesOrder(
-      companyId,
-      userId,
-      role,
-      preview.channel,
-      extract,
-      null,
+  /** Draft SO created while holding inbound lock; cancelled if accept does not finalize. */
+  const pendingOrphanDraftIds: string[] = [];
+
+  let txResult: {
+    accepted: Awaited<ReturnType<typeof loadInboundWithSalesOrderTx>>;
+    salesOrderId: string;
+    receivedAt: Date;
+    linkedAlreadyConfirmed: boolean;
+  };
+
+  try {
+    txResult = await prisma.$transaction(
+      async (tx) => {
+        const locked = await lockInboundMessageRow(tx, companyId, id);
+        if (locked.status === 'ACCEPTED') {
+          const accepted = await loadInboundWithSalesOrderTx(tx, companyId, id);
+          return {
+            accepted,
+            salesOrderId: accepted.salesOrderId!,
+            receivedAt: locked.receivedAt,
+            linkedAlreadyConfirmed: true,
+          };
+        }
+        if (locked.status === 'REJECTED') {
+          throw ApiError.badRequest('Inbound order was rejected');
+        }
+
+        let salesOrderId = locked.salesOrderId;
+        if (!salesOrderId) {
+          const created = await rebuildDraftSalesOrder(
+            companyId,
+            userId,
+            role,
+            locked.channel,
+            extract,
+            null,
+          );
+          if (!created) throw ApiError.badRequest('Could not build draft sales order');
+          salesOrderId = created;
+          pendingOrphanDraftIds.push(created);
+        } else {
+          const linkedSo = await tx.salesOrder.findFirst({
+            where: { id: salesOrderId, companyId },
+            select: { status: true },
+          });
+          if (linkedSo?.status !== 'DRAFT' && linkedSo?.status !== 'CONFIRMED') {
+            const rebuilt = await rebuildDraftSalesOrder(
+              companyId,
+              userId,
+              role,
+              locked.channel,
+              extract,
+              salesOrderId,
+            );
+            if (!rebuilt) throw ApiError.badRequest('Could not build draft sales order');
+            if (rebuilt !== salesOrderId) pendingOrphanDraftIds.push(rebuilt);
+            salesOrderId = rebuilt;
+          }
+        }
+
+        const linkedSo = await tx.salesOrder.findFirst({
+          where: { id: salesOrderId, companyId },
+          select: { status: true },
+        });
+        const linkedAlreadyConfirmed = linkedSo?.status === 'CONFIRMED';
+        if (!linkedAlreadyConfirmed) {
+          await confirmDraftSalesOrderInTx(tx, companyId, salesOrderId);
+        }
+
+        const accepted = await finalizeInboundAcceptTx(tx, companyId, id, {
+          salesOrderId,
+          extractJson: extract as unknown as Prisma.InputJsonValue,
+        });
+        return { accepted, salesOrderId, receivedAt: locked.receivedAt, linkedAlreadyConfirmed };
+      },
+      { maxWait: 15_000, timeout: 15_000 },
     );
-  } else if (previewSoStatus && previewSoStatus !== 'DRAFT' && previewSoStatus !== 'CONFIRMED') {
-    preparedSalesOrderId = await rebuildDraftSalesOrder(
-      companyId,
-      userId,
-      role,
-      preview.channel,
-      extract,
-      preparedSalesOrderId,
-    );
+  } catch (error) {
+    for (const draftId of pendingOrphanDraftIds) {
+      await cancelDraftSalesOrderLinkedToInbound(companyId, draftId);
+    }
+    throw error;
   }
-  if (!preparedSalesOrderId) throw ApiError.badRequest('Could not build draft sales order');
-
-  const txResult = await prisma.$transaction(
-    async (tx) => {
-      const locked = await lockInboundMessageRow(tx, companyId, id);
-      if (locked.status === 'ACCEPTED') {
-        const accepted = await loadInboundWithSalesOrderTx(tx, companyId, id);
-        return {
-          accepted,
-          salesOrderId: accepted.salesOrderId!,
-          receivedAt: locked.receivedAt,
-          linkedAlreadyConfirmed: true,
-        };
-      }
-      if (locked.status === 'REJECTED') {
-        throw ApiError.badRequest('Inbound order was rejected');
-      }
-
-      const salesOrderId = locked.salesOrderId ?? preparedSalesOrderId!;
-      const linkedSo = await tx.salesOrder.findFirst({
-        where: { id: salesOrderId, companyId },
-        select: { status: true },
-      });
-      const linkedAlreadyConfirmed = linkedSo?.status === 'CONFIRMED';
-      if (!linkedAlreadyConfirmed) {
-        await confirmDraftSalesOrderInTx(tx, companyId, salesOrderId);
-      }
-
-      const accepted = await finalizeInboundAcceptTx(tx, companyId, id, {
-        salesOrderId,
-        extractJson: extract as unknown as Prisma.InputJsonValue,
-      });
-      return { accepted, salesOrderId, receivedAt: locked.receivedAt, linkedAlreadyConfirmed };
-    },
-    { maxWait: 10_000, timeout: 10_000 },
-  );
 
   if (!txResult.linkedAlreadyConfirmed) {
     await ensureSalesOrderDefaultShipBy(companyId, txResult.salesOrderId, txResult.receivedAt);

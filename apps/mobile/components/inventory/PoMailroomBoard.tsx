@@ -624,6 +624,7 @@ export function PoMailroomBoard() {
 
   const mobilePendingDockTarget = useRef<MailroomColumnId | null>(null);
   const mobileUnmounted = useRef(false);
+  const mobileDockMoveEpoch = useRef(0);
 
   useEffect(() => {
     if (mobileDrag != null || mobilePoFlight != null || workflowOperationLock.current) return;
@@ -634,6 +635,7 @@ export function PoMailroomBoard() {
     mobileUnmounted.current = false;
     return () => {
     mobileUnmounted.current = true;
+    mobileDockMoveEpoch.current += 1;
     poFlightX.stopAnimation();
     poFlightY.stopAnimation();
     poFlightScale.stopAnimation();
@@ -737,15 +739,16 @@ export function PoMailroomBoard() {
     poFlightOpacity.setValue(1);
     setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'receiving') }));
     setMobilePoFlight({ card: snapshot.card, target });
+    const moveEpoch = ++mobileDockMoveEpoch.current;
     let awaitingConfirmation = false;
-    const laneMovePromise = fastLaneMove
-      ? applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind)
-      : null;
 
     const runAnimation = (animations: Animated.CompositeAnimation[]) =>
       new Promise<boolean>((resolve) => {
         Animated.parallel(animations).start(({ finished }) => resolve(!!finished));
       });
+
+    const isMoveStale = () =>
+      mobileUnmounted.current || moveEpoch !== mobileDockMoveEpoch.current;
 
     void (async () => {
       try {
@@ -756,25 +759,25 @@ export function PoMailroomBoard() {
           Animated.timing(poFlightX, { toValue: destinationX - 104, duration: flightMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
           Animated.timing(poFlightY, { toValue: destinationY - 34, duration: flightMs, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }),
         ]);
-        if (!arrived || mobileUnmounted.current) throw new Error('PO docking animation was interrupted');
+        if (!arrived || isMoveStale()) throw new Error('PO docking animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'po-entering') }));
         const consumed = await runAnimation([
           Animated.timing(poFlightY, { toValue: destinationY - 18, duration: consumeMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
           Animated.timing(poFlightScale, { toValue: 0.08, duration: consumeMs, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         ]);
-        if (!consumed || mobileUnmounted.current) throw new Error('PO consumption animation was interrupted');
+        if (!consumed || isMoveStale()) throw new Error('PO consumption animation was interrupted');
 
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'consuming') }));
         await runAnimation([Animated.delay(fastLaneMove ? 60 : 150)]);
-        if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
+        if (isMoveStale()) return;
         setMobilePoFlight(null);
         setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'closing') }));
         await runAnimation([Animated.delay(closingMs)]);
-        if (mobileUnmounted.current) throw new Error('PO docking was interrupted');
-        const result = laneMovePromise
-          ? await laneMovePromise
-          : await applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind);
+        if (isMoveStale()) return;
+
+        const result = await applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind);
+        if (isMoveStale()) return;
 
         if (result === 'confirmation') {
           awaitingConfirmation = true;
@@ -787,19 +790,21 @@ export function PoMailroomBoard() {
           await afterLaneMoveCompleted(snapshot.sourceColumn, target);
         }
       } catch (error) {
-        if (!mobileUnmounted.current) {
+        if (!isMoveStale()) {
           setMobilePoFlight(null);
           setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'error') }));
           toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
         }
         mobilePendingDockTarget.current = null;
       } finally {
-        setMobileDrag(null);
-        if (!awaitingConfirmation) {
+        if (!isMoveStale()) setMobileDrag(null);
+        if (!awaitingConfirmation && !isMoveStale()) {
           workflowOperationLock.current = false;
         }
       }
-    })();
+    })().catch(() => {
+      // Swallow late rejections after unmount or superseded drag.
+    });
   }, [
     mobileDrag,
     mobileDropTargets,
@@ -1356,6 +1361,12 @@ export function PoMailroomBoard() {
               disabled={board.loadingMore === 'incoming'}
               onPress={() => void board.loadMoreIncoming()}
             />
+          ) : null}
+          {board.loadMoreError?.accepted ? (
+            <Text className="text-xs text-danger">{board.loadMoreError.accepted}</Text>
+          ) : null}
+          {board.loadMoreError?.incoming ? (
+            <Text className="text-xs text-danger">{board.loadMoreError.incoming}</Text>
           ) : null}
         </View>
       ) : null}

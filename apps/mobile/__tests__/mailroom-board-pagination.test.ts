@@ -1,4 +1,10 @@
 import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
+import {
+  appendTailPageEntry,
+  mergeBoardWithTailPages,
+  shouldApplyLoadMoreResult,
+  tailPagesAfterFirstPageSync,
+} from '@/components/inventory/mailroom-board-pagination-state';
 import type { MailroomBoard } from '@/services/inbound-orders.queries';
 
 const emptySummary: MailroomBoard['summary'] = {
@@ -52,5 +58,56 @@ describe('mergeMailroomBoardPages', () => {
     const merged = mergeMailroomBoardPages(base, extra);
     expect(merged.needsReview.map((r) => r.id)).toEqual(['in-1', 'in-2']);
     expect(merged.openPos.map((c) => c.salesOrderId)).toEqual(['so-1', 'so-2']);
+  });
+});
+
+describe('mailroom board pagination lifecycle', () => {
+  const page = (id: string) =>
+    boardSlice({ openPos: [{ salesOrderId: id } as MailroomBoard['openPos'][0]] });
+
+  it('drops tail pages from an old filter generation', () => {
+    const entries = [
+      {
+        filterKey: '{"q":"a"}',
+        boardGeneration: 1,
+        lane: 'accepted' as const,
+        page: page('so-old'),
+      },
+    ];
+    const kept = tailPagesAfterFirstPageSync(entries, '{"q":"b"}', 2);
+    expect(kept).toHaveLength(0);
+  });
+
+  it('ignores stale load-more responses after filter change', () => {
+    expect(
+      shouldApplyLoadMoreResult({
+        requestFilterKey: '{"q":"a"}',
+        requestBoardGeneration: 1,
+        currentFilterKey: '{"q":"b"}',
+        currentBoardGeneration: 2,
+      }),
+    ).toBe(false);
+  });
+
+  it('merges accepted and incoming tail pages independently by append order', () => {
+    const first = boardSlice({
+      openPos: [{ salesOrderId: 'so-1' } as MailroomBoard['openPos'][0]],
+      needsReview: [{ id: 'in-1' } as MailroomBoard['needsReview'][0]],
+    });
+    let entries = appendTailPageEntry([], {
+      filterKey: '{}',
+      boardGeneration: 0,
+      lane: 'accepted',
+      page: boardSlice({ openPos: [{ salesOrderId: 'so-2' } as MailroomBoard['openPos'][0]] }),
+    });
+    entries = appendTailPageEntry(entries, {
+      filterKey: '{}',
+      boardGeneration: 0,
+      lane: 'incoming',
+      page: boardSlice({ needsReview: [{ id: 'in-2' } as MailroomBoard['needsReview'][0]] }),
+    });
+    const merged = mergeBoardWithTailPages(first, entries, mergeMailroomBoardPages);
+    expect(merged.openPos.map((c) => c.salesOrderId)).toEqual(['so-1', 'so-2']);
+    expect(merged.needsReview.map((r) => r.id)).toEqual(['in-1', 'in-2']);
   });
 });
