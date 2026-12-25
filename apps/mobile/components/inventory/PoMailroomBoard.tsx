@@ -253,7 +253,6 @@ export function PoMailroomBoard() {
       return orderedColumnMetas[0]?.column ?? 'po';
     });
   }, [boardFilters.stage, orderedColumnMetas]);
-  const mobileStageIndex = orderedColumnMetas.findIndex((c) => c.column === mobileStage);
   const visibleMailroomColumns = useMemo(() => {
     let cols = orderedColumnMetas;
     if (boardFilters.stage !== 'all') {
