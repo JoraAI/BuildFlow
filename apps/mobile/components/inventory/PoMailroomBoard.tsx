@@ -86,7 +86,6 @@ import {
   MailroomCollapsedColumnRail,
 } from '@/components/inventory/MailroomColumnHeader';
 import { WorkflowDockingStation } from '@/components/inventory/WorkflowDockingStation';
-import { MailroomStageNav } from '@/components/inventory/MailroomStageNav';
 import { MailroomWorkflowFloatingDock } from '@/components/inventory/MailroomWorkflowFloatingDock';
 import { MailroomWorkflowGlassOverlay } from '@/components/inventory/MailroomWorkflowGlassOverlay';
 import {
@@ -255,29 +254,6 @@ export function PoMailroomBoard() {
     });
   }, [boardFilters.stage, orderedColumnMetas]);
   const mobileStageIndex = orderedColumnMetas.findIndex((c) => c.column === mobileStage);
-  const mobileStagePan = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          mailroomCompactStages &&
-          boardFilters.stage === 'all' &&
-          Math.abs(gesture.dx) > 34 &&
-          Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.35,
-        onPanResponderRelease: (_event, gesture) => {
-          if (Math.abs(gesture.dx) < 55 || orderedColumnMetas.length < 2) return;
-          const direction = gesture.dx < 0 ? 1 : -1;
-          const nextIndex = Math.max(
-            0,
-            Math.min(orderedColumnMetas.length - 1, mobileStageIndex + direction),
-          );
-          if (nextIndex !== mobileStageIndex) {
-            setMobileStage(orderedColumnMetas[nextIndex].column);
-          }
-        },
-      }),
-    [mailroomCompactStages, boardFilters.stage, orderedColumnMetas, mobileStageIndex],
-  );
-
   const visibleMailroomColumns = useMemo(() => {
     let cols = orderedColumnMetas;
     if (boardFilters.stage !== 'all') {
@@ -1191,15 +1167,6 @@ export function PoMailroomBoard() {
     );
   };
 
-  const mailroomStageTabs = useMemo(
-    () =>
-      orderedColumnMetas.map((col) => ({
-        value: col.column,
-        label: col.title,
-      })),
-    [orderedColumnMetas],
-  );
-
   const reviewStubRow = reviewInboundId
     ? needsReview.find((r) => r.id === reviewInboundId)
     : undefined;
@@ -1334,7 +1301,6 @@ export function PoMailroomBoard() {
       />
       </View>
       <View
-        {...(mailroomCompactStages ? mobileStagePan.panHandlers : {})}
         className={webPageGrow ? 'min-h-[420px] w-full' : 'flex-1 min-h-0 min-h-[320px]'}
       >
       {useWebDnD ? (
