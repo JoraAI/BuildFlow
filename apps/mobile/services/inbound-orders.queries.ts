@@ -1,6 +1,7 @@
 /**
  * Inbound customer POs → draft Sales Orders.
  */
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { INBOUND_PO_POLL_MS, inventoryLiveQueryOptions } from '@/lib/inventory-live';
@@ -305,34 +306,119 @@ export function useMailroomDispatchStockReconciliation(enabled = true) {
   });
 }
 
+const MAILROOM_ACCEPTED_PAGE_SIZE = 100;
+const MAILROOM_INCOMING_PAGE_SIZE = 50;
+
+import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
+export { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
+
+function mailroomBoardQueryString(
+  filters?: MailroomBoardFilters,
+  cursors?: { acceptedCursor?: string; incomingCursor?: string },
+): string {
+  const params = new URLSearchParams();
+  if (filters?.q) params.set('q', filters.q);
+  if (filters?.receivedFrom) params.set('receivedFrom', filters.receivedFrom);
+  if (filters?.receivedTo) params.set('receivedTo', filters.receivedTo);
+  if (filters?.channel) params.set('channel', filters.channel);
+  if (filters?.reasonCategory) params.set('reasonCategory', filters.reasonCategory);
+  if (filters?.delayedOnly) params.set('delayedOnly', 'true');
+  if (filters?.partialAgingOnly) params.set('partialAgingOnly', 'true');
+  if (filters?.dueSoonOnly) params.set('dueSoonOnly', 'true');
+  if (filters?.overdueOnly) params.set('overdueOnly', 'true');
+  if (filters?.shipByFrom) params.set('shipByFrom', filters.shipByFrom);
+  if (filters?.shipByTo) params.set('shipByTo', filters.shipByTo);
+  if (filters?.stage) params.set('stage', filters.stage);
+  if (filters?.customers?.length) {
+    for (const name of filters.customers) params.append('customers', name);
+  }
+  params.set('singlePage', 'true');
+  params.set('acceptedLimit', String(MAILROOM_ACCEPTED_PAGE_SIZE));
+  params.set('incomingLimit', String(MAILROOM_INCOMING_PAGE_SIZE));
+  if (cursors?.acceptedCursor) params.set('acceptedCursor', cursors.acceptedCursor);
+  if (cursors?.incomingCursor) params.set('incomingCursor', cursors.incomingCursor);
+  const qs = params.toString();
+  return `/inventory/inbound-orders/mailroom-board?${qs}`;
+}
+
 export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters) {
-  return useQuery({
-    queryKey: [...MAILROOM_KEY, filters ?? {}],
+  const [tailPages, setTailPages] = useState<MailroomBoard[]>([]);
+  const [loadingMore, setLoadingMore] = useState<'accepted' | 'incoming' | null>(null);
+  const [hasMoreAccepted, setHasMoreAccepted] = useState(false);
+  const [hasMoreIncoming, setHasMoreIncoming] = useState(false);
+  const [acceptedNextCursor, setAcceptedNextCursor] = useState<string | null>(null);
+  const [incomingNextCursor, setIncomingNextCursor] = useState<string | null>(null);
+  const filterKey = useMemo(() => JSON.stringify(filters ?? {}), [filters]);
+
+  useEffect(() => {
+    setTailPages([]);
+    setHasMoreAccepted(false);
+    setHasMoreIncoming(false);
+    setAcceptedNextCursor(null);
+    setIncomingNextCursor(null);
+  }, [filterKey]);
+
+  const query = useQuery({
+    queryKey: [...MAILROOM_KEY, filters ?? {}, 'single-page'],
     enabled,
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (filters?.q) params.set('q', filters.q);
-      if (filters?.receivedFrom) params.set('receivedFrom', filters.receivedFrom);
-      if (filters?.receivedTo) params.set('receivedTo', filters.receivedTo);
-      if (filters?.channel) params.set('channel', filters.channel);
-      if (filters?.reasonCategory) params.set('reasonCategory', filters.reasonCategory);
-      if (filters?.delayedOnly) params.set('delayedOnly', 'true');
-      if (filters?.partialAgingOnly) params.set('partialAgingOnly', 'true');
-      if (filters?.dueSoonOnly) params.set('dueSoonOnly', 'true');
-      if (filters?.overdueOnly) params.set('overdueOnly', 'true');
-      if (filters?.shipByFrom) params.set('shipByFrom', filters.shipByFrom);
-      if (filters?.shipByTo) params.set('shipByTo', filters.shipByTo);
-      if (filters?.stage) params.set('stage', filters.stage);
-      if (filters?.customers?.length) {
-        for (const name of filters.customers) params.append('customers', name);
-      }
-      const qs = params.toString();
-      return apiFetch<MailroomBoard>(
-        `/inventory/inbound-orders/mailroom-board${qs ? `?${qs}` : ''}`,
-      );
-    },
+    queryFn: () => apiFetch<MailroomBoard>(mailroomBoardQueryString(filters)),
     ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
+
+  useEffect(() => {
+    if (!query.data?.meta?.pageInfo) return;
+    if (tailPages.length === 0) {
+      setHasMoreAccepted(query.data.meta.pageInfo.accepted.hasMore);
+      setHasMoreIncoming(query.data.meta.pageInfo.incoming.hasMore);
+      setAcceptedNextCursor(query.data.meta.pageInfo.accepted.nextCursor);
+      setIncomingNextCursor(query.data.meta.pageInfo.incoming.nextCursor);
+    }
+  }, [query.data, tailPages.length]);
+
+  const data = useMemo(() => {
+    if (!query.data) return undefined;
+    return tailPages.reduce((acc, page) => mergeMailroomBoardPages(acc, page), query.data);
+  }, [query.data, tailPages]);
+
+  const loadMoreAccepted = useCallback(async () => {
+    if (!acceptedNextCursor || loadingMore) return;
+    setLoadingMore('accepted');
+    try {
+      const page = await apiFetch<MailroomBoard>(
+        mailroomBoardQueryString(filters, { acceptedCursor: acceptedNextCursor }),
+      );
+      setTailPages((prev) => [...prev, page]);
+      setHasMoreAccepted(page.meta?.pageInfo?.accepted?.hasMore ?? false);
+      setAcceptedNextCursor(page.meta?.pageInfo?.accepted?.nextCursor ?? null);
+    } finally {
+      setLoadingMore(null);
+    }
+  }, [acceptedNextCursor, filters, loadingMore]);
+
+  const loadMoreIncoming = useCallback(async () => {
+    if (!incomingNextCursor || loadingMore) return;
+    setLoadingMore('incoming');
+    try {
+      const page = await apiFetch<MailroomBoard>(
+        mailroomBoardQueryString(filters, { incomingCursor: incomingNextCursor }),
+      );
+      setTailPages((prev) => [...prev, page]);
+      setHasMoreIncoming(page.meta?.pageInfo?.incoming?.hasMore ?? false);
+      setIncomingNextCursor(page.meta?.pageInfo?.incoming?.nextCursor ?? null);
+    } finally {
+      setLoadingMore(null);
+    }
+  }, [incomingNextCursor, filters, loadingMore]);
+
+  return {
+    ...query,
+    data,
+    loadMoreAccepted,
+    loadMoreIncoming,
+    hasMoreAccepted,
+    hasMoreIncoming,
+    loadingMore,
+  };
 }
 
 export function usePatchPoShipBy() {

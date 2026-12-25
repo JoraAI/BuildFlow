@@ -876,12 +876,53 @@ export async function patchInboundOrder(
 
 const INBOUND_TERMINAL_STATUSES: InboundOrderStatus[] = ['ACCEPTED', 'REJECTED'];
 
-async function finalizeInboundAccept(
+type InboundTx = Prisma.TransactionClient;
+
+type LockedInboundRow = {
+  id: string;
+  status: InboundOrderStatus;
+  salesOrderId: string | null;
+  receivedAt: Date;
+  extractJson: unknown;
+  channel: InboundOrderChannel;
+};
+
+/** Row lock for accept/reject — serializes terminal inbound transitions on one PO. */
+async function lockInboundMessageRow(
+  tx: InboundTx,
+  companyId: string,
+  id: string,
+): Promise<LockedInboundRow> {
+  const rows = await tx.$queryRaw<LockedInboundRow[]>`
+    SELECT
+      id,
+      status,
+      sales_order_id AS "salesOrderId",
+      received_at AS "receivedAt",
+      extract_json AS "extractJson",
+      channel
+    FROM inbound_order_messages
+    WHERE id = ${id}::uuid AND company_id = ${companyId}::uuid
+    FOR UPDATE
+  `;
+  if (!rows[0]) throw ApiError.notFound('Inbound message not found');
+  return rows[0];
+}
+
+async function loadInboundWithSalesOrderTx(tx: InboundTx, companyId: string, id: string) {
+  return tx.inboundOrderMessage.findFirstOrThrow({
+    where: { id, companyId },
+    include: { salesOrder: { include: { lines: true } } },
+  });
+}
+
+async function finalizeInboundAcceptTx(
+  tx: InboundTx,
   companyId: string,
   id: string,
   data: { salesOrderId: string; extractJson: Prisma.InputJsonValue },
 ) {
-  const updated = await prisma.inboundOrderMessage.updateMany({
+  const updated = await tx.inboundOrderMessage.updateMany({
     where: {
       id,
       companyId,
@@ -894,12 +935,9 @@ async function finalizeInboundAccept(
     },
   });
   if (updated.count === 1) {
-    return prisma.inboundOrderMessage.findFirstOrThrow({
-      where: { id, companyId },
-      include: { salesOrder: { include: { lines: true } } },
-    });
+    return loadInboundWithSalesOrderTx(tx, companyId, id);
   }
-  const current = await prisma.inboundOrderMessage.findFirst({
+  const current = await tx.inboundOrderMessage.findFirst({
     where: { id, companyId },
     include: { salesOrder: { include: { lines: true } } },
   });
@@ -909,12 +947,30 @@ async function finalizeInboundAccept(
   throw ApiError.conflict('Customer PO status changed while confirming. Refresh and retry.');
 }
 
-export async function acceptInboundOrder(companyId: string, userId: string, role: string, id: string) {
-  const msg = await getInboundOrder(companyId, userId, role, id);
-  if (msg.status === 'ACCEPTED') return msg;
-  if (msg.status === 'REJECTED') throw ApiError.badRequest('Inbound order was rejected');
+async function confirmDraftSalesOrderInTx(
+  tx: InboundTx,
+  companyId: string,
+  salesOrderId: string,
+): Promise<void> {
+  const confirmed = await tx.salesOrder.updateMany({
+    where: { id: salesOrderId, companyId, status: 'DRAFT' },
+    data: { status: 'CONFIRMED' },
+  });
+  if (confirmed.count === 1) return;
+  const linked = await tx.salesOrder.findFirst({
+    where: { id: salesOrderId, companyId },
+    select: { status: true },
+  });
+  if (linked?.status === 'CONFIRMED') return;
+  throw ApiError.conflict('Sales order changed during accept; refresh and retry.');
+}
 
-  const extract = asExtract(msg.extractJson);
+export async function acceptInboundOrder(companyId: string, userId: string, role: string, id: string) {
+  const preview = await getInboundOrder(companyId, userId, role, id);
+  if (preview.status === 'ACCEPTED') return preview;
+  if (preview.status === 'REJECTED') throw ApiError.badRequest('Inbound order was rejected');
+
+  const extract = asExtract(preview.extractJson);
   const kept: InboundOrderLine[] = extract.lines.filter((l: InboundOrderLine) => l.keep !== false);
   if (kept.length === 0) throw ApiError.badRequest('Add at least one line before confirming');
   const unmapped = kept.filter((l: InboundOrderLine) => !l.resourceId);
@@ -927,42 +983,68 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     );
   }
 
-  let salesOrderId = msg.salesOrderId;
-  if (!salesOrderId) {
-    salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, null);
-  } else {
-    const linkedSo = await prisma.salesOrder.findFirst({
-      where: { id: salesOrderId, companyId },
-      select: { id: true, status: true },
-    });
-    if (linkedSo?.status === 'CONFIRMED') {
-      await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
-        customerId: extract.customerId,
-        userId,
-      }).catch((e) => {
-        logger.warn('inbound catalog alias upsert failed on accept (linked SO already confirmed)', {
-          error: String(e),
-          companyId,
-        });
+  let preparedSalesOrderId = preview.salesOrderId;
+  const previewSoStatus = preview.salesOrder?.status;
+  if (!preparedSalesOrderId) {
+    preparedSalesOrderId = await rebuildDraftSalesOrder(
+      companyId,
+      userId,
+      role,
+      preview.channel,
+      extract,
+      null,
+    );
+  } else if (previewSoStatus && previewSoStatus !== 'DRAFT' && previewSoStatus !== 'CONFIRMED') {
+    preparedSalesOrderId = await rebuildDraftSalesOrder(
+      companyId,
+      userId,
+      role,
+      preview.channel,
+      extract,
+      preparedSalesOrderId,
+    );
+  }
+  if (!preparedSalesOrderId) throw ApiError.badRequest('Could not build draft sales order');
+
+  const txResult = await prisma.$transaction(
+    async (tx) => {
+      const locked = await lockInboundMessageRow(tx, companyId, id);
+      if (locked.status === 'ACCEPTED') {
+        const accepted = await loadInboundWithSalesOrderTx(tx, companyId, id);
+        return {
+          accepted,
+          salesOrderId: accepted.salesOrderId!,
+          receivedAt: locked.receivedAt,
+          linkedAlreadyConfirmed: true,
+        };
+      }
+      if (locked.status === 'REJECTED') {
+        throw ApiError.badRequest('Inbound order was rejected');
+      }
+
+      const salesOrderId = locked.salesOrderId ?? preparedSalesOrderId!;
+      const linkedSo = await tx.salesOrder.findFirst({
+        where: { id: salesOrderId, companyId },
+        select: { status: true },
       });
-      await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, msg.receivedAt);
-      await ensureMailroomLinesOnAccept(companyId, salesOrderId, msg.receivedAt);
-      return finalizeInboundAccept(companyId, id, {
+      const linkedAlreadyConfirmed = linkedSo?.status === 'CONFIRMED';
+      if (!linkedAlreadyConfirmed) {
+        await confirmDraftSalesOrderInTx(tx, companyId, salesOrderId);
+      }
+
+      const accepted = await finalizeInboundAcceptTx(tx, companyId, id, {
         salesOrderId,
         extractJson: extract as unknown as Prisma.InputJsonValue,
       });
-    }
-    if (linkedSo?.status !== 'DRAFT') {
-      salesOrderId = await rebuildDraftSalesOrder(companyId, userId, role, msg.channel, extract, salesOrderId);
-    }
-    // Patch before accept already rebuilds the linked draft; avoid a second rebuild that leaves extra cancelled SOs.
+      return { accepted, salesOrderId, receivedAt: locked.receivedAt, linkedAlreadyConfirmed };
+    },
+    { maxWait: 10_000, timeout: 10_000 },
+  );
+
+  if (!txResult.linkedAlreadyConfirmed) {
+    await ensureSalesOrderDefaultShipBy(companyId, txResult.salesOrderId, txResult.receivedAt);
+    await ensureMailroomLinesOnAccept(companyId, txResult.salesOrderId, txResult.receivedAt);
   }
-  if (!salesOrderId) throw ApiError.badRequest('Could not build draft sales order');
-
-  await updateSalesOrderStatus(companyId, userId, role, salesOrderId, 'confirm');
-  await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, msg.receivedAt);
-  await ensureMailroomLinesOnAccept(companyId, salesOrderId, msg.receivedAt);
-
   await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
     customerId: extract.customerId,
     userId,
@@ -970,10 +1052,7 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
     logger.warn('inbound catalog alias upsert failed on accept', { error: String(e), companyId });
   });
 
-  return finalizeInboundAccept(companyId, id, {
-    salesOrderId,
-    extractJson: extract as unknown as Prisma.InputJsonValue,
-  });
+  return txResult.accepted;
 }
 
 function inboundProcessingErrorMessage(err: unknown): string {
@@ -1000,41 +1079,39 @@ async function cancelDraftSalesOrderLinkedToInbound(
 }
 
 export async function rejectInboundOrder(companyId: string, userId: string, role: string, id: string) {
-  const msg = await getInboundOrder(companyId, userId, role, id);
-  if (msg.status === 'ACCEPTED') throw ApiError.badRequest('Already accepted');
-  if (msg.status === 'REJECTED') {
-    return prisma.inboundOrderMessage.findFirstOrThrow({
-      where: { id: msg.id, companyId },
-      include: { salesOrder: { include: { lines: true } } },
-    });
-  }
+  await getInboundOrder(companyId, userId, role, id);
 
-  const updated = await prisma.inboundOrderMessage.updateMany({
-    where: {
-      id: msg.id,
-      companyId,
-      status: { notIn: INBOUND_TERMINAL_STATUSES },
-    },
-    data: { status: 'REJECTED' },
-  });
-  if (updated.count !== 1) {
-    const current = await prisma.inboundOrderMessage.findFirst({
-      where: { id: msg.id, companyId },
+  return prisma.$transaction(async (tx) => {
+    const locked = await lockInboundMessageRow(tx, companyId, id);
+    if (locked.status === 'ACCEPTED') throw ApiError.badRequest('Already accepted');
+    if (locked.status === 'REJECTED') {
+      return loadInboundWithSalesOrderTx(tx, companyId, id);
+    }
+
+    const updated = await tx.inboundOrderMessage.updateMany({
+      where: {
+        id: locked.id,
+        companyId,
+        status: { notIn: INBOUND_TERMINAL_STATUSES },
+      },
+      data: { status: 'REJECTED' },
     });
-    if (current?.status === 'ACCEPTED') throw ApiError.badRequest('Already accepted');
-    if (current?.status === 'REJECTED') {
-      return prisma.inboundOrderMessage.findFirstOrThrow({
-        where: { id: msg.id, companyId },
-        include: { salesOrder: { include: { lines: true } } },
+    if (updated.count !== 1) {
+      const current = await tx.inboundOrderMessage.findFirst({ where: { id: locked.id, companyId } });
+      if (current?.status === 'ACCEPTED') throw ApiError.badRequest('Already accepted');
+      if (current?.status === 'REJECTED') {
+        return loadInboundWithSalesOrderTx(tx, companyId, id);
+      }
+      throw ApiError.conflict('Customer PO status changed while rejecting. Refresh and retry.');
+    }
+
+    if (locked.salesOrderId) {
+      await tx.salesOrder.updateMany({
+        where: { id: locked.salesOrderId, companyId, status: 'DRAFT' },
+        data: { status: 'CANCELLED' },
       });
     }
-    throw ApiError.conflict('Customer PO status changed while rejecting. Refresh and retry.');
-  }
-
-  await cancelDraftSalesOrderLinkedToInbound(companyId, msg.salesOrderId);
-  return prisma.inboundOrderMessage.findFirstOrThrow({
-    where: { id: msg.id, companyId },
-    include: { salesOrder: { include: { lines: true } } },
+    return loadInboundWithSalesOrderTx(tx, companyId, id);
   });
 }
 

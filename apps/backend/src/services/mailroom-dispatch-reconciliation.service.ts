@@ -7,7 +7,7 @@ import { parseDateOnlyToDate, todayDateOnly, addCalendarDays } from '@buildflow/
 import type { MailroomDispatchReconciliationQuery } from '@buildflow/shared';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
-import { loadUnitFactors, unitFactorKey } from './company-unit.service';
+import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
 import { ApiError } from '../utils/errors';
 
 const QTY_EPS = 0.0001;
@@ -19,6 +19,30 @@ async function resolveProject(companyId: string, userId: string, role: string) {
   }
   await assertProjectAccess(companyId, userId, role as never, projectId);
   return projectId;
+}
+
+export type ChallanResourceLineSplitInput = {
+  lineKey: string;
+  dispatchQty: number;
+  unitFactor: number;
+};
+
+/** Split one challan's total stock OUT (base qty) across lines that share a resource — no double counting. */
+export function splitStockOutBaseAcrossChallanResourceLines(
+  lines: ChallanResourceLineSplitInput[],
+  totalStockOutBase: number,
+): Map<string, number> {
+  const ordered = [...lines].sort((a, b) => a.lineKey.localeCompare(b.lineKey));
+  let remaining = Math.max(0, totalStockOutBase);
+  const out = new Map<string, number>();
+  for (const line of ordered) {
+    const factor = line.unitFactor > 0 ? line.unitFactor : 1;
+    const needBase = toBaseQty(line.dispatchQty, factor);
+    const alloc = Math.min(remaining, needBase);
+    remaining -= alloc;
+    out.set(line.lineKey, alloc);
+  }
+  return out;
 }
 
 export function mailroomStockShortfallLineUnits(
@@ -228,34 +252,58 @@ export async function getMailroomDispatchStockReconciliation(
   for (const dc of challans) {
     const meta = dc.deliveryRunId ? runMeta.get(dc.deliveryRunId) : undefined;
     if (!meta || !dc.deliveryRunId) continue;
+
+    const linesByResource = new Map<string, typeof dc.lines>();
     for (const line of dc.lines) {
-      const dispatchQty = Number(line.quantity);
-      const stockKey = `${dc.id}::${line.resourceId}`;
-      const stockOutBase = stockOutByDcResource.get(stockKey) ?? 0;
-      const factor = unitFactors.get(unitFactorKey(line.resourceId, line.unit)) ?? 1;
-      const { stockOutQty, shortageQty } = mailroomStockShortfallLineUnits(
-        dispatchQty,
-        stockOutBase,
-        factor,
+      const bucket = linesByResource.get(line.resourceId) ?? [];
+      bucket.push(line);
+      linesByResource.set(line.resourceId, bucket);
+    }
+
+    for (const [resourceId, resourceLines] of linesByResource) {
+      const stockKey = `${dc.id}::${resourceId}`;
+      const totalStockOutBase = stockOutByDcResource.get(stockKey) ?? 0;
+      const stockBaseByLine = splitStockOutBaseAcrossChallanResourceLines(
+        resourceLines.map((line) => {
+          const lineKey = line.salesOrderLineId ?? line.id;
+          return {
+            lineKey,
+            dispatchQty: Number(line.quantity),
+            unitFactor: unitFactors.get(unitFactorKey(line.resourceId, line.unit)) ?? 1,
+          };
+        }),
+        totalStockOutBase,
       );
-      rows.push({
-        externalDocumentId: meta.externalDocumentId,
-        deliveryRunId: dc.deliveryRunId,
-        runNumber: runNumberById.get(dc.deliveryRunId) ?? '',
-        dispatchedAt: meta.dispatchedAt.toISOString(),
-        dcId: dc.id,
-        dcNumber: dc.dcNumber,
-        salesOrderId: dc.salesOrderId ?? meta.salesOrderId,
-        soNumber: meta.soNumber,
-        customerName: dc.customerName ?? meta.customerName,
-        salesOrderLineId: line.salesOrderLineId ?? '',
-        itemName: line.itemName,
-        unit: line.unit,
-        resourceId: line.resourceId,
-        dispatchQty,
-        stockOutQty,
-        shortageQty,
-      });
+
+      for (const line of resourceLines) {
+        const lineKey = line.salesOrderLineId ?? line.id;
+        const dispatchQty = Number(line.quantity);
+        const factor = unitFactors.get(unitFactorKey(line.resourceId, line.unit)) ?? 1;
+        const stockOutBase = stockBaseByLine.get(lineKey) ?? 0;
+        const { stockOutQty, shortageQty } = mailroomStockShortfallLineUnits(
+          dispatchQty,
+          stockOutBase,
+          factor,
+        );
+        rows.push({
+          externalDocumentId: meta.externalDocumentId,
+          deliveryRunId: dc.deliveryRunId,
+          runNumber: runNumberById.get(dc.deliveryRunId) ?? '',
+          dispatchedAt: meta.dispatchedAt.toISOString(),
+          dcId: dc.id,
+          dcNumber: dc.dcNumber,
+          salesOrderId: dc.salesOrderId ?? meta.salesOrderId,
+          soNumber: meta.soNumber,
+          customerName: dc.customerName ?? meta.customerName,
+          salesOrderLineId: line.salesOrderLineId ?? '',
+          itemName: line.itemName,
+          unit: line.unit,
+          resourceId: line.resourceId,
+          dispatchQty,
+          stockOutQty,
+          shortageQty,
+        });
+      }
     }
   }
 

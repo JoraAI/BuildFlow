@@ -727,40 +727,6 @@ export function PoMailroomBoard() {
     const movePayload = { card: snapshot.card, lineIds };
     const moveKind = snapshot.line ? ('line' as const) : ('po' as const);
 
-    if (fastLaneMove && target === 'packing') {
-      workflowOperationLock.current = true;
-      mobilePendingDockTarget.current = target;
-      setMobileDrag(null);
-      setMobileDockStates((current) => ({
-        ...current,
-        [target]: transitionWorkflowDockState(current[target], 'receiving'),
-      }));
-      void (async () => {
-        try {
-          const result = await applyMailroomMove(snapshot.sourceColumn, target, movePayload, moveKind);
-          mobilePendingDockTarget.current = null;
-          setMobileDockStates((current) => ({
-            ...current,
-            [target]: transitionWorkflowDockState(current[target], result === 'completed' ? 'accepted' : 'error'),
-          }));
-          if (result === 'completed') {
-            await afterLaneMoveCompleted(snapshot.sourceColumn, target);
-          }
-        } catch (error) {
-          setMobileDockStates((current) => ({
-            ...current,
-            [target]: transitionWorkflowDockState(current[target], 'error'),
-          }));
-          toast.error(errorMessageFromUnknown(error, 'Could not complete the workflow move'));
-          mobilePendingDockTarget.current = null;
-        } finally {
-          workflowOperationLock.current = false;
-          setMobileDockStates({});
-        }
-      })();
-      return;
-    }
-
     workflowOperationLock.current = true;
     mobilePendingDockTarget.current = target;
     const destinationX = (bounds.left + bounds.right) / 2;
@@ -1357,14 +1323,40 @@ export function PoMailroomBoard() {
         showLayoutToggle={!isPhone}
         onOpenDispatchStock={() => setDispatchStockOpen(true)}
       />
-      {boardData?.meta?.truncated ? (
-        <View className="mx-1 mb-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2">
-          <Text className="text-xs text-warning">
-            Board list was capped at {boardData.meta.acceptedInboundLoaded} accepted and{' '}
-            {boardData.meta.incomingLoaded} incoming POs ({boardData.meta.acceptedInboundTotal}{' '}
-            accepted / {boardData.meta.incomingTotal} incoming in total). Narrow filters or ask
-            your admin if POs are missing.
-          </Text>
+      {(board.hasMoreAccepted || board.hasMoreIncoming || boardData?.meta?.truncated) ? (
+        <View className="mx-1 mb-2 gap-2 rounded-xl border border-border bg-card px-3 py-2">
+          {boardData?.meta?.truncated ? (
+            <Text className="text-xs text-warning">
+              Board safety cap reached ({boardData.meta.acceptedInboundLoaded} accepted /{' '}
+              {boardData.meta.incomingLoaded} incoming loaded). Use load more or narrow filters.
+            </Text>
+          ) : null}
+          {board.hasMoreAccepted ? (
+            <Button
+              label={
+                board.loadingMore === 'accepted'
+                  ? 'Loading accepted POs…'
+                  : `Load more accepted POs (${boardData?.meta?.acceptedInboundTotal ?? 0} total)`
+              }
+              size="sm"
+              variant="secondary"
+              disabled={board.loadingMore === 'accepted'}
+              onPress={() => void board.loadMoreAccepted()}
+            />
+          ) : null}
+          {board.hasMoreIncoming ? (
+            <Button
+              label={
+                board.loadingMore === 'incoming'
+                  ? 'Loading incoming POs…'
+                  : `Load more incoming POs (${boardData?.meta?.incomingTotal ?? 0} total)`
+              }
+              size="sm"
+              variant="secondary"
+              disabled={board.loadingMore === 'incoming'}
+              onPress={() => void board.loadMoreIncoming()}
+            />
+          ) : null}
         </View>
       ) : null}
       </View>

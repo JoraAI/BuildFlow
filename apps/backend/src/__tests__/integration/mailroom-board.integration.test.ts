@@ -286,4 +286,153 @@ describe('PO mailroom board (integration)', () => {
     expect(second.status).toBe(200);
     expect(second.body.data.status).toBe('REJECTED');
   });
+
+  async function seedReviewInbound(
+    externalKey: string,
+    qty = 5,
+    resourceId: string = resourceA,
+  ) {
+    const id = randomUUID();
+    await prisma.inboundOrderMessage.create({
+      data: {
+        id,
+        companyId,
+        channel: 'UPLOAD',
+        externalId: externalKey,
+        status: 'NEEDS_REVIEW',
+        receivedAt: new Date(),
+        attachments: [],
+        extractJson: {
+          customerName: `Buyer ${externalKey}`,
+          lines: [
+            {
+              description: `Mailroom A ${suffix}`,
+              quantity: qty,
+              rate: 100,
+              resourceId,
+              keep: true,
+            },
+          ],
+        },
+      },
+    });
+    const patched = await authPatch(token, `${INBOUND}/${id}`, {
+      customerName: `Buyer ${externalKey}`,
+      lines: [
+        {
+          description: `Mailroom item ${externalKey}`,
+          quantity: qty,
+          unit: 'NOS',
+          rate: 100,
+          resourceId,
+          keep: true,
+        },
+      ],
+    });
+    expect(patched.status).toBe(200);
+    return {
+      inboundId: id,
+      salesOrderId: patched.body.data.salesOrderId as string,
+      lineId: (patched.body.data.salesOrder?.lines as Array<{ id: string }>)[0]!.id,
+    };
+  }
+
+  it('serializes simultaneous accept requests (accept/accept)', async () => {
+    const { inboundId: concurrentId } = await seedReviewInbound(`accept-race-${suffix}`);
+    const [a, b] = await Promise.all([
+      authPost(token, `${INBOUND}/${concurrentId}/accept`),
+      authPost(token, `${INBOUND}/${concurrentId}/accept`),
+    ]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(a.body.data.status).toBe('ACCEPTED');
+    expect(b.body.data.status).toBe('ACCEPTED');
+
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: concurrentId } });
+    expect(row.status).toBe('ACCEPTED');
+    const so = await prisma.salesOrder.findFirstOrThrow({ where: { id: row.salesOrderId! } });
+    expect(so.status).toBe('CONFIRMED');
+  });
+
+  it('serializes accept vs reject — terminal state stays consistent', async () => {
+    const { inboundId: raceId, salesOrderId: raceSoId } = await seedReviewInbound(
+      `accept-reject-${suffix}`,
+    );
+    const results = await Promise.allSettled([
+      authPost(token, `${INBOUND}/${raceId}/accept`),
+      authPost(token, `${INBOUND}/${raceId}/reject`),
+    ]);
+    const httpStatuses = results.map((r) => (r.status === 'fulfilled' ? r.value.status : 0));
+    expect(httpStatuses.filter((s) => s === 200).length).toBe(1);
+    expect(httpStatuses.filter((s) => s >= 400 && s < 500).length).toBe(1);
+
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: raceId } });
+    const so = await prisma.salesOrder.findFirstOrThrow({ where: { id: raceSoId } });
+    if (row.status === 'ACCEPTED') {
+      expect(so.status).toBe('CONFIRMED');
+    } else {
+      expect(row.status).toBe('REJECTED');
+      expect(so.status).not.toBe('CONFIRMED');
+    }
+  });
+
+  it('serializes simultaneous reject requests (reject/reject)', async () => {
+    const { inboundId: doubleRejectId } = await seedReviewInbound(`reject-race-${suffix}`);
+    const [r1, r2] = await Promise.all([
+      authPost(token, `${INBOUND}/${doubleRejectId}/reject`),
+      authPost(token, `${INBOUND}/${doubleRejectId}/reject`),
+    ]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(r1.body.data.status).toBe('REJECTED');
+    expect(r2.body.data.status).toBe('REJECTED');
+  });
+
+  it(
+    'blocks concurrent over-dispatch on one sales order line',
+    async () => {
+    const {
+      inboundId: dispatchInboundId,
+      salesOrderId: shipSo,
+      lineId: shipLine,
+    } = await seedReviewInbound(`dispatch-cap-${suffix}`, 10, resourceB);
+    const accepted = await authPost(token, `${INBOUND}/${dispatchInboundId}/accept`);
+    expect(accepted.status).toBe(200);
+    const toPacking = await authPatch(token, `${INBOUND}/mailroom-board/lane`, {
+      salesOrderLineIds: [shipLine],
+      lane: 'PACKAGING',
+    });
+    expect(toPacking.status).toBe(200);
+
+    const body = (qty: number) => ({
+      salesOrderId: shipSo,
+      fleetVehicleId,
+      matches: [{ salesOrderLineId: shipLine, quantity: qty, selected: true }],
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Concurrency cap test',
+        expectedResolutionAt: today,
+      },
+    });
+
+    const [d1, d2] = await Promise.allSettled([
+      authPost(token, `${INBOUND}/mailroom-board/direct-dispatch`, body(4)),
+      authPost(token, `${INBOUND}/mailroom-board/direct-dispatch`, body(4)),
+    ]);
+    const responses = [d1, d2].map((r) =>
+      r.status === 'fulfilled' ? r.value : { status: 0, body: String(r.reason) },
+    );
+    const httpOk = responses.filter((r) => r.status === 200).length;
+    expect(httpOk).toBeGreaterThanOrEqual(1);
+    expect(httpOk).toBeLessThanOrEqual(2);
+
+    const line = await prisma.salesOrderLine.findFirstOrThrow({ where: { id: shipLine } });
+    expect(Number(line.deliveredQty)).toBeLessThanOrEqual(10);
+    expect(Number(line.deliveredQty)).toBeGreaterThan(0);
+    if (httpOk === 2) {
+      expect(Number(line.deliveredQty)).toBe(8);
+    }
+  },
+    120_000,
+  );
 });

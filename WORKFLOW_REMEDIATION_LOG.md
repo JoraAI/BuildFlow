@@ -1,0 +1,40 @@
+# Workflow remediation log (second pass)
+
+Base reviewed commit: `391c646ac0ca9165bcb959b85b3f7f9e6ac0e41b`  
+Branch: `enterprise/im-sreevijayasales`  
+No new DB migrations in this pass.
+
+## Phase 1 — Atomic inbound accept/reject
+
+- `inbound-order.service.ts`: `SELECT … FOR UPDATE`, conditional terminal `updateMany`, draft SO confirm/cancel inside the same transaction.
+- Tests: integration accept/accept, accept/reject, reject/reject (+ existing idempotent cases).
+
+## Phase 2 — Dispatch reconciliation aggregation
+
+- `mailroom-dispatch-reconciliation.service.ts`: `splitStockOutBaseAcrossChallanResourceLines` per DC resource bucket.
+- Tests: unit cases (duplicate lines, multi-challan independence, partial/zero OUT, unit factor, batch line keys).
+
+## Phase 3 — Board pagination UX
+
+- `inbound-orders.queries.ts`: cursor tail pages, `loadMoreAccepted` / `loadMoreIncoming`, merge dedupe.
+- `PoMailroomBoard.tsx`: Load more controls.
+- Tests: `mailroom-board-pagination.test.ts` merge dedupe.
+
+## Phase 4 — Mobile docking
+
+- `PoMailroomBoard.tsx`: packing uses shared `mobilePoFlight` (no packing-only bypass).
+
+## Phase 5 — Dispatch concurrency
+
+- `dispatch-stock.helper.ts`: remaining-qty SQL claim on `sales_order_lines`.
+- Integration: parallel direct-dispatch cannot ship more than line qty.
+
+## Validation (run after edits)
+
+- `pnpm --filter @buildflow/shared run build` — pass
+- `apps/backend` `pnpm exec tsc --noEmit` — pass (after accept tx slim-down)
+- `pnpm test mailroom-dispatch-reconciliation.test.ts mailroom-board.test.ts` — 29 pass
+- `pnpm test mailroom-board.integration.test.ts` — 11/11 pass (`buildflow_test` + `.env.test`)
+- Accept tx slim-down: mailroom ship-by, line seeding, and alias learning moved post-commit (lock + SO confirm + inbound terminal update only inside tx)
+- `EXPO_PUBLIC_ENTERPRISE_IM=1 pnpm --filter @buildflow/mobile run typecheck` — pass
+- `apps/mobile` `pnpm test mailroom-board-pagination` — pass

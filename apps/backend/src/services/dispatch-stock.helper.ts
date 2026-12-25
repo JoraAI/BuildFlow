@@ -42,17 +42,14 @@ export async function applyDispatchStockOut(
   for (const line of opts.lines) {
     const lineQty = Number(line.quantity);
     if (line.salesOrderLineId) {
-      // Conditional increment is the concurrency guard: concurrent runs may
-      // both have passed their preflight read, but only the transaction that
-      // still fits inside the live PO balance can claim this quantity.
-      const claimed = await tx.salesOrderLine.updateMany({
-        where: {
-          id: line.salesOrderLineId,
-          quantity: { gte: lineQty },
-        },
-        data: { deliveredQty: { increment: lineQty } },
-      });
-      if (claimed.count !== 1) {
+      // Claim only against live remaining PO qty (quantity - delivered_qty).
+      const claimedRows = await tx.$executeRaw`
+        UPDATE sales_order_lines
+        SET delivered_qty = delivered_qty + ${lineQty}
+        WHERE id = ${line.salesOrderLineId}::uuid
+          AND (quantity - delivered_qty) >= ${lineQty}
+      `;
+      if (Number(claimedRows) !== 1) {
         throw new Error('Could not claim dispatched PO quantity; refresh and retry.');
       }
       const updatedLine = await tx.salesOrderLine.findUnique({
