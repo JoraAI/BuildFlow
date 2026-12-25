@@ -1637,7 +1637,7 @@ export function PoMailroomBoard() {
             dispatchHadPartialBalance: result?.dispatchHadPartialBalance,
           });
           if (result?.dispatchHadPartialBalance) {
-            toast.info('Shipped qty is in Dispatched · full PO is under Outstanding items');
+            toast.info('Shipped qty is in Dispatched');
           }
         }}
       />

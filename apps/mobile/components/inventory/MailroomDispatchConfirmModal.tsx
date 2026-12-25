@@ -85,13 +85,16 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
 
   const rowsFromUpload = useCallback((uploaded: ExternalInvoiceMatchRow[]): RowState[] => {
     const preselect = new Set(preset?.lineIds ?? []);
-    return uploaded.map((m) => ({
-      ...m,
-      quantity: String(m.suggestedQty),
-      selected:
+    return uploaded.map((m) => {
+      const selected =
         m.invoiceMatched === true &&
-        (preselect.size === 0 || preselect.has(m.salesOrderLineId)),
-    }));
+        (preselect.size === 0 || preselect.has(m.salesOrderLineId));
+      return {
+        ...m,
+        selected,
+        quantity: selected ? String(m.suggestedQty) : '0',
+      };
+    });
   }, [preset?.lineIds]);
 
   useEffect(() => {
@@ -433,7 +436,11 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         setMatches((prev) =>
                           prev.map((x) =>
                             x.salesOrderLineId === r.salesOrderLineId
-                              ? { ...x, selected: !x.selected }
+                              ? {
+                                  ...x,
+                                  selected: !x.selected,
+                                  quantity: !x.selected ? String(x.suggestedQty) : '0',
+                                }
                               : x,
                           ),
                         )
