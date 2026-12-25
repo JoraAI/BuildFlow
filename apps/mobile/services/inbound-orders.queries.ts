@@ -218,6 +218,17 @@ export type MailroomBoard = {
   filterOptions?: {
     customers: string[];
   };
+  meta?: {
+    acceptedInboundTotal: number;
+    incomingTotal: number;
+    acceptedInboundLoaded: number;
+    incomingLoaded: number;
+    truncated: boolean;
+    pageInfo: {
+      accepted: { hasMore: boolean; nextCursor: string | null };
+      incoming: { hasMore: boolean; nextCursor: string | null };
+    };
+  };
 };
 
 export type MailroomBoardFilters = {
@@ -253,6 +264,46 @@ export type ExternalInvoiceMatchRow = {
   /** True when AI linked this PO line to a line on the uploaded invoice. */
   invoiceMatched?: boolean;
 };
+
+export type MailroomDispatchStockReconciliation = {
+  summary: {
+    runCount: number;
+    lineCount: number;
+    shortageLineCount: number;
+    from: string;
+    to: string;
+  };
+  rows: Array<{
+    externalDocumentId: string | null;
+    deliveryRunId: string;
+    runNumber: string;
+    dispatchedAt: string;
+    dcId: string;
+    dcNumber: string;
+    salesOrderId: string | null;
+    soNumber: string | null;
+    customerName: string | null;
+    salesOrderLineId: string;
+    itemName: string;
+    unit: string;
+    resourceId: string;
+    dispatchQty: number;
+    stockOutQty: number;
+    shortageQty: number;
+  }>;
+};
+
+export function useMailroomDispatchStockReconciliation(enabled = true) {
+  return useQuery({
+    queryKey: ['inbound-orders', 'mailroom-dispatch-stock'],
+    enabled,
+    queryFn: () =>
+      apiFetch<MailroomDispatchStockReconciliation>(
+        '/inventory/inbound-orders/mailroom-board/dispatch-stock-reconciliation',
+      ),
+    staleTime: 60_000,
+  });
+}
 
 export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters) {
   return useQuery({

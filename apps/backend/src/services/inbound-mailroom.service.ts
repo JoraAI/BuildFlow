@@ -18,6 +18,7 @@ import {
   type PatchMailroomShipByInput,
   type PatchMailroomPartialReasonInput,
   type MailroomBoardFilterInput,
+  type MailroomBoardQueryInput,
   mailroomPartialAgingTier,
 } from '@buildflow/shared';
 import {
@@ -45,6 +46,50 @@ import {
 } from './inbound-document-llm.util';
 
 const VEHICLE_CODE = 'V1';
+const QTY_EPS = 0.0001;
+
+const MAILROOM_ACCEPTED_PAGE_SIZE = 200;
+const MAILROOM_INCOMING_PAGE_SIZE = 50;
+const MAILROOM_BOARD_MAX_ACCEPTED = 10_000;
+const MAILROOM_BOARD_MAX_INCOMING = 2_000;
+const MAILROOM_INCOMING_STATUSES = ['NEEDS_REVIEW', 'FAILED', 'EXTRACTING', 'RECEIVED'] as const;
+
+export function formatMailroomBoardCursor(receivedAt: Date, id: string): string {
+  return `${receivedAt.toISOString()}|${id}`;
+}
+
+export function parseMailroomBoardCursor(raw: string): { receivedAt: Date; id: string } {
+  const pipe = raw.lastIndexOf('|');
+  if (pipe <= 0) throw ApiError.badRequest('Invalid mailroom board cursor');
+  const receivedAt = new Date(raw.slice(0, pipe));
+  const id = raw.slice(pipe + 1);
+  if (Number.isNaN(receivedAt.getTime()) || !id) {
+    throw ApiError.badRequest('Invalid mailroom board cursor');
+  }
+  return { receivedAt, id };
+}
+
+function acceptedInboundCursorWhere(
+  cursor: { receivedAt: Date; id: string },
+): Prisma.InboundOrderMessageWhereInput {
+  return {
+    OR: [
+      { receivedAt: { gt: cursor.receivedAt } },
+      { receivedAt: cursor.receivedAt, id: { gt: cursor.id } },
+    ],
+  };
+}
+
+function incomingCursorWhere(
+  cursor: { receivedAt: Date; id: string },
+): Prisma.InboundOrderMessageWhereInput {
+  return {
+    OR: [
+      { receivedAt: { lt: cursor.receivedAt } },
+      { receivedAt: cursor.receivedAt, id: { lt: cursor.id } },
+    ],
+  };
+}
 
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
@@ -173,6 +218,72 @@ type InboundWithSo = {
   } | null;
 };
 
+export type MailroomLineQtySnapshot = {
+  id: string;
+  quantity: number;
+  deliveredQty: number;
+};
+
+/** Lines that will still have PO balance after this dispatch (includes unselected outstanding lines). */
+export function projectedOutstandingLineIds(
+  lines: MailroomLineQtySnapshot[],
+  dispatchQtyByLineId: Map<string, number>,
+): string[] {
+  const outstandingIds: string[] = [];
+  for (const line of lines) {
+    const dispatchQty = dispatchQtyByLineId.get(line.id) ?? 0;
+    const outstanding = Number(line.quantity) - Number(line.deliveredQty) - dispatchQty;
+    if (outstanding < -QTY_EPS) {
+      throw ApiError.badRequest('Dispatched quantity exceeds the outstanding PO quantity');
+    }
+    if (outstanding > QTY_EPS) outstandingIds.push(line.id);
+  }
+  return outstandingIds;
+}
+
+async function syncMailroomLanesAfterDispatch(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  salesOrderId: string,
+  dispatchedAt: Date,
+): Promise<{ anyOutstanding: boolean }> {
+  const soLines = await tx.salesOrderLine.findMany({
+    where: { salesOrderId, salesOrder: { companyId } },
+    select: { id: true, quantity: true, deliveredQty: true },
+  });
+  let anyOutstanding = false;
+  for (const line of soLines) {
+    const remaining = Number(line.quantity) - Number(line.deliveredQty);
+    if (remaining > QTY_EPS) {
+      anyOutstanding = true;
+      await tx.salesOrderLine.updateMany({
+        where: {
+          id: line.id,
+          salesOrderId,
+          salesOrder: { companyId },
+          mailroomLane: { in: ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED'] },
+        },
+        data: { mailroomLane: 'PARTIAL_DISPATCHED' },
+      });
+    } else {
+      await tx.salesOrderLine.updateMany({
+        where: {
+          id: line.id,
+          salesOrderId,
+          salesOrder: { companyId },
+          mailroomLane: { in: ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED'] },
+        },
+        data: { mailroomLane: 'DISPATCHED' },
+      });
+      await tx.salesOrderLinePartialHold.updateMany({
+        where: { companyId, salesOrderLineId: line.id, active: true },
+        data: { active: false, clearedAt: dispatchedAt },
+      });
+    }
+  }
+  return { anyOutstanding };
+}
+
 export function mailroomLineInBoardColumn(
   column: MailroomLane,
   line: { mailroomLane: MailroomLane; deliveredQty: { toString(): string } | number },
@@ -225,7 +336,8 @@ function buildCardsForLane(
       const remainingQty = open?.remainingQty ?? 0;
       const hasActivePartialHold = holdByLineId.has(sol.id);
       if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
-        // Show every item on the PO in Outstanding items once any partial dispatch occurred.
+        // PO summary on Outstanding items: only lines that still have balance on the PO.
+        if (remainingQty <= QTY_EPS) continue;
       } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
         continue;
       }
@@ -285,6 +397,18 @@ function buildCardsForLane(
   }
 
   return cards;
+}
+
+/** @internal Integration/unit tests for Outstanding-items PO summaries (Phase 1). */
+export function buildMailroomBoardCardsForLaneForTest(
+  inboundAccepted: InboundWithSo[],
+  openByLineId: Map<string, Awaited<ReturnType<typeof listOpenShipments>>[number]>,
+  lane: MailroomLane,
+  today: string,
+  defaultDays: number,
+  holdByLineId: Map<string, PartialHoldView>,
+): BoardCard[] {
+  return buildCardsForLane(inboundAccepted, openByLineId, lane, today, defaultDays, holdByLineId);
 }
 
 type InboundExtractPreview = {
@@ -410,27 +534,233 @@ function filterCards(
   });
 }
 
+const incomingBoardSelect = {
+  id: true,
+  channel: true,
+  subject: true,
+  status: true,
+  receivedAt: true,
+  fromPhone: true,
+  fromAddress: true,
+  extractJson: true,
+} as const;
+
+type IncomingBoardRow = Prisma.InboundOrderMessageGetPayload<{ select: typeof incomingBoardSelect }>;
+
+type MailroomBoardPageLoad<T> = {
+  rows: T[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  truncated: boolean;
+};
+
+async function loadAcceptedInboundForBoard(
+  companyId: string,
+  opts: {
+    pageSize: number;
+    maxRows: number;
+    singlePage: boolean;
+    startCursor?: string;
+  },
+): Promise<MailroomBoardPageLoad<InboundWithSo>> {
+  const include = { salesOrder: { include: { lines: true } } } as const;
+  const baseWhere: Prisma.InboundOrderMessageWhereInput = {
+    companyId,
+    status: 'ACCEPTED',
+    salesOrderId: { not: null },
+  };
+
+  if (opts.singlePage) {
+    const cursor = opts.startCursor ? parseMailroomBoardCursor(opts.startCursor) : undefined;
+    const where: Prisma.InboundOrderMessageWhereInput = cursor
+      ? { ...baseWhere, AND: [acceptedInboundCursorWhere(cursor)] }
+      : baseWhere;
+    const page = await prisma.inboundOrderMessage.findMany({
+      where,
+      include,
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
+      take: opts.pageSize + 1,
+    });
+    const hasMore = page.length > opts.pageSize;
+    const rows = page.slice(0, opts.pageSize) as InboundWithSo[];
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      hasMore,
+      nextCursor: hasMore && last ? formatMailroomBoardCursor(last.receivedAt, last.id) : null,
+      truncated: false,
+    };
+  }
+
+  const rows: InboundWithSo[] = [];
+  let cursor: { receivedAt: Date; id: string } | undefined = opts.startCursor
+    ? parseMailroomBoardCursor(opts.startCursor)
+    : undefined;
+  let sourceExhausted = false;
+
+  while (rows.length < opts.maxRows) {
+    const take = Math.min(opts.pageSize, opts.maxRows - rows.length);
+    const where: Prisma.InboundOrderMessageWhereInput = cursor
+      ? { ...baseWhere, AND: [acceptedInboundCursorWhere(cursor)] }
+      : baseWhere;
+    const page = await prisma.inboundOrderMessage.findMany({
+      where,
+      include,
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
+      take,
+    });
+    if (page.length === 0) {
+      sourceExhausted = true;
+      break;
+    }
+    rows.push(...(page as InboundWithSo[]));
+    const last = page[page.length - 1]!;
+    cursor = { receivedAt: last.receivedAt, id: last.id };
+    if (page.length < opts.pageSize) {
+      sourceExhausted = true;
+      break;
+    }
+  }
+
+  const truncated = !sourceExhausted && rows.length >= opts.maxRows;
+  const last = rows[rows.length - 1];
+  return {
+    rows,
+    hasMore: truncated,
+    nextCursor: truncated && last ? formatMailroomBoardCursor(last.receivedAt, last.id) : null,
+    truncated,
+  };
+}
+
+async function loadIncomingForBoard(
+  companyId: string,
+  opts: {
+    pageSize: number;
+    maxRows: number;
+    singlePage: boolean;
+    startCursor?: string;
+  },
+): Promise<MailroomBoardPageLoad<IncomingBoardRow>> {
+  const baseWhere: Prisma.InboundOrderMessageWhereInput = {
+    companyId,
+    status: { in: [...MAILROOM_INCOMING_STATUSES] },
+  };
+
+  if (opts.singlePage) {
+    const cursor = opts.startCursor ? parseMailroomBoardCursor(opts.startCursor) : undefined;
+    const where: Prisma.InboundOrderMessageWhereInput = cursor
+      ? { ...baseWhere, AND: [incomingCursorWhere(cursor)] }
+      : baseWhere;
+    const page = await prisma.inboundOrderMessage.findMany({
+      where,
+      select: incomingBoardSelect,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      take: opts.pageSize + 1,
+    });
+    const hasMore = page.length > opts.pageSize;
+    const rows = page.slice(0, opts.pageSize);
+    const last = rows[rows.length - 1];
+    return {
+      rows,
+      hasMore,
+      nextCursor: hasMore && last ? formatMailroomBoardCursor(last.receivedAt, last.id) : null,
+      truncated: false,
+    };
+  }
+
+  const rows: IncomingBoardRow[] = [];
+  let cursor: { receivedAt: Date; id: string } | undefined = opts.startCursor
+    ? parseMailroomBoardCursor(opts.startCursor)
+    : undefined;
+  let sourceExhausted = false;
+
+  while (rows.length < opts.maxRows) {
+    const take = Math.min(opts.pageSize, opts.maxRows - rows.length);
+    const where: Prisma.InboundOrderMessageWhereInput = cursor
+      ? { ...baseWhere, AND: [incomingCursorWhere(cursor)] }
+      : baseWhere;
+    const page = await prisma.inboundOrderMessage.findMany({
+      where,
+      select: incomingBoardSelect,
+      orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
+      take,
+    });
+    if (page.length === 0) {
+      sourceExhausted = true;
+      break;
+    }
+    rows.push(...page);
+    const last = page[page.length - 1]!;
+    cursor = { receivedAt: last.receivedAt, id: last.id };
+    if (page.length < opts.pageSize) {
+      sourceExhausted = true;
+      break;
+    }
+  }
+
+  const truncated = !sourceExhausted && rows.length >= opts.maxRows;
+  const last = rows[rows.length - 1];
+  return {
+    rows,
+    hasMore: truncated,
+    nextCursor: truncated && last ? formatMailroomBoardCursor(last.receivedAt, last.id) : null,
+    truncated,
+  };
+}
+
 export async function getMailroomBoard(
   companyId: string,
   userId: string,
   role: string,
-  filters?: MailroomBoardFilterInput,
+  query?: MailroomBoardQueryInput,
 ) {
   await resolveProject(companyId, userId, role);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
 
-  const [inboundAccepted, openLines] = await Promise.all([
-    prisma.inboundOrderMessage.findMany({
-      where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
-      include: {
-        salesOrder: { include: { lines: true } },
-      },
-      orderBy: { receivedAt: 'asc' },
-      take: 200,
-    }),
+  const {
+    singlePage,
+    acceptedLimit,
+    incomingLimit,
+    acceptedCursor,
+    incomingCursor,
+    ...filters
+  } = query ?? {};
+
+  const cardFilters = filters as MailroomBoardFilterInput;
+  const pageMode = singlePage === true;
+  const acceptedPageSize = acceptedLimit ?? MAILROOM_ACCEPTED_PAGE_SIZE;
+  const incomingPageSize = incomingLimit ?? MAILROOM_INCOMING_PAGE_SIZE;
+
+  const [
+    openLines,
+  acceptedInboundTotal,
+    incomingTotal,
+    acceptedLoad,
+    incomingLoad,
+  ] = await Promise.all([
     listOpenShipments(companyId, userId, role),
+    prisma.inboundOrderMessage.count({
+      where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
+    }),
+    prisma.inboundOrderMessage.count({
+      where: { companyId, status: { in: [...MAILROOM_INCOMING_STATUSES] } },
+    }),
+    loadAcceptedInboundForBoard(companyId, {
+      pageSize: acceptedPageSize,
+      maxRows: MAILROOM_BOARD_MAX_ACCEPTED,
+      singlePage: pageMode,
+      startCursor: acceptedCursor,
+    }),
+    loadIncomingForBoard(companyId, {
+      pageSize: incomingPageSize,
+      maxRows: MAILROOM_BOARD_MAX_INCOMING,
+      singlePage: pageMode,
+      startCursor: incomingCursor,
+    }),
   ]);
+
+  const inboundAccepted = acceptedLoad.rows;
 
   const openByLineId = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
   const openByOrder = new Map<string, typeof openLines>();
@@ -440,21 +770,7 @@ export async function getMailroomBoard(
     openByOrder.set(l.salesOrderId, arr);
   }
 
-  const needsReviewRaw = await prisma.inboundOrderMessage.findMany({
-    where: { companyId, status: { in: ['NEEDS_REVIEW', 'FAILED', 'EXTRACTING', 'RECEIVED'] } },
-    orderBy: { receivedAt: 'desc' },
-    take: 50,
-    select: {
-      id: true,
-      channel: true,
-      subject: true,
-      status: true,
-      receivedAt: true,
-      fromPhone: true,
-      fromAddress: true,
-      extractJson: true,
-    },
-  });
+  const needsReviewRaw = incomingLoad.rows;
   const needsReview = needsReviewRaw.map((row) => {
     const preview = mailroomIncomingPreviewFromExtract(row.extractJson);
     return {
@@ -518,10 +834,10 @@ export async function getMailroomBoard(
     dispatched,
   );
 
-  openPos = filterCards(openPos, inboundBySoId, filters);
-  yetToDispatch = filterCards(yetToDispatch, inboundBySoId, filters);
-  partialDispatched = filterCards(partialDispatched, inboundBySoId, filters);
-  dispatched = filterCards(dispatched, inboundBySoId, filters);
+  openPos = filterCards(openPos, inboundBySoId, cardFilters);
+  yetToDispatch = filterCards(yetToDispatch, inboundBySoId, cardFilters);
+  partialDispatched = filterCards(partialDispatched, inboundBySoId, cardFilters);
+  dispatched = filterCards(dispatched, inboundBySoId, cardFilters);
 
   let openLineCount = 0;
   let packagingLineCount = 0;
@@ -573,6 +889,23 @@ export async function getMailroomBoard(
     partialDispatched,
     dispatched,
     filterOptions: { customers: filterCustomers },
+    meta: {
+      acceptedInboundTotal,
+      incomingTotal,
+      acceptedInboundLoaded: inboundAccepted.length,
+      incomingLoaded: needsReviewRaw.length,
+      truncated: acceptedLoad.truncated || incomingLoad.truncated,
+      pageInfo: {
+        accepted: {
+          hasMore: acceptedLoad.hasMore,
+          nextCursor: acceptedLoad.nextCursor,
+        },
+        incoming: {
+          hasMore: incomingLoad.hasMore,
+          nextCursor: incomingLoad.nextCursor,
+        },
+      },
+    },
   };
 }
 
@@ -587,9 +920,10 @@ export async function exportMailroomBoardCsv(
   companyId: string,
   userId: string,
   role: string,
-  filters?: MailroomBoardFilterInput,
+  query?: MailroomBoardQueryInput,
 ): Promise<string> {
-  const board = await getMailroomBoard(companyId, userId, role, filters);
+  const board = await getMailroomBoard(companyId, userId, role, query);
+  const filters = query;
   const rows: unknown[][] = [[
     'Section', 'PO Number', 'Sales Order', 'Customer', 'Received At',
     'Item', 'Ordered Qty', 'Dispatched Qty', 'Outstanding Qty', 'Unit',
@@ -1257,18 +1591,20 @@ export async function confirmMailroomDispatch(
   // Preflight all quantities and partial-dispatch requirements before creating or
   // dispatching a delivery run (which posts stock-out and challan records).
   const selectedById = new Map(selected.map((m) => [m.salesOrderLineId, m.quantity]));
-  const partialLineIds = lines
-    .filter((line) => {
-      const outstanding =
-        Number(line.quantity) - Number(line.deliveredQty) - (selectedById.get(line.id) ?? 0);
-      if (outstanding < -0.0001) {
-        throw ApiError.badRequest('Dispatched quantity exceeds the outstanding PO quantity');
-      }
-      return outstanding > 0.0001;
-    })
-    .map((line) => line.id);
+  const allSoLines = await prisma.salesOrderLine.findMany({
+    where: { salesOrderId: doc.salesOrderId, salesOrder: { companyId } },
+    select: { id: true, quantity: true, deliveredQty: true },
+  });
+  const partialLineIds = projectedOutstandingLineIds(
+    allSoLines.map((line) => ({
+      id: line.id,
+      quantity: Number(line.quantity),
+      deliveredQty: Number(line.deliveredQty),
+    })),
+    selectedById,
+  );
   // A single dispatch-operation reason is the canonical input. Expand it to
-  // affected lines only for the existing per-line hold/audit storage model.
+  // every line that will still be outstanding on the PO (including unselected lines).
   const reasons = input.partialReason
     ? partialLineIds.map((salesOrderLineId) => ({
         salesOrderLineId,
@@ -1287,9 +1623,6 @@ export async function confirmMailroomDispatch(
   }
 
   const dispatchedAt = new Date();
-  const fullyShippedLineIds = lines
-    .filter((line) => !partialLineIds.includes(line.id))
-    .map((line) => line.id);
 
   return runVehicleDispatch(companyId, userId, role, {
     soNumber: doc.salesOrder.soNumber,
@@ -1302,33 +1635,14 @@ export async function confirmMailroomDispatch(
       quantity: m.quantity,
     })),
     onDispatchTransaction: async (tx, runId) => {
-      if (partialLineIds.length > 0) {
-        const moved = await tx.salesOrderLine.updateMany({
-          where: { salesOrderId: doc.salesOrderId, salesOrder: { companyId } },
-          data: { mailroomLane: 'PARTIAL_DISPATCHED' },
-        });
-        if (moved.count < 1) {
-          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-        }
+      const { anyOutstanding } = await syncMailroomLanesAfterDispatch(
+        tx,
+        companyId,
+        doc.salesOrderId,
+        dispatchedAt,
+      );
+      if (anyOutstanding) {
         await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      } else {
-        const updated = await tx.salesOrderLine.updateMany({
-          where: {
-            id: { in: lineIds },
-            salesOrderId: doc.salesOrderId,
-            mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
-          },
-          data: { mailroomLane: 'DISPATCHED' },
-        });
-        if (updated.count !== lines.length) {
-          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-        }
-        if (fullyShippedLineIds.length > 0) {
-          await tx.salesOrderLinePartialHold.updateMany({
-            where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
-            data: { active: false, clearedAt: dispatchedAt },
-          });
-        }
       }
       const applied = await tx.externalDispatchDocument.updateMany({
         where: { id: doc.id, companyId, status: 'REVIEW' },
@@ -1451,10 +1765,21 @@ export async function rejectMailroomDispatch(
   });
   if (!doc) throw ApiError.notFound('Dispatch document not found');
   if (doc.status === 'APPLIED') throw ApiError.badRequest('Dispatch already completed');
-  await prisma.externalDispatchDocument.update({
-    where: { id: doc.id },
+  if (doc.status === 'REJECTED') return { documentId, status: 'REJECTED' as const };
+
+  const rejected = await prisma.externalDispatchDocument.updateMany({
+    where: { id: doc.id, companyId, status: 'REVIEW' },
     data: { status: 'REJECTED' },
   });
+  if (rejected.count !== 1) {
+    const current = await prisma.externalDispatchDocument.findFirst({
+      where: { id: doc.id, companyId },
+      select: { status: true },
+    });
+    if (current?.status === 'APPLIED') throw ApiError.badRequest('Dispatch already completed');
+    if (current?.status === 'REJECTED') return { documentId, status: 'REJECTED' as const };
+    throw ApiError.conflict('Dispatch proof changed while rejecting. Refresh the mailroom.');
+  }
   return { documentId, status: 'REJECTED' as const };
 }
 
@@ -1492,11 +1817,18 @@ export async function directVehicleDispatch(
   }
 
   const selectedById = new Map(selected.map((m) => [m.salesOrderLineId, m.quantity]));
-  const partialLineIds = lines.filter((line) => {
-    const remaining = Number(line.quantity) - Number(line.deliveredQty) - (selectedById.get(line.id) ?? 0);
-    if (remaining < -0.0001) throw ApiError.badRequest('Dispatched quantity exceeds the outstanding PO quantity');
-    return remaining > 0.0001;
-  }).map((line) => line.id);
+  const allSoLines = await prisma.salesOrderLine.findMany({
+    where: { salesOrderId: input.salesOrderId, salesOrder: { companyId } },
+    select: { id: true, quantity: true, deliveredQty: true },
+  });
+  const partialLineIds = projectedOutstandingLineIds(
+    allSoLines.map((line) => ({
+      id: line.id,
+      quantity: Number(line.quantity),
+      deliveredQty: Number(line.deliveredQty),
+    })),
+    selectedById,
+  );
   const reasons = input.partialReason
     ? partialLineIds.map((salesOrderLineId) => ({ salesOrderLineId, ...input.partialReason! }))
     : input.partialReasons ?? [];
@@ -1506,7 +1838,6 @@ export async function directVehicleDispatch(
     throw ApiError.badRequest('Provide one dispatch-level reason for all outstanding quantities');
   }
 
-  const fullyShippedLineIds = lines.filter((line) => !partialLineIds.includes(line.id)).map((line) => line.id);
   const dispatchedAt = new Date();
   return runVehicleDispatch(companyId, userId, role, {
     soNumber: so.soNumber,
@@ -1519,33 +1850,14 @@ export async function directVehicleDispatch(
       quantity: m.quantity,
     })),
     onDispatchTransaction: async (tx) => {
-      if (partialLineIds.length > 0) {
-        const moved = await tx.salesOrderLine.updateMany({
-          where: { salesOrderId: input.salesOrderId, salesOrder: { companyId } },
-          data: { mailroomLane: 'PARTIAL_DISPATCHED' },
-        });
-        if (moved.count < 1) {
-          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-        }
+      const { anyOutstanding } = await syncMailroomLanesAfterDispatch(
+        tx,
+        companyId,
+        input.salesOrderId,
+        dispatchedAt,
+      );
+      if (anyOutstanding) {
         await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      } else {
-        const updated = await tx.salesOrderLine.updateMany({
-          where: {
-            id: { in: lineIds },
-            salesOrderId: input.salesOrderId,
-            mailroomLane: { in: ['PACKAGING', 'PARTIAL_DISPATCHED'] },
-          },
-          data: { mailroomLane: 'DISPATCHED' },
-        });
-        if (updated.count !== lines.length) {
-          throw ApiError.conflict('One or more PO lines changed during dispatch. Refresh and retry.');
-        }
-        if (fullyShippedLineIds.length > 0) {
-          await tx.salesOrderLinePartialHold.updateMany({
-            where: { companyId, salesOrderLineId: { in: fullyShippedLineIds }, active: true },
-            data: { active: false, clearedAt: dispatchedAt },
-          });
-        }
       }
     },
   });

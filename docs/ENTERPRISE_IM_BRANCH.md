@@ -144,6 +144,7 @@ Customer POs are **Sales Orders**. After confirm in **PO inbox → Board** (mail
 - B2B `PATCH /api/inventory/b2b/sales-orders/:id/shipping` (status-only ship/deliver without stock/challan).
 - Delivery-run **deliver** HTTP API (mark entire run delivered without per-challan flow).
 - Migrations on enterprise Neon must include `20261213130000_invoice_shipment_link`, `20261213140000_fleet_dispatch_timing`, and `20261213150000_delivery_run_ride_name` after deploy (`pnpm db:migrate:deploy`). Until `ride_name` is applied, **Add to ride** / **Trips** APIs return errors (500 or explicit migration message).
+- **Local Jest integration** (`buildflow_test`): enterprise IM uses migration folder `20261209160000_im_baseline` as the schema baseline. Fresh `pnpm db:test:reset` can fail if older-dated folders (e.g. `20260326120000_inbound_customer_pos`) run before that baseline; restore from a working test snapshot or apply baseline SQL before incremental migrations. Mailroom integration: `pnpm test src/__tests__/integration/mailroom-board.integration.test.ts`.
 - Staff fulfillment is always **stock OUT + challan** via a trip (run builder or draft-challan dispatch).
 
 Wipe **all** sales orders (any status), **invoices**, **vendor bills**, inbound customer POs, vendor POs, GRNs, rides (delivery runs), and challans. Runs in short steps (not one long transaction); rebuilds on-hand from remaining stock movements:

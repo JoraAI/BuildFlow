@@ -11,7 +11,7 @@ import {
   emptyInboundAliasLookup,
   type InboundAliasLookup,
 } from './inbound-catalog-match';
-import { parseProductSpecs } from './product-spec-parse';
+import { parseProductSpecs, productSpecsConflict } from './product-spec-parse';
 import { randomUUID } from 'crypto';
 
 const EMPTY_LOOKUP = emptyInboundAliasLookup();
@@ -174,7 +174,37 @@ export async function upsertInboundCatalogAliasesFromLines(
 
   try {
     await prisma.$transaction(async (tx) => {
+      const resourceIds = [...new Set(accepted.map((line) => line.resourceId!))];
+      const catalogRows = await tx.resource.findMany({
+        where: { companyId, id: { in: resourceIds }, isDeleted: false },
+        select: { id: true, name: true },
+      });
+      const catalogNameById = new Map(catalogRows.map((row) => [row.id, row.name]));
+
       for (const line of accepted) {
+        const catalogName = catalogNameById.get(line.resourceId!);
+        if (catalogName && productSpecsConflict(line.description, catalogName)) {
+          await tx.inboundCatalogAliasEvent.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              aliasId: null,
+              eventType: 'SPEC_CONFLICT',
+              payload: {
+                description: line.description,
+                attemptedResourceId: line.resourceId,
+                catalogName,
+                customerId,
+                scopeKey,
+                source,
+                conflictKey: 'LEARN_BLOCKED_SPEC',
+              } as Prisma.InputJsonValue,
+              actorUserId: userId,
+            },
+          });
+          continue;
+        }
+
         const descKey = normalizeKey(line.description);
         const skuRaw = line.sku?.trim();
         const skuKey = skuRaw ? normalizeKey(skuRaw) : '';

@@ -7,6 +7,7 @@ import {
 } from '@buildflow/shared';
 import {
   buildDispatchInvoiceMatchRows,
+  buildMailroomBoardCardsForLaneForTest,
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
   mergeInvoiceExtractLines,
@@ -14,7 +15,11 @@ import {
   mailroomBoardCardPassesFiltersForTest,
   parseDispatchInvoiceLinesFromText,
   isMailroomPoPriceAligned,
+  projectedOutstandingLineIds,
+  formatMailroomBoardCursor,
+  parseMailroomBoardCursor,
 } from '../../services/inbound-mailroom.service';
+import { ApiError } from '../../utils/errors';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
@@ -238,6 +243,105 @@ describe('mailroom board SLA buckets', () => {
     expect(preview.itemPreview).toEqual(['Widget A', 'Widget B']);
   });
 
+  it('omits fully shipped lines from Outstanding-items PO summary cards', () => {
+    const inboundRow = {
+      id: 'in-1',
+      channel: 'UPLOAD',
+      receivedAt: new Date('2026-12-15T12:00:00.000Z'),
+      extractJson: { externalPoNumber: 'PO-42' },
+      salesOrder: {
+        id: 'so-1',
+        soNumber: 'SO-42',
+        customerName: 'Buyer',
+        status: 'CONFIRMED',
+        expectedDelivery: null,
+        lines: [
+          {
+            id: 'line-done',
+            itemName: 'Done item',
+            unit: 'NOS',
+            quantity: 10,
+            deliveredQty: 10,
+            rate: 100,
+            mailroomLane: 'PARTIAL_DISPATCHED' as const,
+            promisedShipBy: null,
+            mailroomOpenAt: new Date('2026-12-15T12:00:00.000Z'),
+          },
+          {
+            id: 'line-open',
+            itemName: 'Open item',
+            unit: 'NOS',
+            quantity: 8,
+            deliveredQty: 2,
+            rate: 100,
+            mailroomLane: 'PARTIAL_DISPATCHED' as const,
+            promisedShipBy: null,
+            mailroomOpenAt: new Date('2026-12-15T12:00:00.000Z'),
+          },
+        ],
+      },
+    };
+    const openByLineId = new Map([
+      [
+        'line-done',
+        {
+          salesOrderLineId: 'line-done',
+          salesOrderId: 'so-1',
+          remainingQty: 0,
+          reservedQty: 0,
+          itemName: 'Done item',
+        },
+      ],
+      [
+        'line-open',
+        {
+          salesOrderLineId: 'line-open',
+          salesOrderId: 'so-1',
+          remainingQty: 6,
+          reservedQty: 0,
+          itemName: 'Open item',
+        },
+      ],
+    ]);
+
+    const cards = buildMailroomBoardCardsForLaneForTest(
+      [inboundRow as never],
+      openByLineId as never,
+      'PARTIAL_DISPATCHED',
+      '2026-12-25',
+      3,
+      new Map(),
+    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.lines.map((l) => l.salesOrderLineId)).toEqual(['line-open']);
+  });
+
+  it('projects outstanding lines across the whole PO including unselected items', () => {
+    const lines = [
+      { id: 'pipe-a', quantity: 100, deliveredQty: 0 },
+      { id: 'pipe-b', quantity: 50, deliveredQty: 0 },
+      { id: 'pipe-c', quantity: 20, deliveredQty: 0 },
+    ];
+    const dispatch = new Map([
+      ['pipe-a', 60],
+      ['pipe-c', 20],
+    ]);
+    expect(projectedOutstandingLineIds(lines, dispatch).sort()).toEqual(['pipe-a', 'pipe-b']);
+    const repeat = new Map([['pipe-a', 40]]);
+    expect(
+      projectedOutstandingLineIds(
+        [{ id: 'pipe-a', quantity: 100, deliveredQty: 60 }],
+        repeat,
+      ),
+    ).toEqual([]);
+  });
+
+  it('rejects dispatch above remaining PO quantity', () => {
+    expect(() =>
+      projectedOutstandingLineIds([{ id: 'x', quantity: 10, deliveredQty: 8 }], new Map([['x', 5]])),
+    ).toThrow(/outstanding PO quantity/i);
+  });
+
   it('splits partial vs fully dispatched board columns', () => {
     const partial = { mailroomLane: 'PARTIAL_DISPATCHED' as const, deliveredQty: 1 };
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', partial, 9)).toBe(true);
@@ -266,6 +370,17 @@ describe('mailroom board SLA buckets', () => {
     const backInPacking = { mailroomLane: 'PACKAGING' as const, deliveredQty: 2 };
     expect(mailroomLineInBoardColumn('PACKAGING', backInPacking, 8)).toBe(true);
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', backInPacking, 8)).toBe(false);
+  });
+
+  it('round-trips mailroom board pagination cursors', () => {
+    const receivedAt = new Date('2026-12-20T10:00:00.000Z');
+    const id = '11111111-1111-4111-8111-111111111111';
+    const raw = formatMailroomBoardCursor(receivedAt, id);
+    expect(parseMailroomBoardCursor(raw)).toEqual({ receivedAt, id });
+  });
+
+  it('rejects malformed mailroom board cursors', () => {
+    expect(() => parseMailroomBoardCursor('not-a-cursor')).toThrow(ApiError);
   });
 
   it('auto-packaging idle threshold uses default ship-by window', () => {

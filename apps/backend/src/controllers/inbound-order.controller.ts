@@ -32,6 +32,10 @@ import {
   rejectMailroomDispatch as rejectMailroomDispatchService,
   uploadExternalInvoice as uploadExternalInvoiceService,
 } from '../services/inbound-mailroom.service';
+import {
+  exportMailroomDispatchStockReconciliationCsv,
+  getMailroomDispatchStockReconciliation,
+} from '../services/mailroom-dispatch-reconciliation.service';
 import { ok, created } from '../utils/response';
 import { recordAudit } from '../utils/audit';
 
@@ -216,6 +220,27 @@ export async function exportMailroomBoard(req: Request, res: Response, next: Nex
     const csv = await exportMailroomBoardCsv(companyId, userId, role, req.query as never);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="po-mailroom.csv"');
+    res.status(200).send(csv);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function mailroomDispatchStockReconciliation(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getMailroomDispatchStockReconciliation(companyId, userId, role, req.query as never));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportMailroomDispatchStockReconciliation(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const csv = await exportMailroomDispatchStockReconciliationCsv(companyId, userId, role, req.query as never);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="mailroom-dispatch-stock.csv"');
     res.status(200).send(csv);
   } catch (err) {
     next(err);

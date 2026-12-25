@@ -16,7 +16,8 @@ import {
   patchMailroomShipBySchema,
   patchMailroomLaneSchema,
   patchMailroomPartialReasonSchema,
-  mailroomBoardFilterSchema,
+  mailroomBoardQuerySchema,
+  mailroomDispatchReconciliationQuerySchema,
   externalInvoiceUploadSchema,
   applyExternalInvoiceSchema,
   confirmMailroomDispatchSchema,
@@ -51,13 +52,13 @@ inboundOrderRouter.post('/upload', canManage, validate({ body: inboundOrderUploa
 inboundOrderRouter.get(
   '/mailroom-board/export.csv',
   canManage,
-  validate({ query: mailroomBoardFilterSchema.partial() }),
+  validate({ query: mailroomBoardQuerySchema.partial() }),
   ctrl.exportMailroomBoard,
 );
 inboundOrderRouter.get(
   '/mailroom-board',
   canManage,
-  validate({ query: mailroomBoardFilterSchema.partial() }),
+  validate({ query: mailroomBoardQuerySchema.partial() }),
   ctrl.mailroomBoard,
 );
 inboundOrderRouter.get('/mailroom-board/po/:salesOrderId', canManage, ctrl.mailroomPoDetail);
@@ -108,6 +109,18 @@ inboundOrderRouter.post(
   canManage,
   validate({ params: externalInvoiceDocumentIdParamsSchema, body: applyExternalInvoiceSchema }),
   ctrl.applyExternalInvoice,
+);
+inboundOrderRouter.get(
+  '/mailroom-board/dispatch-stock-reconciliation/export.csv',
+  canManage,
+  validate({ query: mailroomDispatchReconciliationQuerySchema.partial() }),
+  ctrl.exportMailroomDispatchStockReconciliation,
+);
+inboundOrderRouter.get(
+  '/mailroom-board/dispatch-stock-reconciliation',
+  canManage,
+  validate({ query: mailroomDispatchReconciliationQuerySchema.partial() }),
+  ctrl.mailroomDispatchStockReconciliation,
 );
 inboundOrderRouter.get('/:id', canManage, validate({ params: inboundOrderIdParamsSchema }), ctrl.getOne);
 inboundOrderRouter.patch(

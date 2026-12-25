@@ -218,6 +218,7 @@ function IncomingColumn({
   gripOnly,
   wide,
   stackedSection,
+  dragDisabled = false,
 }: {
   chrome: ColumnChromeProps;
   droppableId: string;
@@ -226,6 +227,7 @@ function IncomingColumn({
   gripOnly: boolean;
   wide: boolean;
   stackedSection?: boolean;
+  dragDisabled?: boolean;
 }) {
   const mode = chrome.layoutColumns?.[chrome.columnId]?.mode ?? 'normal';
   const collapsed = mode === 'collapsed';
@@ -296,7 +298,12 @@ function IncomingColumn({
             {rows.map((row, index) => {
               const compositeId = `${droppableId}::${inboundDraggableId(row.id)}`;
               return (
-                <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                <Draggable
+                  key={compositeId}
+                  draggableId={compositeId}
+                  index={index}
+                  isDragDisabled={dragDisabled}
+                >
                   {(dragProvided, dragSnapshot) =>
                     portalMailroomDragChild(
                       <div
@@ -356,6 +363,7 @@ function PoColumn({
   wide,
   stackedSection,
   onOpenPoDetail,
+  dragDisabled = false,
 }: {
   chrome: ColumnChromeProps;
   droppableId: string;
@@ -368,13 +376,14 @@ function PoColumn({
   wide: boolean;
   stackedSection?: boolean;
   onOpenPoDetail?: (salesOrderId: string) => void;
+  dragDisabled?: boolean;
 }) {
   const columnId = chrome.columnId;
   const mode = chrome.layoutColumns?.[columnId]?.mode ?? 'normal';
   const collapsed = mode === 'collapsed';
   const stats = mailroomColumnHeaderStats(columnId, chrome.board, []);
   const bodyHeightPx = mailroomColumnBodyHeightPx(columnId, chrome.layoutColumns);
-  const canDrag = allowDrag;
+  const canDrag = allowDrag && !dragDisabled;
 
   if (collapsed) {
     return (
@@ -470,7 +479,12 @@ function PoColumn({
                   );
                 }
                 return (
-                  <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                  <Draggable
+                    key={compositeId}
+                    draggableId={compositeId}
+                    index={index}
+                    isDragDisabled={dragDisabled}
+                  >
                     {(dragProvided, dragSnapshot) =>
                       portalMailroomDragChild(
                         <div
@@ -528,7 +542,12 @@ function PoColumn({
                 );
               }
               return (
-                <Draggable key={compositeId} draggableId={compositeId} index={index}>
+                <Draggable
+                  key={compositeId}
+                  draggableId={compositeId}
+                  index={index}
+                  isDragDisabled={dragDisabled}
+                >
                   {(dragProvided, dragSnapshot) =>
                     portalMailroomDragChild(
                       <div
@@ -614,6 +633,7 @@ export function PoMailroomBoardWebDnD({
   onColumnBodyResize,
   onOpenPoDetail,
   onDownloadColumn,
+  dragDisabled = false,
 }: {
   board: Pick<MailroomBoard, 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched'>;
   needsReview: MailroomBoard['needsReview'];
@@ -638,6 +658,8 @@ export function PoMailroomBoardWebDnD({
   onColumnBodyResize: (columnId: MailroomColumnId, bodyHeightPx: number) => void;
   onOpenPoDetail?: (salesOrderId: string) => void;
   onDownloadColumn?: (columnId: MailroomColumnId) => void;
+  /** Block card drags while a lane move or dispatch modal is in flight. */
+  dragDisabled?: boolean;
 }) {
   const row = layout === 'row';
   const gripOnly = layout === 'single';
@@ -719,6 +741,7 @@ export function PoMailroomBoardWebDnD({
           gripOnly={gripOnly}
           wide={wide}
           stackedSection={stackedSection}
+          dragDisabled={dragDisabled}
         />
       ) : (
         <PoColumn
@@ -733,6 +756,7 @@ export function PoMailroomBoardWebDnD({
           wide={wide}
           stackedSection={stackedSection}
           onOpenPoDetail={onOpenPoDetail}
+          dragDisabled={dragDisabled}
         />
       );
 

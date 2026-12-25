@@ -6,6 +6,9 @@ export function mailroomStageAfterTransition(
   destination: MailroomColumnId,
   opts?: { dispatchHadPartialBalance?: boolean },
 ): MailroomColumnId {
+  if (destination === 'to_be_dispatched' && source === 'po') {
+    return 'to_be_dispatched';
+  }
   if (destination === 'packing') {
     return 'packing';
   }

@@ -39,8 +39,44 @@ export type CatalogMatchResult = {
   specConflict?: boolean;
 };
 
+/** Historical key form: non-ASCII letters were stripped (pre mailroom remediation). */
+export function normalizeKeyLegacyAscii(v: string): string {
+  return v
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Unicode-aware catalogue / alias key: NFKC fold, lowercase, keep letters and
+ * digits from any script; punctuation becomes spaces.
+ */
 export function normalizeKey(v: string): string {
-  return v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return v
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function lookupAliasMap(
+  map: Map<string, string>,
+  primaryKey: string,
+  raw: string,
+): { resourceId: string; matchedKey: string } | undefined {
+  if (primaryKey.length >= 2) {
+    const hit = map.get(primaryKey);
+    if (hit) return { resourceId: hit, matchedKey: primaryKey };
+  }
+  const legacyKey = normalizeKeyLegacyAscii(raw);
+  if (legacyKey.length >= 2 && legacyKey !== primaryKey) {
+    const legacyHit = map.get(legacyKey);
+    if (legacyHit) return { resourceId: legacyHit, matchedKey: legacyKey };
+  }
+  return undefined;
 }
 
 export type InboundAliasLookup = {
@@ -115,35 +151,45 @@ export function resolveAliasResourceId(
   const skuRaw = line.sku?.trim();
   const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
 
+  const skuRawText = skuRaw ?? '';
+
   if (customerId) {
-    if (skuKey && lookup.customerBySku.has(skuKey)) {
-      return {
-        resourceId: lookup.customerBySku.get(skuKey)!,
-        method: 'CUSTOMER_ALIAS',
-        aliasKey: `sku:${skuKey}`,
-      };
+    if (skuKey) {
+      const skuHit = lookupAliasMap(lookup.customerBySku, skuKey, skuRawText);
+      if (skuHit) {
+        return {
+          resourceId: skuHit.resourceId,
+          method: 'CUSTOMER_ALIAS',
+          aliasKey: `sku:${skuHit.matchedKey}`,
+        };
+      }
     }
-    if (descKey.length >= 2 && lookup.customerByDescription.has(descKey)) {
+    const descHit = lookupAliasMap(lookup.customerByDescription, descKey, line.description);
+    if (descHit) {
       return {
-        resourceId: lookup.customerByDescription.get(descKey)!,
+        resourceId: descHit.resourceId,
         method: 'CUSTOMER_ALIAS',
-        aliasKey: `desc:${descKey}`,
+        aliasKey: `desc:${descHit.matchedKey}`,
       };
     }
   }
 
-  if (skuKey && lookup.companyBySku.has(skuKey)) {
-    return {
-      resourceId: lookup.companyBySku.get(skuKey)!,
-      method: 'COMPANY_ALIAS',
-      aliasKey: `sku:${skuKey}`,
-    };
+  if (skuKey) {
+    const skuHit = lookupAliasMap(lookup.companyBySku, skuKey, skuRawText);
+    if (skuHit) {
+      return {
+        resourceId: skuHit.resourceId,
+        method: 'COMPANY_ALIAS',
+        aliasKey: `sku:${skuHit.matchedKey}`,
+      };
+    }
   }
-  if (descKey.length >= 2 && lookup.companyByDescription.has(descKey)) {
+  const descHit = lookupAliasMap(lookup.companyByDescription, descKey, line.description);
+  if (descHit) {
     return {
-      resourceId: lookup.companyByDescription.get(descKey)!,
+      resourceId: descHit.resourceId,
       method: 'COMPANY_ALIAS',
-      aliasKey: `desc:${descKey}`,
+      aliasKey: `desc:${descHit.matchedKey}`,
     };
   }
   return { resourceId: null, method: null, aliasKey: null };

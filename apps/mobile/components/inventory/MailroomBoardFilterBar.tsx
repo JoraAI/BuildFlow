@@ -145,6 +145,7 @@ export function MailroomBoardFilterBar({
   boardFlow,
   onBoardFlowChange,
   showLayoutToggle = true,
+  onOpenDispatchStock,
 }: {
   value: MailroomBoardFilterState;
   onChange: (next: MailroomBoardFilterState) => void;
@@ -155,6 +156,7 @@ export function MailroomBoardFilterBar({
   boardFlow?: MailroomBoardFlow;
   onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
   showLayoutToggle?: boolean;
+  onOpenDispatchStock?: () => void;
 }) {
   const { isPhone, isDesktop } = useViewport();
   const compactToolbar = !isDesktop;
@@ -332,6 +334,15 @@ export function MailroomBoardFilterBar({
 
         {advancedOpen ? (
           <View className="gap-2 pt-0.5">
+            {onOpenDispatchStock ? (
+              <Pressable
+                onPress={onOpenDispatchStock}
+                className="self-start px-3 py-2 rounded-xl border border-border bg-card"
+                accessibilityRole="button"
+              >
+                <Text className="text-xs font-semibold text-primary">Dispatch vs stock (30d)</Text>
+              </Pressable>
+            ) : null}
             <MultiSelect
               compact
               values={value.customers}

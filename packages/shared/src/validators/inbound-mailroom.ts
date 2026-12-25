@@ -154,3 +154,25 @@ export const mailroomBoardFilterSchema = z.object({
 });
 
 export type MailroomBoardFilterInput = z.infer<typeof mailroomBoardFilterSchema>;
+
+/** Optional cursor pagination for GET mailroom-board (default loads all pages server-side). */
+export const mailroomBoardPaginationSchema = z.object({
+  singlePage: z.coerce.boolean().optional(),
+  acceptedLimit: z.coerce.number().int().min(1).max(500).optional(),
+  incomingLimit: z.coerce.number().int().min(1).max(200).optional(),
+  acceptedCursor: z.string().max(80).optional(),
+  incomingCursor: z.string().max(80).optional(),
+});
+
+export const mailroomBoardQuerySchema = mailroomBoardFilterSchema.merge(mailroomBoardPaginationSchema);
+
+export type MailroomBoardPaginationInput = z.infer<typeof mailroomBoardPaginationSchema>;
+export type MailroomBoardQueryInput = z.infer<typeof mailroomBoardQuerySchema>;
+
+export const mailroomDispatchReconciliationQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+export type MailroomDispatchReconciliationQuery = z.infer<typeof mailroomDispatchReconciliationQuerySchema>;
