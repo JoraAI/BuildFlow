@@ -17,6 +17,7 @@ import {
   type InventoryBusinessProfile,
   type MyProfileUpdateInput,
   type ProfileContactOtpInput,
+  normalizeGstinValue,
 } from '@buildflow/shared';
 import {
   buildS3Key,
@@ -352,6 +353,9 @@ export async function updateCompanyProfile(companyId: string, data: CompanyUpdat
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 0/2.5/4.4): inventory-only fields.
   // Construction companies must ignore them (hidden fields) - never write them.
   let write: Record<string, unknown> = { ...data };
+  if (write.gstin !== undefined) {
+    write.gstin = normalizeGstinValue(write.gstin as string | null | undefined);
+  }
   // Shop type (vertical) is fixed at signup; business profile is derived and not owner-editable.
   delete write.inventoryProfile;
   if (

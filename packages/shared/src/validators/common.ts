@@ -50,6 +50,12 @@ export const gstinSchema = z
   .optional()
   .or(z.literal(''));
 
+/** DB/API GSTIN: null when omitted or blank (multiple companies may omit GSTIN). */
+export function normalizeGstinValue(gstin?: string | null): string | null {
+  const trimmed = gstin?.trim();
+  return trimmed ? trimmed.toUpperCase() : null;
+}
+
 /** Indian PAN: 10 chars, e.g. AABCR1234A. Empty is allowed. */
 export const panSchema = z
   .string()
