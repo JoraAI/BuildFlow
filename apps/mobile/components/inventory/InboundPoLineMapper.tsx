@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { InboundOrderLine } from '@/services/inbound-orders.queries';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useMaterials, useResource, type Resource } from '@/services/estimate.queries';
 import { useViewport } from '@/hooks/useViewport';
 import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { Badge } from '@/components/ui';
@@ -53,6 +53,24 @@ function lineBadges(line: InboundOrderLine): { label: string; color: 'warning' |
   return badges;
 }
 
+function formatMasterResourceLabel(r: Resource): string {
+  const sku = r.sku?.trim() || r.itemCode?.trim();
+  const bits = [r.name.trim()];
+  if (r.genericName?.trim() && r.genericName.trim() !== r.name.trim()) {
+    bits.push(r.genericName.trim());
+  }
+  if (sku) bits.push(`SKU ${sku}`);
+  return bits.filter(Boolean).join(' · ');
+}
+
+function poLineSkuHint(line: InboundOrderLine | undefined): string {
+  if (!line) return '';
+  const sku = line.sku?.trim();
+  if (sku) return sku;
+  const m = line.description.match(/\b(M\d{9})\b/i);
+  return m?.[1] ?? '';
+}
+
 function stubResource(id: string, name: string): Resource {
   return {
     id,
@@ -90,14 +108,17 @@ export function InboundPoLineMapper({
 
   useEffect(() => {
     const first = lines.findIndex((l) => l.keep !== false && !l.resourceId);
-    setActiveIdx(first >= 0 ? first : 0);
-  }, []);
+    setActiveIdx((prev) => {
+      if (prev >= 0 && prev < lines.length && lines[prev]?.keep !== false) return prev;
+      return first >= 0 ? first : 0;
+    });
+  }, [lines]);
 
   const materialsQ = useMaterials({
     type: 'MATERIAL',
     limit: 500,
     search: apiSearchQuery || undefined,
-    enabled: !isSearchReloading,
+    enabled: true,
   });
 
   const extrasById = useMemo(() => {
@@ -117,18 +138,46 @@ export function InboundPoLineMapper({
     return map;
   }, [lines]);
 
+  const activeLine = lines[activeIdx];
+  const activeResourceQ = useResource(activeLine?.resourceId ?? undefined);
+  const resolvedActiveResource = activeResourceQ.data ?? null;
+  const linkedResourceMissing =
+    !!activeLine?.resourceId &&
+    !activeResourceQ.isLoading &&
+    activeResourceQ.isFetched &&
+    resolvedActiveResource == null;
+
   const catalogRows = useMemo(() => {
-    const fetched: Resource[] = isSearchReloading ? [] : (materialsQ.data?.data ?? []);
+    const fetched: Resource[] = materialsQ.data?.data ?? [];
     const ids = new Set(fetched.map((r: Resource) => r.id));
     const merged = [...fetched];
+    if (resolvedActiveResource && !ids.has(resolvedActiveResource.id)) {
+      merged.push(resolvedActiveResource);
+      ids.add(resolvedActiveResource.id);
+    }
     for (const [id, stub] of extrasById) {
       if (!ids.has(id)) merged.push(stub);
     }
     merged.sort((a, b) => a.name.localeCompare(b.name));
+    const activeId = activeLine?.resourceId;
+    if (activeId) {
+      const pinIndex = merged.findIndex((r) => r.id === activeId);
+      if (pinIndex > 0) {
+        const [pinned] = merged.splice(pinIndex, 1);
+        merged.unshift(pinned);
+      }
+    }
     return merged;
-  }, [materialsQ.data?.data, extrasById, isSearchReloading]);
+  }, [materialsQ.data?.data, extrasById, resolvedActiveResource, activeLine?.resourceId]);
 
-  const activeLine = lines[activeIdx];
+  useEffect(() => {
+    const resource = activeResourceQ.data;
+    if (!resource || !activeLine?.resourceId || activeLine.resourceId !== resource.id) return;
+    if (activeLine.resourceName === resource.name) return;
+    setLines((prev) =>
+      prev.map((l, i) => (i === activeIdx ? { ...l, resourceName: resource.name } : l)),
+    );
+  }, [activeResourceQ.data, activeLine?.resourceId, activeLine?.resourceName, activeIdx, setLines]);
   const suggestedIds = useMemo(
     () => new Set((activeLine?.catalogCandidates ?? []).map((c) => c.id)),
     [activeLine],
@@ -157,11 +206,23 @@ export function InboundPoLineMapper({
   const selectLine = useCallback(
     (idx: number) => {
       setActiveIdx(idx);
+      const hint = poLineSkuHint(lines[idx]);
+      setCatalogSearch(hint);
       if (isPhone) setPhonePane('catalog');
-      setTimeout(() => scrollCatalogToTarget(lines[idx]), 50);
     },
-    [isPhone, lines, scrollCatalogToTarget],
+    [isPhone, lines],
   );
+
+  useEffect(() => {
+    const catalogVisible = split || phonePane === 'catalog';
+    if (!catalogVisible || catalogRows.length === 0) return;
+    const line = lines[activeIdx];
+    if (!line) return;
+    const frame = requestAnimationFrame(() => {
+      scrollCatalogToTarget(line);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [split, phonePane, activeIdx, catalogRows, lines, scrollCatalogToTarget]);
 
   const mapActiveToResource = useCallback(
     (r: Resource) => {
@@ -249,9 +310,12 @@ export function InboundPoLineMapper({
               {item.rate != null ? ` · ₹${item.rate}` : ''}
               {item.gstRate != null ? ` · GST ${item.gstRate}%` : ''}
             </Text>
-            {item.resourceName ? (
-              <Text className="text-xs text-primary mt-1" numberOfLines={1}>
-                → {item.resourceName}
+            {item.resourceId ? (
+              <Text className="text-xs text-primary mt-1" numberOfLines={2}>
+                →{' '}
+                {item.resourceId === resolvedActiveResource?.id
+                  ? formatMasterResourceLabel(resolvedActiveResource)
+                  : item.resourceName || 'Loading master…'}
               </Text>
             ) : item.keep !== false ? (
               <Text className="text-xs text-warning mt-1">No catalog item selected</Text>
@@ -300,16 +364,15 @@ export function InboundPoLineMapper({
           <View className="flex-1 min-w-0">
             <Text className={`text-sm ${isSelected ? 'font-bold text-primary' : 'text-text'}`} numberOfLines={2}>
               {isSuggested && !isSelected ? '★ ' : ''}
-              {item.name}
+              {formatMasterResourceLabel(item)}
             </Text>
             <Text className="text-[11px] text-muted mt-0.5">
-              {item.sku ? `SKU ${item.sku} · ` : ''}
               {item.unit} · ₹{item.rate}
             </Text>
           </View>
           {isSelected ? <Ionicons name="checkmark-circle" size={22} color="#2563eb" /> : null}
           {usedElsewhere && !isSelected ? (
-            <Text className="text-[10px] text-muted">mapped</Text>
+            <Text className="text-[10px] text-muted">Other line</Text>
           ) : null}
         </View>
       </Pressable>
@@ -331,6 +394,73 @@ export function InboundPoLineMapper({
         <Text className="text-[11px] text-muted mb-2" numberOfLines={2}>
           Mapping: {activeLine.description}
         </Text>
+      ) : null}
+      {activeLine?.resourceId ? (
+        <View
+          className={`rounded-lg px-3 py-2 mb-2 border ${
+            linkedResourceMissing
+              ? 'bg-warning/10 border-warning/40'
+              : 'bg-primary/10 border-primary/25'
+          }`}
+        >
+          <Text
+            className={`text-[10px] font-semibold uppercase ${
+              linkedResourceMissing ? 'text-warning' : 'text-primary'
+            }`}
+          >
+            Linked master item
+          </Text>
+          {activeResourceQ.isLoading && !resolvedActiveResource && !linkedResourceMissing ? (
+            <Text className="text-xs text-muted mt-1">Loading catalogue details…</Text>
+          ) : linkedResourceMissing ? (
+            <>
+              <Text className="text-sm font-semibold text-text mt-0.5" numberOfLines={2}>
+                {activeLine.resourceName?.trim() || 'Saved link is invalid'}
+              </Text>
+              <Text className="text-xs text-warning mt-1">
+                This catalogue item was not found (stale extract). Pick the correct item from the list
+                or suggested matches below.
+              </Text>
+              <Text className="text-[10px] text-muted mt-1" numberOfLines={2}>
+                PO line: {activeLine.description}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text className="text-sm font-semibold text-text mt-0.5" numberOfLines={3}>
+                {resolvedActiveResource
+                  ? formatMasterResourceLabel(resolvedActiveResource)
+                  : catalogRows.find((r) => r.id === activeLine.resourceId)?.name ?? 'Linked item'}
+              </Text>
+              <Text className="text-[10px] text-muted mt-1" numberOfLines={2}>
+                PO line: {activeLine.description}
+              </Text>
+            </>
+          )}
+        </View>
+      ) : null}
+      {editable && activeLine && activeLine.keep !== false && !activeLine.resourceId &&
+      (activeLine.catalogCandidates?.length ?? 0) > 0 ? (
+        <View className="mb-2">
+          <Text className="text-[10px] font-semibold text-muted mb-1">Suggested matches</Text>
+          <View className="flex-row flex-wrap gap-1">
+            {(activeLine.catalogCandidates ?? []).slice(0, 6).map((c) => (
+              <Pressable
+                key={c.id}
+                onPress={() => mapActiveToResource(stubResource(c.id, c.name))}
+                className="bg-accent/15 border border-accent/40 rounded-full px-2.5 py-1"
+              >
+                <Text className="text-[11px] text-text" numberOfLines={1}>
+                  {c.name}
+                  {c.score != null ? ` (${Math.round(c.score * 100)}%)` : ''}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {isSearchReloading ? (
+        <Text className="text-[10px] text-muted mb-1">Updating search…</Text>
       ) : null}
       <FlatList
         ref={catalogListRef}

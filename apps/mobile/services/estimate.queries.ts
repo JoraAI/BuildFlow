@@ -9,7 +9,7 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
-import { apiFetch, apiFetchList, type ApiListMeta } from '@/lib/api-client';
+import { apiFetch, apiFetchList, ApiError, type ApiListMeta } from '@/lib/api-client';
 import type { CreateResourceInput, UpdateResourceInput } from '@buildflow/shared';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
@@ -151,10 +151,32 @@ function patchMaterialsCaches(qc: QueryClient, patch: (prev: MaterialsListResult
 export function useResource(resourceId: string | undefined) {
   return useQuery({
     queryKey: ['resource', resourceId] as const,
-    queryFn: () => apiFetch<Resource>(`/resources/${resourceId}`),
+    queryFn: async () => {
+      try {
+        return await apiFetch<Resource>(`/resources/${resourceId}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
     enabled: !!resourceId,
     staleTime: 5 * 60 * 1000,
+    throwOnError: false,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 404) return false;
+      return failureCount < 2;
+    },
   });
+}
+
+/** Preflight before inbound PO confirm — stale extract ids must not reach PATCH/accept. */
+export async function fetchResourceOrNull(resourceId: string): Promise<Resource | null> {
+  try {
+    return await apiFetch<Resource>(`/resources/${resourceId}`);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
 export function useMaterials(opts?: {

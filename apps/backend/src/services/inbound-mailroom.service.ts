@@ -63,6 +63,24 @@ const MAILROOM_BOARD_MAX_ACCEPTED = 10_000;
 const MAILROOM_BOARD_MAX_INCOMING = 2_000;
 const MAILROOM_INCOMING_STATUSES = ['NEEDS_REVIEW', 'FAILED', 'EXTRACTING', 'RECEIVED'] as const;
 
+/** Lane repair on every GET dominated transition latency (serial ensureMailroom per row). */
+const MAILROOM_BOARD_REPAIR_COOLDOWN_MS = 90_000;
+const mailroomBoardRepairAt = new Map<string, number>();
+
+async function maybeRepairMailroomBoardOnLoad(companyId: string, projectId: string, force: boolean) {
+  if (!force) {
+    const last = mailroomBoardRepairAt.get(companyId) ?? 0;
+    if (Date.now() - last < MAILROOM_BOARD_REPAIR_COOLDOWN_MS) return;
+  }
+  const { repairInternalPoMailroomQueue } = await import('./internal-po-mailroom.service');
+  await Promise.all([
+    repairInternalPoMailroomQueue(companyId, projectId),
+    repairAcceptedCustomerPoMailroomLanes(companyId),
+    repairCheckoutMailroomLanes(companyId),
+  ]).catch(() => undefined);
+  mailroomBoardRepairAt.set(companyId, Date.now());
+}
+
 export function formatMailroomBoardCursor(receivedAt: Date, id: string): string {
   return `${receivedAt.toISOString()}|${id}`;
 }
@@ -905,12 +923,11 @@ export async function getMailroomBoard(
   query?: MailroomBoardQueryInput,
 ) {
   const projectId = await resolveProject(companyId, userId, role);
-  const { repairInternalPoMailroomQueue } = await import('./internal-po-mailroom.service');
-  await Promise.all([
-    repairInternalPoMailroomQueue(companyId, projectId),
-    repairAcceptedCustomerPoMailroomLanes(companyId),
-    repairCheckoutMailroomLanes(companyId),
-  ]).catch(() => undefined);
+  const skipRepair = query?.skipRepair === true;
+  const forceRepair = query?.repairBoard === true;
+  if (!skipRepair) {
+    await maybeRepairMailroomBoardOnLoad(companyId, projectId, forceRepair);
+  }
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
 

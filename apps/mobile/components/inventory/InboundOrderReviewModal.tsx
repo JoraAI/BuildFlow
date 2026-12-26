@@ -29,6 +29,20 @@ import {
   inboundErrorNotesForDisplay,
 } from '@/utils/inbound-po-labels';
 import { ApiError } from '@/lib/api-client';
+import { fetchResourceOrNull } from '@/services/estimate.queries';
+
+function staleCatalogConfirmMessage(): string {
+  return 'One or more lines link to catalogue items that are missing. Tap each line, pick the correct stock item (checkmark), then confirm again.';
+}
+
+async function findStaleMappedLine(lines: InboundOrderLine[]): Promise<InboundOrderLine | null> {
+  for (const line of lines) {
+    if (line.keep === false || !line.resourceId) continue;
+    const resource = await fetchResourceOrNull(line.resourceId);
+    if (!resource) return line;
+  }
+  return null;
+}
 
 function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutral' {
   if (status === 'NEEDS_REVIEW' || status === 'EXTRACTING' || status === 'RECEIVED') return 'warning';
@@ -123,6 +137,13 @@ export function InboundOrderReviewModal({
         setPendingConfirm(true);
         return;
       }
+      const staleLine = await findStaleMappedLine(kept);
+      if (staleLine) {
+        toast.error(
+          `"${staleLine.description}" links to a missing catalogue item. Tap the line and re-pick from stock.`,
+        );
+        return;
+      }
       const mailroomTransition = onMailroomWorkflowTransition != null;
       if (mailroomTransition) onMailroomWorkflowTransition('start', 'accept');
       let acceptOk = false;
@@ -141,19 +162,20 @@ export function InboundOrderReviewModal({
             lines: lineSnapshot,
           });
         }
-        try {
-          const accepted = await accept.mutateAsync(displayMessage.id);
-          acceptOk = true;
-          onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
-        } catch (e) {
-          const msg =
-            e instanceof ApiError
+        const accepted = await accept.mutateAsync(displayMessage.id);
+        acceptOk = true;
+        onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
+      } catch (e) {
+        const msg =
+          e instanceof ApiError
+            ? e.message === 'Resource not found' ||
+              /unknown catalog item/i.test(e.message)
+              ? staleCatalogConfirmMessage()
+              : e.message
+            : e instanceof Error
               ? e.message
-              : e instanceof Error
-                ? e.message
-                : 'Could not confirm sales order';
-          toast.error(msg);
-        }
+              : 'Could not confirm sales order';
+        toast.error(msg);
       } finally {
         if (mailroomTransition) onMailroomWorkflowTransition('end', 'accept', { succeeded: acceptOk });
       }

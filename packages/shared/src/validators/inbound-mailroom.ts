@@ -162,6 +162,10 @@ export const mailroomBoardPaginationSchema = z.object({
   incomingLimit: z.coerce.number().int().min(1).max(200).optional(),
   acceptedCursor: z.string().max(80).optional(),
   incomingCursor: z.string().max(80).optional(),
+  /** Skip lane repair (faster refetch after PATCH / optimistic UI). */
+  skipRepair: z.coerce.boolean().optional(),
+  /** Force lane repair even inside cooldown (manual heal). */
+  repairBoard: z.coerce.boolean().optional(),
 });
 
 export const mailroomBoardQuerySchema = mailroomBoardFilterSchema.merge(mailroomBoardPaginationSchema);

@@ -30,9 +30,15 @@ function invalidateMailroom(qc: ReturnType<typeof useQueryClient>) {
   invalidateTransactions(qc);
 }
 
-function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) {
+/** PO inbox + mailroom only — avoids refetching all transactions after accept/lane moves. */
+function invalidateInboundListAndMailroom(qc: ReturnType<typeof useQueryClient>) {
   void qc.invalidateQueries({ queryKey: KEY });
-  invalidateMailroom(qc);
+  void qc.invalidateQueries({ queryKey: MAILROOM_KEY });
+}
+
+function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) {
+  invalidateInboundListAndMailroom(qc);
+  invalidateTransactions(qc);
   void qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
 }
 
@@ -337,6 +343,7 @@ const MAILROOM_INCOMING_PAGE_SIZE = 50;
 function mailroomBoardQueryString(
   filters?: MailroomBoardFilters,
   cursors?: { acceptedCursor?: string; incomingCursor?: string },
+  opts?: { skipRepair?: boolean },
 ): string {
   const params = new URLSearchParams();
   if (filters?.q) params.set('q', filters.q);
@@ -359,8 +366,23 @@ function mailroomBoardQueryString(
   params.set('incomingLimit', String(MAILROOM_INCOMING_PAGE_SIZE));
   if (cursors?.acceptedCursor) params.set('acceptedCursor', cursors.acceptedCursor);
   if (cursors?.incomingCursor) params.set('incomingCursor', cursors.incomingCursor);
+  if (opts?.skipRepair) params.set('skipRepair', 'true');
   const qs = params.toString();
   return `/inventory/inbound-orders/mailroom-board?${qs}`;
+}
+
+/** Background board sync after lane moves (skipRepair + optimistic UI already applied). */
+export function prefetchMailroomBoardRefresh(
+  qc: ReturnType<typeof useQueryClient>,
+  filters?: MailroomBoardFilters,
+) {
+  return qc.fetchQuery({
+    queryKey: [...MAILROOM_KEY, filters ?? {}, 'single-page'],
+    queryFn: ({ signal }) =>
+      apiFetch<MailroomBoard>(mailroomBoardQueryString(filters, undefined, { skipRepair: true }), {
+        signal,
+      }),
+  });
 }
 
 export function useMailroomBoard(
@@ -584,9 +606,6 @@ export function usePatchMailroomLane() {
         (board: MailroomBoard | undefined) =>
           board ? applyMailroomLanePatchOptimistic(board, data) : board,
       );
-      window.setTimeout(() => {
-        void qc.invalidateQueries({ queryKey: MAILROOM_KEY });
-      }, 2000);
     },
     onError: () => {
       invalidateMailroom(qc);
@@ -729,7 +748,7 @@ export function useUploadInboundOrder() {
         body: JSON.stringify(input),
       }),
     onSuccess: () => {
-      invalidateInboundAndSalesOrders(qc);
+      invalidateInboundListAndMailroom(qc);
     },
   });
 }
@@ -743,7 +762,7 @@ export function usePatchInboundOrder(id: string) {
         body: JSON.stringify(body),
       }),
     onSuccess: () => {
-      invalidateInboundAndSalesOrders(qc);
+      invalidateInboundListAndMailroom(qc);
     },
   });
 }
@@ -769,7 +788,7 @@ export function useAcceptInboundOrder() {
       apiFetch<InboundOrderMessage>(`/inventory/inbound-orders/${id}/accept`, { method: 'POST' }),
     onSuccess: (accepted) => {
       mergeAcceptedInboundRow(qc, accepted);
-      invalidateInboundAndSalesOrders(qc);
+      invalidateInboundListAndMailroom(qc);
     },
   });
 }

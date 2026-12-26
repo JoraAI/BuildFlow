@@ -157,7 +157,9 @@ export async function createSalesOrder(
   let gstAmount = 0;
   const lines = input.lines.map((l) => {
     const r = byId.get(l.resourceId);
-    if (!r) throw ApiError.notFound('Resource not found');
+    if (!r) {
+      throw ApiError.badRequest('One or more lines use catalogue items that are not in your item master.');
+    }
     const rate = l.rate > 0 ? l.rate : effectiveRates.get(l.resourceId) ?? 0;
     const amount = round2(l.quantity * rate);
     const gstRate = l.gstRate ?? 18;

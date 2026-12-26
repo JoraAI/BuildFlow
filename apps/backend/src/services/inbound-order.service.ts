@@ -532,7 +532,9 @@ async function rebuildDraftSalesOrderInTx(
   let gstAmount = 0;
   const lineRows = kept.map((l: InboundOrderLine) => {
     const r = byId.get(l.resourceId!);
-    if (!r) throw ApiError.notFound('Resource not found');
+    if (!r) {
+      throw ApiError.badRequest(`Unknown catalog item for line "${l.description}"`);
+    }
     const rate = l.rate && l.rate > 0 ? l.rate : effectiveRates.get(l.resourceId!) ?? 0;
     const quantity = Number(l.quantity);
     const amount = roundInboundMoney(quantity * rate);

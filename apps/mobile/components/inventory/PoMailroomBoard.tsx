@@ -14,6 +14,7 @@ import {
   useMailroomBoard,
   usePatchMailroomLane,
   usePatchMailroomPartialReason,
+  prefetchMailroomBoardRefresh,
   type MailroomBoard,
   type MailroomPoCard,
   type MailroomBoardLine,
@@ -581,9 +582,9 @@ export function PoMailroomBoard() {
     [mailroomCompactStages, boardFilters.stage],
   );
 
-  const refetchMailroomBoard = useCallback(async () => {
-    await qc.refetchQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
-  }, [qc]);
+  const refreshMailroomBoardInBackground = useCallback(() => {
+    void prefetchMailroomBoardRefresh(qc, apiBoardFilters);
+  }, [qc, apiBoardFilters]);
 
   const openMailroomPoDetail = useCallback(
     (salesOrderId: string) => {
@@ -617,19 +618,19 @@ export function PoMailroomBoard() {
   }, []);
 
   const afterLaneMoveCompleted = useCallback(
-    async (
+    (
       srcColumn: MailroomColumnId,
       destColumn: MailroomColumnId,
       opts?: { dispatchHadPartialBalance?: boolean },
     ) => {
-      await refetchMailroomBoard();
       focusMobileStage(
         mailroomStageAfterTransition(srcColumn, destColumn, {
           dispatchHadPartialBalance: opts?.dispatchHadPartialBalance,
         }),
       );
+      refreshMailroomBoardInBackground();
     },
-    [refetchMailroomBoard, focusMobileStage],
+    [refreshMailroomBoardInBackground, focusMobileStage],
   );
 
   const beginMailroomScreenTransition = useCallback(() => {
@@ -640,21 +641,21 @@ export function PoMailroomBoard() {
   }, []);
 
   const endMailroomScreenTransition = useCallback(
-    async (opts?: { src?: MailroomColumnId; dest?: MailroomColumnId; dispatchHadPartialBalance?: boolean }) => {
+    (opts?: { src?: MailroomColumnId; dest?: MailroomColumnId; dispatchHadPartialBalance?: boolean }) => {
       try {
         if (opts?.src && opts?.dest) {
-          await afterLaneMoveCompleted(opts.src, opts.dest, {
+          afterLaneMoveCompleted(opts.src, opts.dest, {
             dispatchHadPartialBalance: opts.dispatchHadPartialBalance,
           });
         } else {
-          await refetchMailroomBoard();
+          refreshMailroomBoardInBackground();
         }
       } finally {
         workflowOperationLock.current = false;
         setWorkflowScreenBusy(false);
       }
     },
-    [afterLaneMoveCompleted, refetchMailroomBoard],
+    [afterLaneMoveCompleted, refreshMailroomBoardInBackground],
   );
 
   const handleInboundMailroomWorkflowTransition = useCallback(
@@ -720,7 +721,7 @@ export function PoMailroomBoard() {
             return;
           }
           if (moveResult === 'completed') {
-            await afterLaneMoveCompleted(srcCol.column, destCol.column);
+            afterLaneMoveCompleted(srcCol.column, destCol.column);
           }
         } catch {
           toast.error('Could not update mailroom stage');
@@ -898,7 +899,7 @@ export function PoMailroomBoard() {
           }
           mobilePendingDockTarget.current = null;
           if (result === 'failed') {
-            await refetchMailroomBoard();
+            refreshMailroomBoardInBackground();
           }
         } catch (error) {
           toast.error(errorMessageFromUnknown(error, 'Could not open dispatch'));
@@ -977,9 +978,9 @@ export function PoMailroomBoard() {
           [target]: transitionWorkflowDockState(current[target], dockVisual),
         }));
         if (result === 'completed') {
-          await afterLaneMoveCompleted(snapshot.sourceColumn, target);
+          afterLaneMoveCompleted(snapshot.sourceColumn, target);
         } else if (result === 'failed') {
-          await refetchMailroomBoard();
+          refreshMailroomBoardInBackground();
         }
       } catch (error) {
         if (!isMoveStale()) {
@@ -1008,7 +1009,7 @@ export function PoMailroomBoard() {
     poFlightScale,
     poFlightOpacity,
     afterLaneMoveCompleted,
-    refetchMailroomBoard,
+    refreshMailroomBoardInBackground,
   ]);
 
   const renderWorkflowDockStations = useCallback(() => {
@@ -1095,7 +1096,7 @@ export function PoMailroomBoard() {
         }
         pendingMailroomMoveSource.current = null;
         toast.success('Moved to Outstanding items');
-        await afterLaneMoveCompleted(src, 'partial_dispatched');
+        afterLaneMoveCompleted(src, 'partial_dispatched');
       } catch (e) {
         toast.error(errorMessageFromUnknown(e, 'Could not save reasons'));
         throw e;
@@ -1863,7 +1864,7 @@ export function PoMailroomBoard() {
           }
           dismissMailroomConfirmation();
           try {
-            await afterLaneMoveCompleted(src, 'dispatched', {
+            afterLaneMoveCompleted(src, 'dispatched', {
               dispatchHadPartialBalance: result?.dispatchHadPartialBalance,
             });
             if (result?.dispatchHadPartialBalance) {
@@ -1948,7 +1949,7 @@ export function PoMailroomBoard() {
                     try {
                       await deleteInbound.mutateAsync(inboundId);
                       toast.success('Customer PO deleted');
-                      await refetchMailroomBoard();
+                      refreshMailroomBoardInBackground();
                     } catch (e) {
                       toast.error(errorMessageFromUnknown(e, 'Could not delete customer PO'));
                     } finally {
