@@ -31,7 +31,7 @@ import { resolveBuyCost } from '@buildflow/shared';
 import { useResources, type Resource } from '@/services/estimate.queries';
 import {
   LineEditor,
-  ModalLineAddFab,
+  LineAddRowButton,
   emptyDraftLine,
   type InvoiceDraftLine,
 } from '@/components/inventory/TransactionModals';
@@ -236,6 +236,11 @@ function MiscLineEditor({
           ) : null}
         </View>
       ))}
+      <LineAddRowButton
+        onPress={() => setLines((prev) => [...prev, emptyMiscLine(defaultGst)])}
+        label="Add line"
+        accessibilityLabel="Add misc line"
+      />
     </View>
   );
 }
@@ -426,14 +431,6 @@ function NewBillModal({
       ? materialTotals
       : miscTotals;
 
-  const addLineFromFab = () => {
-    if (category === 'MATERIAL') {
-      setMaterialLines((prev) => [...prev, emptyDraftLine()]);
-    } else {
-      setMiscLines((prev) => [...prev, emptyMiscLine(defaultGst)]);
-    }
-  };
-
   return (
     <Modal
       visible={open}
@@ -457,12 +454,7 @@ function NewBillModal({
               <Text className="text-muted text-xl">×</Text>
             </Pressable>
           </View>
-          <View className="flex-1 min-h-0 relative">
-          <ScrollView
-            className="flex-1 p-5"
-            keyboardShouldPersistTaps="handled"
-            contentContainerClassName="pb-24"
-          >
+          <ScrollView className="flex-1 min-h-0 p-5" keyboardShouldPersistTaps="handled">
             <Select
               label="Vendor (optional - from Parties)"
               value={vendorId || undefined}
@@ -510,7 +502,7 @@ function NewBillModal({
               <LineEditor
                 lines={materialLines}
                 setLines={setMaterialLines}
-                addLinePlacement="none"
+                addLinePlacement="footer"
                 rateLabel="Buy ₹"
                 rateOverrides={buyRateOverrides}
                 priceHint="Add catalog items — HSN/SAC and GST come from the item master. Buy ₹ defaults to cost; edit to match the supplier invoice."
@@ -548,12 +540,6 @@ function NewBillModal({
             <Button label="Create bill" onPress={submit} loading={saving} fullWidth />
             {isPhone ? <View className="h-6" /> : null}
           </ScrollView>
-          <ModalLineAddFab
-            onPress={addLineFromFab}
-            accessibilityLabel={category === 'MATERIAL' ? 'Add item line' : 'Add misc line'}
-            bottom={16}
-          />
-          </View>
         </Pressable>
       </Pressable>
     </Modal>
