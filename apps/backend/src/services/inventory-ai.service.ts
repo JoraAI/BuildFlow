@@ -62,6 +62,13 @@ async function resolveProject(companyId: string, userId: string, role: string) {
 
 /* ── 7.1 Document OCR → draft bill ─────────────────────────────────── */
 
+/** Inventory AP bills — no construction labour/equipment/subcontract categories. */
+function inventoryVendorBillCategory(raw: unknown): 'MATERIAL' | 'OTHER' {
+  const c = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+  if (c === 'OTHER') return 'OTHER';
+  return 'MATERIAL';
+}
+
 function buildInvoiceExtractPrompt(text: string): string {
   const truncated = text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) + '\n…[truncated]' : text;
   return (
@@ -71,7 +78,7 @@ function buildInvoiceExtractPrompt(text: string): string {
     '  "vendorName": string, "vendorGstin": string|null, "billNumber": string|null,\n' +
     '  "billDate": "YYYY-MM-DD"|null, "dueDate": "YYYY-MM-DD"|null,\n' +
     '  "subtotal": number, "gstAmount": number, "tdsAmount": number, "total": number,\n' +
-    '  "category": "MATERIAL"|"LABOUR"|"EQUIPMENT"|"SUBCONTRACTOR"|"OTHER",\n' +
+    '  "category": "MATERIAL"|"OTHER" (inventory supplier bill — always MATERIAL unless clearly non-stock charges),\n' +
     '  "poNumberHint": string|null, "grnNumberHint": string|null,\n' +
     '  "confidence": number(0-1), "notes": string|null,\n' +
     '  "lines": [{"description": string, "hsn": string|null, "unit": string|null, ' +
@@ -144,7 +151,7 @@ export async function extractInvoiceDraft(
     const rawLines = Array.isArray(parsed.lines) ? (parsed.lines as Array<Record<string, unknown>>) : [];
 
     const resources = await prisma.resource.findMany({
-      where: { companyId, isDeleted: false },
+      where: { companyId, isDeleted: false, type: 'MATERIAL' },
       select: { id: true, name: true },
     });
 
@@ -201,7 +208,7 @@ export async function extractInvoiceDraft(
       gstAmount,
       tdsAmount,
       total: round2(num(parsed.total) || netTotal(subtotal, gstAmount, tdsAmount)),
-      category: (parsed.category as InventoryBillDraft['category']) ?? 'MATERIAL',
+      category: inventoryVendorBillCategory(parsed.category),
       poNumberHint: poHint,
       grnNumberHint: grnHint,
       confidence: num(parsed.confidence),
