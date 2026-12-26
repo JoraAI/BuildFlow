@@ -26,15 +26,14 @@ import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS } from '@/constants/inventory-accounting';
-import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { useCompany } from '@/services/settings.queries';
 import { resolveBuyCost } from '@buildflow/shared';
+import { useResources, type Resource } from '@/services/estimate.queries';
 import {
   LineEditor,
   emptyDraftLine,
   type InvoiceDraftLine,
 } from '@/components/inventory/TransactionModals';
-import type { Resource } from '@/services/estimate.queries';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -255,7 +254,29 @@ function NewBillModal({
   const hasGstin = Boolean(company?.gstin?.trim());
   const defaultGst = hasGstin ? '18' : '0';
   const { data: vendors } = useVendors();
-  const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
+  const { data: resourceData } = useResources();
+  const resources: Resource[] = useMemo(
+    () => (Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? [])),
+    [resourceData],
+  );
+  const resourceById = useMemo(() => new Map(resources.map((r) => [r.id, r])), [resources]);
+  const buyRateOverrides = useMemo(() => {
+    const next: Record<string, number> = {};
+    for (const r of resources) {
+      const unit = r.unit || 'nos';
+      const baseCost = Number(r.costPrice ?? 0);
+      const wac = Number(r.avgCost ?? 0);
+      const buy = resolveBuyCost({
+        resource: {
+          unit,
+          costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
+        },
+        unitName: unit,
+      });
+      if (buy > 0) next[r.id] = buy;
+    }
+    return next;
+  }, [resources]);
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [billNumber, setBillNumber] = useState('');
@@ -265,7 +286,6 @@ function NewBillModal({
   const [materialLines, setMaterialLines] = useState<InvoiceDraftLine[]>([emptyDraftLine()]);
   const [miscLines, setMiscLines] = useState<MiscDraftLine[]>([emptyMiscLine(defaultGst)]);
   const [notes, setNotes] = useState('');
-  const [rateOverrides, setRateOverrides] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -280,26 +300,8 @@ function NewBillModal({
     setMaterialLines([emptyDraftLine()]);
     setMiscLines([emptyMiscLine(defaultGst)]);
     setNotes('');
-    setRateOverrides({});
     setError('');
   }, [open, defaultGst]);
-
-  const onResourcePicked = (resource: Resource) => {
-    rememberResource(resource);
-    const unit = resource.unit || 'nos';
-    const baseCost = Number(resource.costPrice ?? 0);
-    const wac = Number(resource.avgCost ?? 0);
-    const buy = resolveBuyCost({
-      resource: {
-        unit,
-        costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
-      },
-      unitName: unit,
-    });
-    if (buy > 0) {
-      setRateOverrides((prev) => ({ ...prev, [resource.id]: buy }));
-    }
-  };
 
   const materialTotals = useMemo(() => {
     const good = materialLines.filter(
@@ -333,7 +335,7 @@ function NewBillModal({
     return materialLines
       .filter((l) => l.resourceId && Number(l.quantity) > 0)
       .map((l) => {
-        const resource = pickCache.get(l.resourceId!);
+        const resource = resourceById.get(l.resourceId!);
         const qty = Number(l.quantity) || 0;
         const rate = Number(l.rate) || 0;
         const amount = round2(qty * rate);
@@ -495,9 +497,7 @@ function NewBillModal({
               <LineEditor
                 lines={materialLines}
                 setLines={setMaterialLines}
-                rateOverrides={rateOverrides}
-                pickCache={pickCache}
-                onResourcePicked={onResourcePicked}
+                rateOverrides={buyRateOverrides}
                 priceHint="Pick items from your catalog. Rates default to buy cost; edit to match the supplier invoice."
               />
             ) : (
