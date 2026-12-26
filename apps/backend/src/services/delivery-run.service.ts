@@ -233,13 +233,13 @@ export type OpenShipmentRow = Awaited<ReturnType<typeof listOpenShipments>>[numb
 /** Remaining qty for mailroom board rows — scoped to specific sales orders (accepted PO page). */
 export async function listOpenShipmentsForBoard(
   companyId: string,
-  projectId: string,
+  _projectId: string,
   salesOrderIds: string[],
 ): Promise<OpenShipmentRow[]> {
   if (salesOrderIds.length === 0) return [];
   const uniqueSoIds = [...new Set(salesOrderIds)];
   const orders = await prisma.salesOrder.findMany({
-    where: { companyId, projectId, id: { in: uniqueSoIds }, status: 'CONFIRMED' },
+    where: { companyId, id: { in: uniqueSoIds }, status: 'CONFIRMED' },
     include: { lines: true },
   });
   const lineIds = orders.flatMap((so) => so.lines.map((l) => l.id));

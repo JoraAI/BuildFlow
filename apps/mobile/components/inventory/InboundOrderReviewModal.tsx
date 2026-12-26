@@ -53,6 +53,7 @@ export type InboundOrderReviewModalProps = {
   onMailroomWorkflowTransition?: (
     phase: 'start' | 'end',
     context: InboundMailroomWorkflowTransition,
+    opts?: { succeeded?: boolean },
   ) => void;
 };
 
@@ -124,6 +125,7 @@ export function InboundOrderReviewModal({
       }
       const mailroomTransition = onMailroomWorkflowTransition != null;
       if (mailroomTransition) onMailroomWorkflowTransition('start', 'accept');
+      let acceptOk = false;
       try {
         if (editable) {
           await patch.mutateAsync({
@@ -141,6 +143,7 @@ export function InboundOrderReviewModal({
         }
         try {
           const accepted = await accept.mutateAsync(displayMessage.id);
+          acceptOk = true;
           onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
         } catch (e) {
           const msg =
@@ -152,7 +155,7 @@ export function InboundOrderReviewModal({
           toast.error(msg);
         }
       } finally {
-        if (mailroomTransition) onMailroomWorkflowTransition('end', 'accept');
+        if (mailroomTransition) onMailroomWorkflowTransition('end', 'accept', { succeeded: acceptOk });
       }
     });
   };

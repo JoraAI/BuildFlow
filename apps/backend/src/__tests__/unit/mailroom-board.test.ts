@@ -8,6 +8,7 @@ import {
 import {
   buildDispatchInvoiceMatchRows,
   buildMailroomBoardCardsForLaneForTest,
+  buildAllMailroomBoardColumnsForTest,
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
   mergeInvoiceExtractLines,
@@ -20,6 +21,7 @@ import {
   parseMailroomBoardCursor,
 } from '../../services/inbound-mailroom.service';
 import { ApiError } from '../../utils/errors';
+import { assertMailroomLaneTransition } from '../../services/mailroom-partial-hold.service';
 
 /**
  * Mailroom board aggregation is integration-heavy; SLA bucketing is covered here
@@ -340,6 +342,87 @@ describe('mailroom board SLA buckets', () => {
     expect(() =>
       projectedOutstandingLineIds([{ id: 'x', quantity: 10, deliveredQty: 8 }], new Map([['x', 5]])),
     ).toThrow(/outstanding PO quantity/i);
+  });
+
+  it('allows OPEN → PACKAGING and rejects OPEN → PARTIAL_DISPATCHED lane patch', () => {
+    expect(() => assertMailroomLaneTransition('OPEN', 'PACKAGING')).not.toThrow();
+    expect(() => assertMailroomLaneTransition('PACKAGING', 'DISPATCHED')).not.toThrow();
+    expect(() => assertMailroomLaneTransition('OPEN', 'PARTIAL_DISPATCHED')).toThrow(/Cannot move/i);
+  });
+
+  it('lists OPEN-lane lines on To be dispatched when open-shipment row is missing (WhatsApp)', () => {
+    const inboundRow = {
+      id: 'in-1',
+      channel: 'WHATSAPP',
+      receivedAt: new Date('2026-12-26T10:00:00Z'),
+      extractJson: { externalPoNumber: 'WA-99' },
+      salesOrder: {
+        id: 'so-1',
+        soNumber: 'SO-WA-1',
+        customerName: 'WA Customer',
+        status: 'CONFIRMED',
+        expectedDelivery: null,
+        lines: [
+          {
+            id: 'line-1',
+            itemName: 'Cement bag',
+            quantity: 10,
+            deliveredQty: 0,
+            unit: 'BAG',
+            rate: 400,
+            mailroomLane: 'OPEN',
+            promisedShipBy: null,
+          },
+        ],
+      },
+    };
+    const cols = buildAllMailroomBoardColumnsForTest(
+      [inboundRow as never],
+      new Map(),
+      '2026-12-26',
+      3,
+      new Map(),
+    );
+    expect(cols.openPos).toHaveLength(1);
+    expect(cols.openPos[0]!.salesOrderId).toBe('so-1');
+    expect(cols.openPos[0]!.lines[0]!.remainingQty).toBe(10);
+  });
+
+  it('lists OPEN-lane email POs on To be dispatched when open-shipment row is missing', () => {
+    const inboundRow = {
+      id: 'in-2',
+      channel: 'EMAIL',
+      receivedAt: new Date('2026-12-26T11:00:00Z'),
+      extractJson: { externalPoNumber: 'EM-1' },
+      salesOrder: {
+        id: 'so-em',
+        soNumber: 'SO-EM-1',
+        customerName: 'Email Customer',
+        status: 'CONFIRMED',
+        expectedDelivery: null,
+        lines: [
+          {
+            id: 'line-em',
+            itemName: 'Pipe',
+            quantity: 4,
+            deliveredQty: 0,
+            unit: 'NOS',
+            rate: 90,
+            mailroomLane: 'OPEN',
+            promisedShipBy: null,
+          },
+        ],
+      },
+    };
+    const cols = buildAllMailroomBoardColumnsForTest(
+      [inboundRow as never],
+      new Map(),
+      '2026-12-26',
+      3,
+      new Map(),
+    );
+    expect(cols.openPos).toHaveLength(1);
+    expect(cols.openPos[0]!.channel).toBe('EMAIL');
   });
 
   it('splits partial vs fully dispatched board columns', () => {

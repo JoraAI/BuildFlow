@@ -328,7 +328,11 @@ function IncomingColumn({
                             />
                           ) : null}
                           <View className="flex-1 min-w-0">
-                            <PoMailroomIncomingCard row={row} onOpenReview={() => onOpenReview(row.id)} />
+                            <PoMailroomIncomingCard
+                              row={row}
+                              showConfirmButton={gripOnly}
+                              onOpenReview={() => onOpenReview(row.id)}
+                            />
                           </View>
                         </View>
                       </div>,

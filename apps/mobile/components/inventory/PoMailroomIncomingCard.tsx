@@ -77,7 +77,7 @@ export function PoMailroomIncomingCard({ row, onOpenReview, dragHandleProps, sho
       </View>
       {showConfirmButton ? (
         <View className="px-3 pb-3 border-t border-border/60 pt-2">
-          <Button label="Confirm for Open POs" size="sm" variant="accent" onPress={onOpenReview} />
+          <Button label="Confirm for dispatch" size="sm" variant="accent" onPress={onOpenReview} />
         </View>
       ) : null}
     </View>

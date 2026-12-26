@@ -1256,8 +1256,8 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
 
   if (!txResult.linkedAlreadyConfirmed) {
     await ensureSalesOrderDefaultShipBy(companyId, txResult.salesOrderId, txResult.receivedAt);
-    await ensureMailroomLinesOnAccept(companyId, txResult.salesOrderId, txResult.receivedAt);
   }
+  await ensureMailroomLinesOnAccept(companyId, txResult.salesOrderId, txResult.receivedAt);
   if (isInternalPoInboxChannel(txResult.accepted.channel)) {
     await ensureMailroomDraftInvoiceForSalesOrder(companyId, txResult.salesOrderId);
   }

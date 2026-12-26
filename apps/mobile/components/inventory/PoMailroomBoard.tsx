@@ -658,14 +658,20 @@ export function PoMailroomBoard() {
   );
 
   const handleInboundMailroomWorkflowTransition = useCallback(
-    (phase: 'start' | 'end', context: 'accept' | 'reject') => {
+    (
+      phase: 'start' | 'end',
+      context: 'accept' | 'reject',
+      opts?: { succeeded?: boolean },
+    ) => {
       if (phase === 'start') {
         setReviewInboundId(null);
         beginMailroomScreenTransition();
         return;
       }
       void endMailroomScreenTransition(
-        context === 'accept' ? { src: 'po', dest: 'to_be_dispatched' } : undefined,
+        context === 'accept' && opts?.succeeded !== false
+          ? { src: 'po', dest: 'to_be_dispatched' }
+          : undefined,
       );
     },
     [beginMailroomScreenTransition, endMailroomScreenTransition],
@@ -1230,6 +1236,7 @@ export function PoMailroomBoard() {
               <PoMailroomIncomingCard
                 key={row.id}
                 row={row}
+                showConfirmButton={mailroomCompactStages}
                 onOpenReview={() => openIncomingReview(row.id)}
                 onMobileDragStart={(x, y) => {
                   if (workflowOperationLock.current) return;

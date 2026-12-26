@@ -24,6 +24,19 @@ SO notes include marker `CHECKOUT_MAILROOM` (see `@buildflow/shared`).
 
 `getMailroomBoard` merges CONFIRMED checkout SOs into the same columns as accepted inbound POs. Cards use `channel: 'CHECKOUT'`, `inboundId: null`.
 
+On each board load, idempotent repair runs for **quote/manual** (`repairInternalPoMailroomQueue`), **WhatsApp/email/upload** accepts (`repairAcceptedCustomerPoMailroomLanes`), and **checkout** queue SOs (`repairCheckoutMailroomLanes`). Remaining qty on cards falls back to ordered − delivered when open-shipment rows are missing (multi-project / scoping safe).
+
+**Stage transitions** (all channels after accept or checkout confirm):
+
+| UI stage | DB `mailroom_lane` | Next UI stages |
+|----------|-------------------|----------------|
+| PO (incoming) | — | *To be dispatched* via inbox **accept** (drag opens review) |
+| To be dispatched | `OPEN` | Packing (`PATCH` lane) |
+| Packing | `PACKAGING` | Dispatched / Partial dispatched (dispatch modals) |
+| Partial dispatched | `PARTIAL_DISPATCHED` | Packing, Dispatched |
+
+Shared rules: `packages/shared/src/mailroom/transitions.ts`; API enforces via `assertMailroomLaneTransition`.
+
 Lane moves, packing price checks, partial dispatch, and vehicle dispatch reuse existing mailroom services (`patchMailroomLane`, `directVehicleDispatch`, `confirmMailroomDispatch`).
 
 ## Dispatch → billing

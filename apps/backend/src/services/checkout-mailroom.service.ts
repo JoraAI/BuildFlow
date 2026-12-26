@@ -11,6 +11,7 @@ import { nextSequentialNumberTx } from '../lib/id-generator';
 import { createDraftInvoiceForCheckoutMailroom } from './invoice.service';
 import type { IssueStockInput } from '@buildflow/shared';
 import { CHECKOUT_MAILROOM_NOTES_MARKER } from '@buildflow/shared';
+import { ensureMailroomLinesOnAccept } from './inbound-mailroom.service';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -77,7 +78,7 @@ export async function confirmCheckoutMailroomSale(
     rawLines.filter((l) => l.unitPrice == null).map((l) => l.resourceId),
   );
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     let subtotal = 0;
     let gstAmount = 0;
     const soLines = rawLines.map((l) => {
@@ -151,4 +152,6 @@ export async function confirmCheckoutMailroomSale(
 
     return { salesOrderId: so.id, soNumber: so.soNumber, draftInvoiceId };
   });
+  await ensureMailroomLinesOnAccept(companyId, result.salesOrderId, new Date());
+  return result;
 }

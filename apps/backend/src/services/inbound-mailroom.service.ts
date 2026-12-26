@@ -156,6 +156,46 @@ export async function ensureMailroomLinesOnAccept(
   });
 }
 
+/** Heal ACCEPTED WhatsApp/email/upload POs so board qty and lanes stay consistent (idempotent). */
+export async function repairAcceptedCustomerPoMailroomLanes(
+  companyId: string,
+  limit = 50,
+): Promise<void> {
+  const rows = await prisma.inboundOrderMessage.findMany({
+    where: {
+      companyId,
+      status: 'ACCEPTED',
+      channel: { in: ['WHATSAPP', 'EMAIL', 'UPLOAD'] },
+      salesOrderId: { not: null },
+      salesOrder: { status: { in: ['CONFIRMED', 'DELIVERED'] } },
+    },
+    take: limit,
+    orderBy: { receivedAt: 'desc' },
+    select: { salesOrderId: true, receivedAt: true },
+  });
+  for (const row of rows) {
+    if (!row.salesOrderId) continue;
+    await ensureMailroomLinesOnAccept(companyId, row.salesOrderId, row.receivedAt);
+  }
+}
+
+/** Checkout mailroom queue SOs are not inbound rows — stamp mailroom open time for the board. */
+export async function repairCheckoutMailroomLanes(companyId: string, limit = 50): Promise<void> {
+  const orders = await prisma.salesOrder.findMany({
+    where: {
+      companyId,
+      status: { in: ['CONFIRMED', 'DELIVERED'] },
+      notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER },
+    },
+    take: limit,
+    orderBy: { createdAt: 'desc' },
+    select: { id: true, orderDate: true, createdAt: true },
+  });
+  for (const so of orders) {
+    await ensureMailroomLinesOnAccept(companyId, so.id, so.orderDate ?? so.createdAt);
+  }
+}
+
 /** Compare PO and catalogue unit rates without allowing NaN/Infinity to pass. */
 export function isMailroomPoPriceAligned(
   poRate: number,
@@ -410,7 +450,7 @@ type CheckoutSoForBoard = NonNullable<InboundWithSo['salesOrder']> & {
 
 async function loadCheckoutMailroomSalesOrders(
   companyId: string,
-  projectId: string,
+  _projectId: string,
 ): Promise<CheckoutSoForBoard[]> {
   const linked = await prisma.inboundOrderMessage.findMany({
     where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
@@ -421,7 +461,6 @@ async function loadCheckoutMailroomSalesOrders(
   const orders = await prisma.salesOrder.findMany({
     where: {
       companyId,
-      projectId,
       status: { in: ['CONFIRMED', 'DELIVERED'] },
       notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER },
     },
@@ -452,7 +491,12 @@ function appendMailroomCardsForSalesOrder(
 
   for (const sol of so.lines) {
     const open = openByLineId.get(sol.id);
-    const remainingQty = open?.remainingQty ?? 0;
+    const orderedQty = Number(sol.quantity);
+    const deliveredQtyLine = Number(sol.deliveredQty);
+    const reservedQty = open?.reservedQty ?? 0;
+    const remainingQty =
+      open?.remainingQty ??
+      Math.max(0, orderedQty - deliveredQtyLine - reservedQty);
     const hasActivePartialHold = holdByLineId.has(sol.id);
     const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
     const boardLine: BoardLine = {
@@ -862,7 +906,11 @@ export async function getMailroomBoard(
 ) {
   const projectId = await resolveProject(companyId, userId, role);
   const { repairInternalPoMailroomQueue } = await import('./internal-po-mailroom.service');
-  await repairInternalPoMailroomQueue(companyId, projectId).catch(() => undefined);
+  await Promise.all([
+    repairInternalPoMailroomQueue(companyId, projectId),
+    repairAcceptedCustomerPoMailroomLanes(companyId),
+    repairCheckoutMailroomLanes(companyId),
+  ]).catch(() => undefined);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
 
@@ -1895,7 +1943,12 @@ export async function getMailroomPoDetail(
   const today = todayDateOnly();
   const lines = inbound.salesOrder.lines.map((sol) => {
     const open = openByLineId.get(sol.id);
-    const remainingQty = open?.remainingQty ?? 0;
+    const orderedQty = Number(sol.quantity);
+    const deliveredQtyLine = Number(sol.deliveredQty);
+    const reservedQty = open?.reservedQty ?? 0;
+    const remainingQty =
+      open?.remainingQty ??
+      Math.max(0, orderedQty - deliveredQtyLine - reservedQty);
     const hold = activeHoldByLine.get(sol.id);
     return {
       salesOrderLineId: sol.id,
