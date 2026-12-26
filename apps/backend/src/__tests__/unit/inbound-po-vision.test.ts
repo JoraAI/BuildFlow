@@ -9,7 +9,6 @@ import {
 import { looksLikePdfBinaryText } from '../../services/pdf-inbound.util';
 import {
   buildCatalogMatchIndex,
-  fuzzyCandidateIndices,
   matchLineToCatalogTopK,
   rankCatalogCandidates,
   rankCatalogCandidatesBruteForce,
@@ -199,12 +198,10 @@ describe('catalog match index', () => {
     expect(a.matchMethod).toBe(b.matchMethod);
   });
 
-  it('token bucket diagnostic can be large; ranking still uses full catalogue', () => {
+  it('indexed ranking uses full catalogue on high-token-overlap lines', () => {
     const catalog = syntheticCatalog(1000);
     const index = buildCatalogMatchIndex(catalog);
     const line = { description: 'Fixture item 50 pipe', sku: null };
-    const picked = fuzzyCandidateIndices(line, index);
-    expect(picked).not.toBeNull();
     const brute = rankCatalogCandidatesBruteForce(line, catalog, 8);
     const ranked = rankCatalogCandidates(line, catalog, 8, index);
     expect(ranked.map((c) => c.id)).toEqual(brute.map((c) => c.id));

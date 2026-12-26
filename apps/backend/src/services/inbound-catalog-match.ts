@@ -1,9 +1,7 @@
 /**
  * Catalog matching for inbound PO lines (exported for unit tests).
  *
- * Fuzzy top-K ranking always scores the full in-batch catalogue (≤~10k rows) for
- * correctness. Token buckets in the index are used only for diagnostics, not to
- * cap candidate sets.
+ * Fuzzy top-K ranking scans the full in-batch catalogue once per line (≤~10k rows).
  */
 import type { Prisma } from '@prisma/client';
 import { productSpecsConflict, type ProductSpecSnapshot } from './product-spec-parse';
@@ -49,33 +47,29 @@ export type CatalogMatchOptions = {
   suggestions?: 'always' | 'when_needed';
 };
 
-const MIN_TOKEN_LEN = 3;
 const SCORE_FLOOR = 0.55;
 
 export type CatalogMatchIndex = {
   resources: CatalogRow[];
   codeToId: Map<string, string>;
   nameToId: Map<string, string>;
-  tokenToIndices: Map<string, Set<number>>;
   idToRow: Map<string, CatalogRow>;
-  /** Normalized catalogue fields — built once per batch for scoreMatch. */
+  /** Normalized catalogue fields — built once per batch for scoring. */
   normName: string[];
   normCodes: string[][];
 };
 
-function catalogTokensFromKey(key: string): string[] {
-  if (!key) return [];
-  return key.split(/\s+/).filter((t) => t.length >= MIN_TOKEN_LEN);
-}
+export type NormalizedPoLine = {
+  descKey: string;
+  skuKey: string;
+};
 
-function indexCatalogTokens(tokenToIndices: Map<string, Set<number>>, token: string, index: number) {
-  if (token.length < MIN_TOKEN_LEN) return;
-  let set = tokenToIndices.get(token);
-  if (!set) {
-    set = new Set();
-    tokenToIndices.set(token, set);
-  }
-  set.add(index);
+/** Normalize PO description and SKU once per line (Unicode-aware). */
+export function normalizeLineForScoring(line: { description: string; sku?: string | null }): NormalizedPoLine {
+  return {
+    descKey: normalizeKey(line.description),
+    skuKey: normalizeKey(line.sku ?? ''),
+  };
 }
 
 function normalizedCodesForRow(r: CatalogRow): string[] {
@@ -87,12 +81,11 @@ function normalizedCodesForRow(r: CatalogRow): string[] {
 export function buildCatalogMatchIndex(resources: CatalogRow[]): CatalogMatchIndex {
   const codeToId = new Map<string, string>();
   const nameToId = new Map<string, string>();
-  const tokenToIndices = new Map<string, Set<number>>();
   const idToRow = new Map<string, CatalogRow>();
   const normName: string[] = [];
   const normCodes: string[][] = [];
 
-  resources.forEach((r, i) => {
+  resources.forEach((r) => {
     idToRow.set(r.id, r);
     const nameKey = normalizeKey(r.name);
     normName.push(nameKey);
@@ -102,40 +95,14 @@ export function buildCatalogMatchIndex(resources: CatalogRow[]): CatalogMatchInd
     if (nameKey.length >= 2 && !nameToId.has(nameKey)) {
       nameToId.set(nameKey, r.id);
     }
-    for (const t of catalogTokensFromKey(nameKey)) {
-      indexCatalogTokens(tokenToIndices, t, i);
-    }
     for (const codeKey of codes) {
       if (codeKey.length >= 2 && !codeToId.has(codeKey)) {
         codeToId.set(codeKey, r.id);
       }
-      for (const t of catalogTokensFromKey(codeKey)) {
-        indexCatalogTokens(tokenToIndices, t, i);
-      }
     }
   });
 
-  return { resources, codeToId, nameToId, tokenToIndices, idToRow, normName, normCodes };
-}
-
-/**
- * Union of catalogue row indices sharing description/SKU tokens (diagnostic only).
- * Not used to cap fuzzy ranking — see rankCatalogCandidates.
- */
-export function fuzzyCandidateIndices(
-  line: { description: string; sku?: string | null },
-  index: CatalogMatchIndex,
-): number[] | null {
-  const indices = new Set<number>();
-  const descKey = normalizeKey(line.description);
-  const skuKey = normalizeKey(line.sku ?? '');
-  for (const t of [...catalogTokensFromKey(descKey), ...catalogTokensFromKey(skuKey)]) {
-    const bucket = index.tokenToIndices.get(t);
-    if (!bucket) continue;
-    for (const i of bucket) indices.add(i);
-  }
-  if (indices.size === 0) return null;
-  return Array.from(indices);
+  return { resources, codeToId, nameToId, idToRow, normName, normCodes };
 }
 
 /** Historical key form: non-ASCII letters were stripped (pre mailroom remediation). */
@@ -210,46 +177,108 @@ export function aliasLookupFromLegacy(legacy?: InboundAliasMaps): InboundAliasLo
   return lookup;
 }
 
-export function scoreMatch(line: { description: string; sku?: string | null }, r: CatalogRow): number {
-  const desc = normalizeKey(line.description);
-  const sku = normalizeKey(line.sku ?? '');
-  const name = normalizeKey(r.name);
-  const codes = [r.sku, r.itemCode, r.barcode].filter(Boolean).map((c) => normalizeKey(String(c)));
+export function scoreMatchNormalized(
+  lineNorm: NormalizedPoLine,
+  nameKey: string,
+  codeKeys: string[],
+): number {
+  const { descKey: desc, skuKey: sku } = lineNorm;
 
-  if (sku && codes.includes(sku)) return 1;
-  if (sku && name === sku) return 0.95;
-  if (desc && name === desc) return 0.95;
-  if (desc && (desc.includes(name) || name.includes(desc)) && name.length >= 3) {
-    const overlap = Math.min(desc.length, name.length) / Math.max(desc.length, name.length);
+  if (sku && codeKeys.includes(sku)) return 1;
+  if (sku && nameKey === sku) return 0.95;
+  if (desc && nameKey === desc) return 0.95;
+  if (desc && (desc.includes(nameKey) || nameKey.includes(desc)) && nameKey.length >= 3) {
+    const overlap = Math.min(desc.length, nameKey.length) / Math.max(desc.length, nameKey.length);
     return 0.55 + 0.35 * overlap;
   }
-  for (const c of codes) {
+  for (const c of codeKeys) {
     if (c && desc.includes(c)) return 0.7;
   }
   return 0;
 }
 
-function scoreMatchAtIndex(
-  line: { description: string; sku?: string | null },
+export function scoreMatch(line: { description: string; sku?: string | null }, r: CatalogRow): number {
+  const lineNorm = normalizeLineForScoring(line);
+  const name = normalizeKey(r.name);
+  const codes = [r.sku, r.itemCode, r.barcode].filter(Boolean).map((c) => normalizeKey(String(c)));
+  return scoreMatchNormalized(lineNorm, name, codes);
+}
+
+function scoreMatchAtIndexNormalized(
+  lineNorm: NormalizedPoLine,
   index: CatalogMatchIndex,
   rowIndex: number,
 ): number {
-  const desc = normalizeKey(line.description);
-  const sku = normalizeKey(line.sku ?? '');
-  const name = index.normName[rowIndex]!;
-  const codes = index.normCodes[rowIndex]!;
+  return scoreMatchNormalized(
+    lineNorm,
+    index.normName[rowIndex]!,
+    index.normCodes[rowIndex]!,
+  );
+}
 
-  if (sku && codes.includes(sku)) return 1;
-  if (sku && name === sku) return 0.95;
-  if (desc && name === desc) return 0.95;
-  if (desc && (desc.includes(name) || name.includes(desc)) && name.length >= 3) {
-    const overlap = Math.min(desc.length, name.length) / Math.max(desc.length, name.length);
-    return 0.55 + 0.35 * overlap;
+/** Deterministic ordering: score desc, name asc, id asc. */
+export function compareCatalogCandidates(a: CatalogCandidate, b: CatalogCandidate): number {
+  return b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+function insertBoundedTopK(top: CatalogCandidate[], candidate: CatalogCandidate, k: number): void {
+  if (top.length < k) {
+    let pos = 0;
+    while (pos < top.length && compareCatalogCandidates(top[pos]!, candidate) < 0) pos++;
+    top.splice(pos, 0, candidate);
+    return;
   }
-  for (const c of codes) {
-    if (c && desc.includes(c)) return 0.7;
+  if (compareCatalogCandidates(candidate, top[k - 1]!) >= 0) return;
+  let pos = 0;
+  while (pos < top.length && compareCatalogCandidates(top[pos]!, candidate) < 0) pos++;
+  top.splice(pos, 0, candidate);
+  top.length = k;
+}
+
+export type CatalogScanResult = {
+  topK: CatalogCandidate[];
+  maxScore: number;
+};
+
+/** One full-catalogue pass: max score + bounded top-K (same ordering as full sort reference). */
+export function scanCatalogScores(
+  lineNorm: NormalizedPoLine,
+  index: CatalogMatchIndex,
+  k = 8,
+): CatalogScanResult {
+  const topK: CatalogCandidate[] = [];
+  let maxScore = 0;
+  const catalog = index.resources;
+
+  for (let i = 0; i < catalog.length; i++) {
+    const score = scoreMatchAtIndexNormalized(lineNorm, index, i);
+    if (score > maxScore) maxScore = score;
+    if (score >= SCORE_FLOOR) {
+      const r = catalog[i]!;
+      insertBoundedTopK(topK, { id: r.id, name: r.name, score }, k);
+    }
   }
-  return 0;
+
+  return { topK, maxScore };
+}
+
+function scanCatalogScoresNoIndex(
+  lineNorm: NormalizedPoLine,
+  resources: CatalogRow[],
+  k: number,
+): CatalogScanResult {
+  const topK: CatalogCandidate[] = [];
+  let maxScore = 0;
+  for (const r of resources) {
+    const name = normalizeKey(r.name);
+    const codes = normalizedCodesForRow(r);
+    const score = scoreMatchNormalized(lineNorm, name, codes);
+    if (score > maxScore) maxScore = score;
+    if (score >= SCORE_FLOOR) {
+      insertBoundedTopK(topK, { id: r.id, name: r.name, score }, k);
+    }
+  }
+  return { topK, maxScore };
 }
 
 /** Brute-force reference top-K over a catalogue array (tests / benchmarks). */
@@ -261,7 +290,7 @@ export function rankCatalogCandidatesBruteForce(
   const scored = resources
     .map((r) => ({ id: r.id, name: r.name, score: scoreMatch(line, r) }))
     .filter((c) => c.score >= SCORE_FLOOR)
-    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    .sort(compareCatalogCandidates);
   return scored.slice(0, k);
 }
 
@@ -271,61 +300,36 @@ export function rankCatalogCandidates(
   k = 8,
   index?: CatalogMatchIndex,
 ): CatalogCandidate[] {
-  const catalog = index?.resources ?? resources;
-  const scored: CatalogCandidate[] = [];
+  const lineNorm = normalizeLineForScoring(line);
   if (index) {
-    for (let i = 0; i < catalog.length; i++) {
-      const score = scoreMatchAtIndex(line, index, i);
-      if (score >= SCORE_FLOOR) {
-        const r = catalog[i]!;
-        scored.push({ id: r.id, name: r.name, score });
-      }
-    }
-  } else {
-    for (const r of catalog) {
-      const score = scoreMatch(line, r);
-      if (score >= SCORE_FLOOR) {
-        scored.push({ id: r.id, name: r.name, score });
-      }
-    }
+    return scanCatalogScores(lineNorm, index, k).topK;
   }
-  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  return scored.slice(0, k);
-}
-
-function bestScoreForLine(
-  line: { description: string; sku?: string | null },
-  index: CatalogMatchIndex,
-): number {
-  let max = 0;
-  for (let i = 0; i < index.resources.length; i++) {
-    max = Math.max(max, scoreMatchAtIndex(line, index, i));
-  }
-  return max;
+  return scanCatalogScoresNoIndex(lineNorm, resources, k).topK;
 }
 
 const EMPTY_CANDIDATES: CatalogCandidate[] = [];
 
 function suggestionsForMatch(
-  line: { description: string; sku?: string | null },
+  lineNorm: NormalizedPoLine,
   index: CatalogMatchIndex,
   mode: 'always' | 'when_needed',
   needsSuggestions: boolean,
   k: number,
 ): CatalogCandidate[] {
   if (mode === 'when_needed' && !needsSuggestions) return EMPTY_CANDIDATES;
-  return rankCatalogCandidates(line, index.resources, k, index);
+  return scanCatalogScores(lineNorm, index, k).topK;
 }
 
 export function resolveAliasResourceId(
   line: { description: string; sku?: string | null },
   lookup: InboundAliasLookup,
   customerId?: string | null,
+  lineNorm?: NormalizedPoLine,
 ): { resourceId: string | null; method: InboundMatchMethod | null; aliasKey: string | null } {
-  const descKey = normalizeKey(line.description);
+  const norm = lineNorm ?? normalizeLineForScoring(line);
+  const descKey = norm.descKey;
   const skuRaw = line.sku?.trim();
-  const skuKey = skuRaw ? normalizeKey(skuRaw) : '';
-
+  const skuKey = norm.skuKey;
   const skuRawText = skuRaw ?? '';
 
   if (customerId) {
@@ -430,15 +434,15 @@ export function matchLineToCatalogTopK(
 ): CatalogMatchResult {
   const index = options?.index ?? buildCatalogMatchIndex(resources);
   const suggestionMode = options?.suggestions ?? 'always';
+  const lineNorm = normalizeLineForScoring(line);
 
   const lookup: InboundAliasLookup =
     aliases && 'companyByDescription' in aliases
       ? aliases
       : aliasLookupFromLegacy(aliases as InboundAliasMaps | undefined);
 
-  const skuNorm = normalizeKey(line.sku ?? '');
-  if (skuNorm) {
-    const exactId = index.codeToId.get(skuNorm);
+  if (lineNorm.skuKey) {
+    const exactId = index.codeToId.get(lineNorm.skuKey);
     const exact = exactId ? index.idToRow.get(exactId) : undefined;
     if (exact) {
       return {
@@ -446,14 +450,14 @@ export function matchLineToCatalogTopK(
         resourceName: exact.name,
         confidence: 1,
         unmatchedReason: null,
-        catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
+        catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, false, 8),
         matchMethod: 'EXACT_SKU',
         matchBand: 'HIGH',
       };
     }
   }
 
-  const aliasHit = resolveAliasResourceId(line, lookup, customerId);
+  const aliasHit = resolveAliasResourceId(line, lookup, customerId, lineNorm);
   if (aliasHit.resourceId && aliasHit.method) {
     const catalog = index.idToRow.get(aliasHit.resourceId);
     if (catalog) {
@@ -466,7 +470,7 @@ export function matchLineToCatalogTopK(
           resourceName: null,
           confidence: 0.5,
           unmatchedReason: 'Specification conflict with verified alias — pick manually',
-          catalogCandidates: suggestionsForMatch(line, index, suggestionMode, true, 8),
+          catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, true, 8),
           matchMethod: aliasHit.method,
           matchBand: 'LOW',
           matchedViaAlias: true,
@@ -478,7 +482,7 @@ export function matchLineToCatalogTopK(
         resourceName: catalog.name,
         confidence: 1,
         unmatchedReason: null,
-        catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
+        catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, false, 8),
         matchMethod: aliasHit.method,
         matchBand: 'HIGH',
         matchedViaAlias: true,
@@ -486,9 +490,8 @@ export function matchLineToCatalogTopK(
     }
   }
 
-  const descKey = normalizeKey(line.description);
   const normalizedNameId =
-    descKey.length >= 2 ? index.nameToId.get(descKey) : undefined;
+    lineNorm.descKey.length >= 2 ? index.nameToId.get(lineNorm.descKey) : undefined;
   const normalizedNameHit = normalizedNameId ? index.idToRow.get(normalizedNameId) : undefined;
   if (normalizedNameHit) {
     return {
@@ -496,19 +499,18 @@ export function matchLineToCatalogTopK(
       resourceName: normalizedNameHit.name,
       confidence: 0.95,
       unmatchedReason: null,
-      catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
+      catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, false, 8),
       matchMethod: 'NORMALIZED_NAME',
       matchBand: 'HIGH',
     };
   }
 
-  const candidates = rankCatalogCandidates(line, index.resources, 8, index);
+  const { topK: candidates, maxScore } = scanCatalogScores(lineNorm, index, 8);
   if (candidates.length === 0) {
-    const bestScore = bestScoreForLine(line, index);
     return {
       resourceId: null,
       resourceName: null,
-      confidence: bestScore,
+      confidence: maxScore,
       unmatchedReason: 'Not in master',
       catalogCandidates: [],
       matchMethod: 'UNMATCHED',
