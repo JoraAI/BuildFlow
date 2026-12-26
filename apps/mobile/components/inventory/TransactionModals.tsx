@@ -244,6 +244,30 @@ export function emptyDraftLine(): DraftLine {
   return { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' };
 }
 
+/** Compact “+” for modals — pins to the bottom-right of a `relative` parent (e.g. invoice / bill sheet). */
+export function ModalLineAddFab({
+  onPress,
+  accessibilityLabel = 'Add line',
+  bottom = 20,
+}: {
+  onPress: () => void;
+  accessibilityLabel?: string;
+  /** Distance from parent bottom edge (px). */
+  bottom?: number;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      className="absolute z-30 w-12 h-12 rounded-full bg-accent items-center justify-center shadow-lg active:opacity-90 border border-accent-dark/20"
+      style={{ bottom, right: 20, elevation: 6 }}
+    >
+      <Ionicons name="add" size={26} color="#fff" />
+    </Pressable>
+  );
+}
+
 export function LineEditor({
   lines,
   setLines,
@@ -261,6 +285,7 @@ export function LineEditor({
   rateLabel = 'Selling ₹',
   pickCache: externalPickCache,
   onResourcePicked: externalRemember,
+  addLinePlacement = 'header',
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;
@@ -277,6 +302,8 @@ export function LineEditor({
   rateLabel?: string;
   pickCache?: Map<string, Resource>;
   onResourcePicked?: (resource: Resource) => void;
+  /** Hide header “Add item” when the parent shows ModalLineAddFab. */
+  addLinePlacement?: 'header' | 'none';
 }) {
   const { isPhone } = useViewport();
   const tableMode =
@@ -417,7 +444,9 @@ export function LineEditor({
                   : 'Add items, quantities and selling ₹.')}
           </Text>
         </View>
-        <Button label="Add item" variant="secondary" size="sm" onPress={addLine} />
+        {addLinePlacement === 'header' ? (
+          <Button label="Add item" variant="secondary" size="sm" onPress={addLine} />
+        ) : null}
       </View>
 
       {tableMode ? (
