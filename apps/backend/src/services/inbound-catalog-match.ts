@@ -39,6 +39,94 @@ export type CatalogMatchResult = {
   specConflict?: boolean;
 };
 
+export type CatalogMatchOptions = {
+  /** Pre-built index; when omitted, built from resources for this call. */
+  index?: CatalogMatchIndex;
+  suggestions?: 'always' | 'when_needed';
+};
+
+const FUZZY_PREFILTER_CAP = 800;
+const MIN_TOKEN_LEN = 3;
+
+export type CatalogMatchIndex = {
+  resources: CatalogRow[];
+  codeToId: Map<string, string>;
+  nameToId: Map<string, string>;
+  tokenToIndices: Map<string, Set<number>>;
+  idToRow: Map<string, CatalogRow>;
+};
+
+function catalogTokensFromKey(key: string): string[] {
+  if (!key) return [];
+  return key.split(/\s+/).filter((t) => t.length >= MIN_TOKEN_LEN);
+}
+
+function indexCatalogTokens(tokenToIndices: Map<string, Set<number>>, token: string, index: number) {
+  if (token.length < MIN_TOKEN_LEN) return;
+  let set = tokenToIndices.get(token);
+  if (!set) {
+    set = new Set();
+    tokenToIndices.set(token, set);
+  }
+  set.add(index);
+}
+
+export function buildCatalogMatchIndex(resources: CatalogRow[]): CatalogMatchIndex {
+  const codeToId = new Map<string, string>();
+  const nameToId = new Map<string, string>();
+  const tokenToIndices = new Map<string, Set<number>>();
+  const idToRow = new Map<string, CatalogRow>();
+
+  resources.forEach((r, i) => {
+    idToRow.set(r.id, r);
+    const nameKey = normalizeKey(r.name);
+    if (nameKey.length >= 2 && !nameToId.has(nameKey)) {
+      nameToId.set(nameKey, r.id);
+    }
+    for (const t of catalogTokensFromKey(nameKey)) {
+      indexCatalogTokens(tokenToIndices, t, i);
+    }
+    for (const raw of [r.sku, r.itemCode, r.barcode]) {
+      if (!raw) continue;
+      const codeKey = normalizeKey(String(raw));
+      if (codeKey.length >= 2 && !codeToId.has(codeKey)) {
+        codeToId.set(codeKey, r.id);
+      }
+      for (const t of catalogTokensFromKey(codeKey)) {
+        indexCatalogTokens(tokenToIndices, t, i);
+      }
+    }
+  });
+
+  return { resources, codeToId, nameToId, tokenToIndices, idToRow };
+}
+
+export function fuzzyCandidateIndices(
+  line: { description: string; sku?: string | null },
+  index: CatalogMatchIndex,
+): number[] | null {
+  const indices = new Set<number>();
+  const descKey = normalizeKey(line.description);
+  const skuKey = normalizeKey(line.sku ?? '');
+  for (const t of [...catalogTokensFromKey(descKey), ...catalogTokensFromKey(skuKey)]) {
+    const bucket = index.tokenToIndices.get(t);
+    if (!bucket) continue;
+    for (const i of bucket) {
+      indices.add(i);
+      if (indices.size >= FUZZY_PREFILTER_CAP) break;
+    }
+    if (indices.size >= FUZZY_PREFILTER_CAP) break;
+  }
+  if (indices.size === 0) return null;
+  return Array.from(indices);
+}
+
+function rowsForFuzzy(line: { description: string; sku?: string | null }, index: CatalogMatchIndex): CatalogRow[] {
+  const picked = fuzzyCandidateIndices(line, index);
+  if (!picked) return index.resources;
+  return picked.map((i) => index.resources[i]!);
+}
+
 /** Historical key form: non-ASCII letters were stripped (pre mailroom remediation). */
 export function normalizeKeyLegacyAscii(v: string): string {
   return v
@@ -134,12 +222,43 @@ export function rankCatalogCandidates(
   line: { description: string; sku?: string | null },
   resources: CatalogRow[],
   k = 8,
+  index?: CatalogMatchIndex,
 ): CatalogCandidate[] {
-  const scored = resources
+  const pool = index ? rowsForFuzzy(line, index) : resources;
+  const scored = pool
     .map((r) => ({ id: r.id, name: r.name, score: scoreMatch(line, r) }))
     .filter((c) => c.score >= 0.55)
     .sort((a, b) => b.score - a.score);
+  if (scored.length > 0) return scored.slice(0, k);
+  if (index && pool.length < index.resources.length) {
+    return rankCatalogCandidates(line, index.resources, k);
+  }
   return scored.slice(0, k);
+}
+
+function bestScoreForLine(
+  line: { description: string; sku?: string | null },
+  index: CatalogMatchIndex,
+): number {
+  const pool = rowsForFuzzy(line, index);
+  let max = 0;
+  for (const r of pool) max = Math.max(max, scoreMatch(line, r));
+  if (max > 0 || pool.length >= index.resources.length) return max;
+  for (const r of index.resources) max = Math.max(max, scoreMatch(line, r));
+  return max;
+}
+
+const EMPTY_CANDIDATES: CatalogCandidate[] = [];
+
+function suggestionsForMatch(
+  line: { description: string; sku?: string | null },
+  index: CatalogMatchIndex,
+  mode: 'always' | 'when_needed',
+  needsSuggestions: boolean,
+  k: number,
+): CatalogCandidate[] {
+  if (mode === 'when_needed' && !needsSuggestions) return EMPTY_CANDIDATES;
+  return rankCatalogCandidates(line, index.resources, k, index);
 }
 
 export function resolveAliasResourceId(
@@ -210,7 +329,11 @@ export function matchLineToCatalogTopK(
   resources: CatalogRow[],
   aliases?: InboundAliasMaps | InboundAliasLookup,
   customerId?: string | null,
+  options?: CatalogMatchOptions,
 ): CatalogMatchResult {
+  const index = options?.index ?? buildCatalogMatchIndex(resources);
+  const suggestionMode = options?.suggestions ?? 'always';
+
   const lookup: InboundAliasLookup =
     aliases && 'companyByDescription' in aliases
       ? aliases
@@ -218,17 +341,15 @@ export function matchLineToCatalogTopK(
 
   const skuNorm = normalizeKey(line.sku ?? '');
   if (skuNorm) {
-    const exact = resources.find((r) => {
-      const codes = [r.sku, r.itemCode, r.barcode].filter(Boolean).map((c) => normalizeKey(String(c)));
-      return codes.includes(skuNorm);
-    });
+    const exactId = index.codeToId.get(skuNorm);
+    const exact = exactId ? index.idToRow.get(exactId) : undefined;
     if (exact) {
       return {
         resourceId: exact.id,
         resourceName: exact.name,
         confidence: 1,
         unmatchedReason: null,
-        catalogCandidates: rankCatalogCandidates(line, resources, 8),
+        catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
         matchMethod: 'EXACT_SKU',
         matchBand: 'HIGH',
       };
@@ -237,7 +358,7 @@ export function matchLineToCatalogTopK(
 
   const aliasHit = resolveAliasResourceId(line, lookup, customerId);
   if (aliasHit.resourceId && aliasHit.method) {
-    const catalog = resources.find((r) => r.id === aliasHit.resourceId);
+    const catalog = index.idToRow.get(aliasHit.resourceId);
     if (catalog) {
       const specStored = aliasHit.aliasKey
         ? lookup.aliasSpecByKey.get(aliasHit.aliasKey)
@@ -248,7 +369,7 @@ export function matchLineToCatalogTopK(
           resourceName: null,
           confidence: 0.5,
           unmatchedReason: 'Specification conflict with verified alias — pick manually',
-          catalogCandidates: rankCatalogCandidates(line, resources, 8),
+          catalogCandidates: suggestionsForMatch(line, index, suggestionMode, true, 8),
           matchMethod: aliasHit.method,
           matchBand: 'LOW',
           matchedViaAlias: true,
@@ -260,7 +381,7 @@ export function matchLineToCatalogTopK(
         resourceName: catalog.name,
         confidence: 1,
         unmatchedReason: null,
-        catalogCandidates: rankCatalogCandidates(line, resources, 8),
+        catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
         matchMethod: aliasHit.method,
         matchBand: 'HIGH',
         matchedViaAlias: true,
@@ -269,22 +390,24 @@ export function matchLineToCatalogTopK(
   }
 
   const descKey = normalizeKey(line.description);
-  const normalizedNameHit = resources.find((r) => normalizeKey(r.name) === descKey && descKey.length >= 2);
+  const normalizedNameId =
+    descKey.length >= 2 ? index.nameToId.get(descKey) : undefined;
+  const normalizedNameHit = normalizedNameId ? index.idToRow.get(normalizedNameId) : undefined;
   if (normalizedNameHit) {
     return {
       resourceId: normalizedNameHit.id,
       resourceName: normalizedNameHit.name,
       confidence: 0.95,
       unmatchedReason: null,
-      catalogCandidates: rankCatalogCandidates(line, resources, 8),
+      catalogCandidates: suggestionsForMatch(line, index, suggestionMode, false, 8),
       matchMethod: 'NORMALIZED_NAME',
       matchBand: 'HIGH',
     };
   }
 
-  const candidates = rankCatalogCandidates(line, resources, 8);
+  const candidates = rankCatalogCandidates(line, index.resources, 8, index);
   if (candidates.length === 0) {
-    const bestScore = resources.reduce((max, r) => Math.max(max, scoreMatch(line, r)), 0);
+    const bestScore = bestScoreForLine(line, index);
     return {
       resourceId: null,
       resourceName: null,

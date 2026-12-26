@@ -7,6 +7,7 @@ import { apiFetch } from '@/lib/api-client';
 import { INBOUND_PO_POLL_MS, inventoryLiveQueryOptions } from '@/lib/inventory-live';
 import { invalidateTransactions } from '@/services/sales.queries';
 import { mergeMailroomBoardPages } from '@/components/inventory/mailroom-board-merge';
+import { applyMailroomLanePatchOptimistic } from '@/components/inventory/mailroom-board-optimistic';
 import {
   appendTailPageEntry,
   canStartLaneLoadMore,
@@ -171,6 +172,7 @@ export type MailroomBoardLine = {
   mailroomLane: MailroomLane;
   deliveredQty: number;
   orderedQty: number;
+  rate: number;
   partialHold?: MailroomPartialHoldView;
 };
 
@@ -529,6 +531,13 @@ export function usePatchMailroomPartialReason() {
   });
 }
 
+export type PatchMailroomLaneResult = {
+  updated: number;
+  lane: MailroomLane;
+  salesOrderLineIds: string[];
+  salesOrderIds: string[];
+};
+
 export function usePatchMailroomLane() {
   const qc = useQueryClient();
   return useMutation({
@@ -550,11 +559,23 @@ export function usePatchMailroomLane() {
         assignedTo?: string | null;
       }>;
     }) =>
-      apiFetch<{ updated: number; lane: string }>('/inventory/inbound-orders/mailroom-board/lane', {
+      apiFetch<PatchMailroomLaneResult>('/inventory/inbound-orders/mailroom-board/lane', {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
-    onSuccess: () => invalidateMailroom(qc),
+    onSuccess: (data) => {
+      qc.setQueriesData<MailroomBoard>(
+        { queryKey: MAILROOM_KEY },
+        (board: MailroomBoard | undefined) =>
+          board ? applyMailroomLanePatchOptimistic(board, data) : board,
+      );
+      window.setTimeout(() => {
+        void qc.invalidateQueries({ queryKey: MAILROOM_KEY });
+      }, 2000);
+    },
+    onError: () => {
+      invalidateMailroom(qc);
+    },
   });
 }
 

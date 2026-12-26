@@ -149,7 +149,7 @@ To unlink: **Disconnect** in Settings (clears the linked session).
    **Ignore this PO** → marks the PO rejected and **cancels** the linked draft sales order (it disappears from Sales → Orders draft list).  
    **Delete** (trash while not yet confirmed) removes the customer PO **and** cancels the linked **draft** sales order. After **Confirm**, the PO cannot be deleted from the inbox (use Sales for the live order). Deleting a **draft** on **Sales → Orders** that came from a customer PO also removes the inbox row.
 
-**Learned mappings:** When you confirm (or save mappings while reviewing), approved description/SKU → catalog links are stored company-wide. The next upload with the same wording auto-matches before fuzzy catalog scoring (no vector search in v1).
+**Learned mappings:** When you confirm (or save mappings while reviewing), approved description/SKU → catalog links are stored company-wide. The next upload with the same wording auto-matches before fuzzy catalog scoring (no vector search in v1). Matching scans **material** catalogue rows only, with a token index for fuzzy suggestions on large masters.
 
 Statuses (API): `RECEIVED` → `EXTRACTING` → `NEEDS_REVIEW` → `ACCEPTED` | `REJECTED` | `FAILED`.  
 On **Sales → Orders**, drafts from PO ingest show a **Customer PO** badge; while the inbox still needs a catalog check, **Confirm** is replaced by **Check in PO inbox**.

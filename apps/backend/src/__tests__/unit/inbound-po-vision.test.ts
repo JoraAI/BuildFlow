@@ -8,11 +8,14 @@ import {
 } from '../../services/inbound-po-routing';
 import { looksLikePdfBinaryText } from '../../services/pdf-inbound.util';
 import {
+  buildCatalogMatchIndex,
+  fuzzyCandidateIndices,
   matchLineToCatalogTopK,
   rankCatalogCandidates,
   scoreMatch,
   normalizeKey,
   emptyInboundAliasLookup,
+  type CatalogRow,
 } from '../../services/inbound-catalog-match';
 
 const CATALOG = [
@@ -148,6 +151,59 @@ describe('inbound-catalog-match', () => {
     );
     expect(match.resourceId).toBe(CATALOG[0]!.id);
     expect(match.matchMethod).toBe('CUSTOMER_ALIAS');
+  });
+});
+
+function syntheticCatalog(size: number): CatalogRow[] {
+  const rows: CatalogRow[] = [...CATALOG] as CatalogRow[];
+  for (let i = 0; i < size; i++) {
+    rows.push({
+      id: `dddddddd-dddd-dddd-dddd-${String(i).padStart(12, '0')}`,
+      name: `Fixture item ${i} pipe connector`,
+      sku: `FX${i}`,
+      itemCode: null,
+      barcode: null,
+      unit: 'nos',
+      rate: 10 as never,
+      gstRate: 18 as never,
+    });
+  }
+  return rows;
+}
+
+describe('catalog match index', () => {
+  it('indexed rank matches full-catalog rank on sample lines', () => {
+    const catalog = syntheticCatalog(5000);
+    const index = buildCatalogMatchIndex(catalog);
+    const samples = [
+      { description: 'Philips LED Bulb 9W', sku: 'PL9W' },
+      { description: 'Philips LED Bulb', sku: null },
+      { description: 'Fixture item 42 pipe connector', sku: 'FX42' },
+      { description: 'unknown widget xyz', sku: null },
+    ];
+    for (const line of samples) {
+      const brute = rankCatalogCandidates(line, catalog, 8);
+      const indexed = rankCatalogCandidates(line, catalog, 8, index);
+      expect(indexed.map((c) => c.id)).toEqual(brute.map((c) => c.id));
+    }
+  });
+
+  it('matchLineToCatalogTopK with index matches without index', () => {
+    const catalog = syntheticCatalog(2000);
+    const index = buildCatalogMatchIndex(catalog);
+    const line = { description: 'Fixture item 99 pipe connector', sku: 'FX99' };
+    const a = matchLineToCatalogTopK(line, catalog, undefined, null, { index });
+    const b = matchLineToCatalogTopK(line, catalog);
+    expect(a.resourceId).toBe(b.resourceId);
+    expect(a.matchMethod).toBe(b.matchMethod);
+  });
+
+  it('prefilter returns bounded candidate set for tokenized descriptions', () => {
+    const catalog = syntheticCatalog(3000);
+    const index = buildCatalogMatchIndex(catalog);
+    const picked = fuzzyCandidateIndices({ description: 'Fixture item 50 pipe', sku: null }, index);
+    expect(picked).not.toBeNull();
+    expect(picked!.length).toBeLessThanOrEqual(800);
   });
 });
 

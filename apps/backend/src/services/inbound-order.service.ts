@@ -2,7 +2,7 @@
  * Inbound customer POs → LLM extract → catalog match → Sales Order DRAFT → human confirm.
  */
 import { createHash, randomUUID } from 'crypto';
-import type { InboundOrderChannel, InboundOrderStatus, Prisma } from '@prisma/client';
+import { ResourceType, type InboundOrderChannel, type InboundOrderStatus, type Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { ensureMailroomLinesOnAccept, ensureSalesOrderDefaultShipBy } from './inbound-mailroom.service';
@@ -18,7 +18,9 @@ import {
 import { resolveLlmVisionConfig } from './integration.service';
 import { ocrImageToText } from './ocr.service';
 import {
+  buildCatalogMatchIndex,
   matchLineToCatalogTopK,
+  type CatalogMatchIndex,
   type CatalogRow,
 } from './inbound-catalog-match';
 import {
@@ -124,6 +126,7 @@ function applyCatalogAndValidation(
   resources: CatalogRow[],
   aliases?: Awaited<ReturnType<typeof loadInboundCatalogAliasMaps>>,
   customerId?: string | null,
+  catalogIndex?: CatalogMatchIndex,
 ): InboundOrderExtract {
   const extract = asExtract(parsed);
   const validationWarnings: string[] = [];
@@ -134,8 +137,12 @@ function applyCatalogAndValidation(
     validationWarnings.push('expectedDelivery could not be validated');
   }
 
+  const index = catalogIndex ?? buildCatalogMatchIndex(resources);
   extract.lines = extract.lines.map((line: InboundOrderLine) => {
-    const match = matchLineToCatalogTopK(line, resources, aliases, customerId);
+    const match = matchLineToCatalogTopK(line, resources, aliases, customerId, {
+      index,
+      suggestions: 'when_needed',
+    });
     const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
     const docQty = line.docQuantity;
     const quantityMismatch =
@@ -757,7 +764,7 @@ export async function processInboundMessage(
 
     const [resources, aliases] = await Promise.all([
       prisma.resource.findMany({
-        where: { companyId: msg.companyId, isDeleted: false },
+        where: { companyId: msg.companyId, isDeleted: false, type: ResourceType.MATERIAL },
         select: {
           id: true,
           name: true,
@@ -772,11 +779,13 @@ export async function processInboundMessage(
       loadInboundCatalogAliasMaps(msg.companyId, customerIdEarly),
     ]);
 
+    const catalogIndex = buildCatalogMatchIndex(resources as CatalogRow[]);
     let extract = applyCatalogAndValidation(
       parsed,
       resources as CatalogRow[],
       aliases,
       customerIdEarly,
+      catalogIndex,
     );
     extract = await reconcileAmbiguousLines(msg.companyId, extract, resources as CatalogRow[]);
 

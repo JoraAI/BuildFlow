@@ -228,6 +228,60 @@ export async function listOpenShipments(companyId: string, userId: string, role:
   return rows;
 }
 
+export type OpenShipmentRow = Awaited<ReturnType<typeof listOpenShipments>>[number];
+
+/** Remaining qty for mailroom board rows — scoped to specific sales orders (accepted PO page). */
+export async function listOpenShipmentsForBoard(
+  companyId: string,
+  projectId: string,
+  salesOrderIds: string[],
+): Promise<OpenShipmentRow[]> {
+  if (salesOrderIds.length === 0) return [];
+  const uniqueSoIds = [...new Set(salesOrderIds)];
+  const orders = await prisma.salesOrder.findMany({
+    where: { companyId, projectId, id: { in: uniqueSoIds }, status: 'CONFIRMED' },
+    include: { lines: true },
+  });
+  const lineIds = orders.flatMap((so) => so.lines.map((l) => l.id));
+  const draftReserved =
+    lineIds.length === 0
+      ? []
+      : await prisma.deliveryRunLine.groupBy({
+          by: ['salesOrderLineId'],
+          where: {
+            salesOrderLineId: { in: lineIds },
+            deliveryRun: { companyId, status: 'DRAFT' },
+          },
+          _sum: { quantity: true },
+        });
+  const reservedMap = new Map(draftReserved.map((r) => [r.salesOrderLineId, Number(r._sum.quantity ?? 0)]));
+
+  const rows: OpenShipmentRow[] = [];
+  for (const so of orders) {
+    for (const l of so.lines) {
+      const reservedQty = reservedMap.get(l.id) ?? 0;
+      const remainingQty = Number(l.quantity) - Number(l.deliveredQty) - reservedQty;
+      if (remainingQty <= 0.0001) continue;
+      rows.push({
+        salesOrderId: so.id,
+        soNumber: so.soNumber,
+        customerId: so.customerId,
+        customerName: so.customerName,
+        salesOrderLineId: l.id,
+        resourceId: l.resourceId,
+        itemName: l.itemName,
+        unit: l.unit,
+        orderedQty: Number(l.quantity),
+        deliveredQty: Number(l.deliveredQty),
+        reservedQty,
+        remainingQty,
+        rate: Number(l.rate),
+      });
+    }
+  }
+  return rows;
+}
+
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 /** Record a dispatched trip for a draft challan dispatched outside the run builder (audit parity). */

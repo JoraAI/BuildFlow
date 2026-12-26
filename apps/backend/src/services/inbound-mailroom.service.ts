@@ -37,6 +37,8 @@ import {
   dispatchDeliveryRun,
   cancelDeliveryRun,
   listOpenShipments,
+  listOpenShipmentsForBoard,
+  type OpenShipmentRow,
 } from './delivery-run.service';
 import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
 import {
@@ -312,38 +314,118 @@ export function mailroomLineInBoardColumn(
   }
 }
 
+function assembleBoardCard(
+  row: InboundWithSo,
+  so: NonNullable<InboundWithSo['salesOrder']>,
+  extract: { externalPoNumber?: string | null } | null,
+  lines: BoardLine[],
+  lane: MailroomLane,
+): BoardCard | null {
+  if (lines.length === 0) return null;
+  let cardLines = lines;
+  if (lane === 'DISPATCHED') {
+    const shippedOnly = lines.filter((ln) => ln.deliveredQty > 0.0001);
+    if (shippedOnly.length === 0) return null;
+    cardLines = shippedOnly;
+  }
+
+  const cardShipBy = cardLines.reduce((min, ln) => (ln.shipBy < min ? ln.shipBy : min), cardLines[0]!.shipBy);
+  const cardSla = worstSla(cardLines.map((l) => l.sla));
+  const orderedTotal = cardLines.reduce((s, l) => s + l.orderedQty, 0);
+  const deliveredTotal = cardLines.reduce((s, l) => s + l.deliveredQty, 0);
+  const remainingTotal = cardLines.reduce((s, l) => s + l.remainingQty, 0);
+  const fulfillmentPercent =
+    orderedTotal > 0 ? Math.min(100, Math.round((deliveredTotal / orderedTotal) * 100)) : 0;
+  const hasDelayedLine = cardLines.some((l) => l.partialHold?.delayed === true);
+
+  return {
+    inboundId: row.id,
+    salesOrderId: so.id,
+    soNumber: so.soNumber,
+    customerName: so.customerName,
+    channel: row.channel,
+    externalPoNumber: extract?.externalPoNumber ?? null,
+    receivedAt: row.receivedAt.toISOString(),
+    shipBy: cardShipBy,
+    sla: cardSla,
+    lines: cardLines,
+    lineCount: cardLines.length,
+    dispatchedLineQty: deliveredTotal,
+    remainingLineQty: remainingTotal,
+    fulfillmentPercent,
+    hasDelayedLine,
+  };
+}
+
+const MAILROOM_BOARD_LANES: MailroomLane[] = ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED', 'DISPATCHED'];
+
 function buildCardsForLane(
   inboundAccepted: InboundWithSo[],
-  openByLineId: Map<string, Awaited<ReturnType<typeof listOpenShipments>>[number]>,
+  openByLineId: Map<string, OpenShipmentRow>,
   lane: MailroomLane,
   today: string,
   defaultDays: number,
   holdByLineId: Map<string, PartialHoldView>,
 ): BoardCard[] {
-  const cards: BoardCard[] = [];
+  return buildAllMailroomBoardColumns(
+    inboundAccepted,
+    openByLineId,
+    today,
+    defaultDays,
+    holdByLineId,
+  )[laneColumnKey(lane)];
+}
+
+function laneColumnKey(lane: MailroomLane): 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched' {
+  switch (lane) {
+    case 'OPEN':
+      return 'openPos';
+    case 'PACKAGING':
+      return 'yetToDispatch';
+    case 'PARTIAL_DISPATCHED':
+      return 'partialDispatched';
+  }
+  return 'dispatched';
+}
+
+export type MailroomBoardColumns = {
+  openPos: BoardCard[];
+  yetToDispatch: BoardCard[];
+  partialDispatched: BoardCard[];
+  dispatched: BoardCard[];
+};
+
+function buildAllMailroomBoardColumns(
+  inboundAccepted: InboundWithSo[],
+  openByLineId: Map<string, OpenShipmentRow>,
+  today: string,
+  defaultDays: number,
+  holdByLineId: Map<string, PartialHoldView>,
+): MailroomBoardColumns {
+  const columns: MailroomBoardColumns = {
+    openPos: [],
+    yetToDispatch: [],
+    partialDispatched: [],
+    dispatched: [],
+  };
 
   for (const row of inboundAccepted) {
     const so = row.salesOrder;
     if (!so || so.status !== 'CONFIRMED') continue;
 
     const extract = row.extractJson as { externalPoNumber?: string | null } | null;
-
     const poOnOutstandingLane = so.lines.some((sol) => sol.mailroomLane === 'PARTIAL_DISPATCHED');
-    const lines: BoardLine[] = [];
+    const byLane = new Map<MailroomLane, BoardLine[]>();
+    for (const lane of MAILROOM_BOARD_LANES) {
+      byLane.set(lane, []);
+    }
 
     for (const sol of so.lines) {
       const open = openByLineId.get(sol.id);
       const remainingQty = open?.remainingQty ?? 0;
       const hasActivePartialHold = holdByLineId.has(sol.id);
-      if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
-        // PO summary on Outstanding items: only lines that still have balance on the PO.
-        if (remainingQty <= QTY_EPS) continue;
-      } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
-        continue;
-      }
-
       const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
-      lines.push({
+      const boardLine: BoardLine = {
         salesOrderLineId: sol.id,
         itemName: sol.itemName,
         remainingQty,
@@ -356,59 +438,54 @@ function buildCardsForLane(
         orderedQty: Number(sol.quantity),
         rate: Number(sol.rate),
         partialHold: holdByLineId.get(sol.id),
-      });
+      };
+
+      for (const lane of MAILROOM_BOARD_LANES) {
+        if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
+          if (remainingQty <= QTY_EPS) continue;
+        } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
+          continue;
+        }
+        byLane.get(lane)!.push(boardLine);
+      }
     }
 
-    if (lines.length === 0) continue;
-
-    if (lane === 'DISPATCHED') {
-      const shippedOnly = lines.filter((ln) => ln.deliveredQty > 0.0001);
-      if (shippedOnly.length === 0) continue;
-      lines.length = 0;
-      lines.push(...shippedOnly);
+    for (const lane of MAILROOM_BOARD_LANES) {
+      const card = assembleBoardCard(row, so, extract, byLane.get(lane)!, lane);
+      if (card) columns[laneColumnKey(lane)].push(card);
     }
-
-    const cardShipBy = lines.reduce((min, ln) => (ln.shipBy < min ? ln.shipBy : min), lines[0]!.shipBy);
-    const cardSla = worstSla(lines.map((l) => l.sla));
-    const orderedTotal = lines.reduce((s, l) => s + l.orderedQty, 0);
-    const deliveredTotal = lines.reduce((s, l) => s + l.deliveredQty, 0);
-    const remainingTotal = lines.reduce((s, l) => s + l.remainingQty, 0);
-    const fulfillmentPercent =
-      orderedTotal > 0 ? Math.min(100, Math.round((deliveredTotal / orderedTotal) * 100)) : 0;
-    const hasDelayedLine = lines.some((l) => l.partialHold?.delayed === true);
-
-    cards.push({
-      inboundId: row.id,
-      salesOrderId: so.id,
-      soNumber: so.soNumber,
-      customerName: so.customerName,
-      channel: row.channel,
-      externalPoNumber: extract?.externalPoNumber ?? null,
-      receivedAt: row.receivedAt.toISOString(),
-      shipBy: cardShipBy,
-      sla: cardSla,
-      lines,
-      lineCount: lines.length,
-      dispatchedLineQty: deliveredTotal,
-      remainingLineQty: remainingTotal,
-      fulfillmentPercent,
-      hasDelayedLine,
-    });
   }
 
-  return cards;
+  return columns;
 }
 
 /** @internal Integration/unit tests for Outstanding-items PO summaries (Phase 1). */
 export function buildMailroomBoardCardsForLaneForTest(
   inboundAccepted: InboundWithSo[],
-  openByLineId: Map<string, Awaited<ReturnType<typeof listOpenShipments>>[number]>,
+  openByLineId: Map<string, OpenShipmentRow>,
   lane: MailroomLane,
   today: string,
   defaultDays: number,
   holdByLineId: Map<string, PartialHoldView>,
 ): BoardCard[] {
   return buildCardsForLane(inboundAccepted, openByLineId, lane, today, defaultDays, holdByLineId);
+}
+
+/** @internal Unit tests — single-pass vs per-lane builder parity. */
+export function buildAllMailroomBoardColumnsForTest(
+  inboundAccepted: InboundWithSo[],
+  openByLineId: Map<string, OpenShipmentRow>,
+  today: string,
+  defaultDays: number,
+  holdByLineId: Map<string, PartialHoldView>,
+): MailroomBoardColumns {
+  return buildAllMailroomBoardColumns(
+    inboundAccepted,
+    openByLineId,
+    today,
+    defaultDays,
+    holdByLineId,
+  );
 }
 
 type InboundExtractPreview = {
@@ -714,7 +791,7 @@ export async function getMailroomBoard(
   role: string,
   query?: MailroomBoardQueryInput,
 ) {
-  await resolveProject(companyId, userId, role);
+  const projectId = await resolveProject(companyId, userId, role);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
 
@@ -733,13 +810,11 @@ export async function getMailroomBoard(
   const incomingPageSize = incomingLimit ?? MAILROOM_INCOMING_PAGE_SIZE;
 
   const [
-    openLines,
-  acceptedInboundTotal,
+    acceptedInboundTotal,
     incomingTotal,
     acceptedLoad,
     incomingLoad,
   ] = await Promise.all([
-    listOpenShipments(companyId, userId, role),
     prisma.inboundOrderMessage.count({
       where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
     }),
@@ -761,14 +836,12 @@ export async function getMailroomBoard(
   ]);
 
   const inboundAccepted = acceptedLoad.rows;
+  const boardSoIds = inboundAccepted
+    .map((r) => r.salesOrder?.id)
+    .filter((id): id is string => Boolean(id));
+  const openLines = await listOpenShipmentsForBoard(companyId, projectId, boardSoIds);
 
   const openByLineId = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
-  const openByOrder = new Map<string, typeof openLines>();
-  for (const l of openLines) {
-    const arr = openByOrder.get(l.salesOrderId) ?? [];
-    arr.push(l);
-    openByOrder.set(l.salesOrderId, arr);
-  }
 
   const needsReviewRaw = incomingLoad.rows;
   const needsReview = needsReviewRaw.map((row) => {
@@ -800,31 +873,17 @@ export async function getMailroomBoard(
     inboundRows.filter((r) => r.salesOrder).map((r) => [r.salesOrder!.id, r] as const),
   );
 
-  let openPos = buildCardsForLane(inboundRows, openByLineId, 'OPEN', today, defaultDays, holdByLineId);
-  let yetToDispatch = buildCardsForLane(
+  const built = buildAllMailroomBoardColumns(
     inboundRows,
     openByLineId,
-    'PACKAGING',
     today,
     defaultDays,
     holdByLineId,
   );
-  let partialDispatched = buildCardsForLane(
-    inboundRows,
-    openByLineId,
-    'PARTIAL_DISPATCHED',
-    today,
-    defaultDays,
-    holdByLineId,
-  );
-  let dispatched = buildCardsForLane(
-    inboundRows,
-    openByLineId,
-    'DISPATCHED',
-    today,
-    defaultDays,
-    holdByLineId,
-  );
+  let openPos = built.openPos;
+  let yetToDispatch = built.yetToDispatch;
+  let partialDispatched = built.partialDispatched;
+  let dispatched = built.dispatched;
 
   const filterCustomers = collectMailroomCustomerNames(
     needsReview,
@@ -976,12 +1035,32 @@ export async function exportMailroomBoardCsv(
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
 
+export type PatchMailroomLaneResult = {
+  updated: number;
+  lane: MailroomLane;
+  salesOrderLineIds: string[];
+  salesOrderIds: string[];
+};
+
+function patchMailroomLaneResult(
+  lane: MailroomLane,
+  salesOrderLineIds: string[],
+  salesOrderIds: Iterable<string>,
+): PatchMailroomLaneResult {
+  return {
+    updated: salesOrderLineIds.length,
+    lane,
+    salesOrderLineIds,
+    salesOrderIds: [...new Set(salesOrderIds)],
+  };
+}
+
 export async function patchMailroomLane(
   companyId: string,
   userId: string,
   role: string,
   input: PatchMailroomLaneInput,
-) {
+): Promise<PatchMailroomLaneResult> {
   await resolveProject(companyId, userId, role);
   if (input.lane === 'DISPATCHED') {
     throw ApiError.badRequest('Use dispatch proof to move lines to Dispatched');
@@ -1014,6 +1093,8 @@ export async function patchMailroomLane(
     throw ApiError.badRequest('Selected lines must share the same stage');
   }
   for (const line of lines) assertMailroomLaneTransition(line.mailroomLane, input.lane);
+
+  const affectedSalesOrderIds = [...new Set(lines.map((line) => line.salesOrderId))];
 
   // OPEN is the "To Be Dispatched" stage. Before moving into Packing,
   // compare every PO line's captured rate with the company's current master
@@ -1067,10 +1148,9 @@ export async function patchMailroomLane(
   // Validate the return-to-Packing operation before clearing any hold. A failed
   // validation must leave the line in Partial Dispatched with its active reason.
   if (input.lane === 'PACKAGING' && fromLane === 'PARTIAL_DISPATCHED') {
-    const salesOrderIds = [...new Set(lines.map((line) => line.salesOrderId))];
     const poLines = await prisma.salesOrderLine.findMany({
       where: {
-        salesOrderId: { in: salesOrderIds },
+        salesOrderId: { in: affectedSalesOrderIds },
         mailroomLane: 'PARTIAL_DISPATCHED',
         salesOrder: { companyId },
       },
@@ -1102,14 +1182,13 @@ export async function patchMailroomLane(
         data: { active: false, clearedAt: now },
       });
     });
-    return { updated: expandedIds.length, lane: input.lane };
+    return patchMailroomLaneResult(input.lane, expandedIds, affectedSalesOrderIds);
   }
 
   if (input.lane === 'PARTIAL_DISPATCHED') {
-    const salesOrderIds = [...new Set(lines.map((line) => line.salesOrderId))];
     const poLines = await prisma.salesOrderLine.findMany({
       where: {
-        salesOrderId: { in: salesOrderIds },
+        salesOrderId: { in: affectedSalesOrderIds },
         mailroomLane: fromLane,
         salesOrder: { companyId },
       },
@@ -1149,7 +1228,7 @@ export async function patchMailroomLane(
         await applyPartialHoldsForLines(companyId, userId, reasons, tx);
       }
     });
-    return { updated: expandedIds.length, lane: input.lane };
+    return patchMailroomLaneResult(input.lane, expandedIds, affectedSalesOrderIds);
   }
 
   const updated = await prisma.salesOrderLine.updateMany({
@@ -1159,7 +1238,11 @@ export async function patchMailroomLane(
   if (updated.count !== ids.length) {
     throw ApiError.conflict('One or more PO lines changed. Refresh and retry.');
   }
-  return { updated: ids.length, lane: input.lane };
+  return patchMailroomLaneResult(
+    input.lane,
+    ids,
+    lines.map((line) => line.salesOrderId),
+  );
 }
 
 export async function patchMailroomPartialReason(
