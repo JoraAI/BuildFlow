@@ -313,9 +313,9 @@ export function useMaterials(opts?: {
 
 export function useResources() {
   return useQuery({
-    queryKey: ['resources'] as const,
+    queryKey: ['resources', 'MATERIAL'] as const,
     queryFn: async () => {
-      const { data } = await apiFetchList<Resource>('/resources?limit=200');
+      const { data } = await apiFetchList<Resource>(buildMaterialsPath({ limit: 200, type: 'MATERIAL' }));
       return { data };
     },
     staleTime: 5 * 60 * 1000,
