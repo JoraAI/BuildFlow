@@ -318,6 +318,18 @@ describe('mailroom board SLA buckets', () => {
     expect(cards[0]!.lines.map((l) => l.salesOrderLineId)).toEqual(['line-open']);
   });
 
+  it('classifies mailroom lanes in bulk after partial dispatch quantities', () => {
+    const { classifyMailroomLanesAfterDispatch } = require('../../services/inbound-mailroom.service');
+    const r = classifyMailroomLanesAfterDispatch([
+      { id: 'a', quantity: 10, deliveredQty: 10 },
+      { id: 'b', quantity: 5, deliveredQty: 2 },
+      { id: 'c', quantity: 3, deliveredQty: 0 },
+    ]);
+    expect(r.anyOutstanding).toBe(true);
+    expect(r.dispatchedLineIds).toEqual(['a']);
+    expect(r.partialLineIds.sort()).toEqual(['b', 'c']);
+  });
+
   it('projects outstanding lines across the whole PO including unselected items', () => {
     const lines = [
       { id: 'pipe-a', quantity: 100, deliveredQty: 0 },

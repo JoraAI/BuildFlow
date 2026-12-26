@@ -1,5 +1,15 @@
-import type { MailroomColumnId } from '@/services/inbound-orders.queries';
-import type { MailroomPoCard } from '@/services/inbound-orders.queries';
+import type { MailroomBoardLine, MailroomColumnId, MailroomPoCard } from '@/services/inbound-orders.queries';
+
+/** All SO lines the clerk may ship or leave outstanding (matches server projectedOutstandingLineIds). */
+export function mailroomLinesForDispatchModal(card: MailroomPoCard): MailroomBoardLine[] {
+  return card.lines.filter(
+    (l) =>
+      l.remainingQty > 0.0001 &&
+      (l.mailroomLane === 'OPEN' ||
+        l.mailroomLane === 'PACKAGING' ||
+        l.mailroomLane === 'PARTIAL_DISPATCHED'),
+  );
+}
 
 /** Line ids included when dragging a whole PO card from a given column. */
 export function mailroomLineIdsForPoDrag(card: MailroomPoCard, sourceColumn: MailroomColumnId): string[] {

@@ -29,7 +29,7 @@ export function DispatchPostSuccess({
   const dispatchedLabel = formatDateTimeLabel(run.dispatchedAt ?? null);
   const firstBillable = challans.find((c) => c.salesOrderId && !c.invoice?.id);
   const transportHint =
-    run.vehicles[0]?.transportMode === 'THIRD_PARTY' ? 'Hired transport' : 'Own lorry';
+    run.vehicles[0]?.transportMode === 'THIRD_PARTY' ? 'Hired transport' : 'Own Vehicle';
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>

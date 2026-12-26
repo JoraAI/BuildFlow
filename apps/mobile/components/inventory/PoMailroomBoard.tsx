@@ -29,10 +29,12 @@ import {
   MAILROOM_COLUMNS,
   cardsForColumn,
   findMailroomPoCard,
+  mailroomPoCardWithAllLines,
   mailroomColumnForDroppable,
   parseInboundDraggableId,
   type MailroomColumnId,
 } from '@/components/inventory/mailroom-queue-lanes';
+import { mailroomDispatchMovePreset } from '@/components/inventory/mailroom-po-workflow';
 import { PoMailroomIncomingCard } from '@/components/inventory/PoMailroomIncomingCard';
 import { InboundOrderReviewModal } from '@/components/inventory/InboundOrderReviewModal';
 import { mailroomIncomingStubMessage } from '@/components/inventory/mailroom-incoming-stub';
@@ -44,6 +46,7 @@ import {
 import {
   MailroomDispatchConfirmModal,
   type MailroomDispatchPreset,
+  type MailroomDispatchSuccess,
 } from '@/components/inventory/MailroomDispatchConfirmModal';
 import {
   MailroomPartialReasonModal,
@@ -504,6 +507,8 @@ export function PoMailroomBoard() {
       dragKind: 'po' | 'line',
     ): Promise<'completed' | 'confirmation' | 'failed'> => {
       const moveKind = srcColumn === 'to_be_dispatched' ? ('po' as const) : dragKind;
+      const dispatchMove = mailroomDispatchMovePreset(boardData, payload, srcColumn, moveKind);
+      const dispatchCard = dispatchMove.card;
       if (!mailroomDragTransitionAllowed(srcColumn, destColumn)) {
         toast.error('That stage change is not allowed');
         return 'failed';
@@ -520,25 +525,22 @@ export function PoMailroomBoard() {
           toast.error('All outstanding quantities must be dispatched first');
           return 'failed';
         }
-        const lineIds = moveKind === 'po' && srcColumn === 'packing'
-          ? mailroomLineIdsForPoDrag(payload.card, 'packing')
-          : payload.lineIds;
         pendingMailroomMoveSource.current = srcColumn;
         mobilePendingDockTarget.current = destColumn;
         setDispatchModalKey((k) => k + 1);
-        setDispatchPreset({ card: payload.card, lineIds });
+        setDispatchPreset({ card: dispatchCard, lineIds: dispatchMove.lineIds });
         return 'confirmation';
       }
 
       if (destColumn === 'partial_dispatched') {
         const lineIds =
           moveKind === 'po'
-            ? payload.card.lines.map((l) => l.salesOrderLineId)
+            ? dispatchCard.lines.map((l) => l.salesOrderLineId)
             : payload.lineIds;
         pendingMailroomMoveSource.current = srcColumn;
         mobilePendingDockTarget.current = destColumn;
         setPartialModalKey((k) => k + 1);
-        setPartialPreset({ card: payload.card, lineIds });
+        setPartialPreset({ card: dispatchCard, lineIds });
         return 'confirmation';
       }
 
@@ -568,7 +570,7 @@ export function PoMailroomBoard() {
         return 'failed';
       }
     },
-    [patchLane],
+    [patchLane, boardData],
   );
 
   const focusMobileStage = useCallback(
@@ -582,8 +584,8 @@ export function PoMailroomBoard() {
     [mailroomCompactStages, boardFilters.stage],
   );
 
-  const refreshMailroomBoardInBackground = useCallback(() => {
-    void prefetchMailroomBoardRefresh(qc, apiBoardFilters);
+  const awaitMailroomBoardRefresh = useCallback(() => {
+    return prefetchMailroomBoardRefresh(qc, apiBoardFilters);
   }, [qc, apiBoardFilters]);
 
   const openMailroomPoDetail = useCallback(
@@ -618,7 +620,7 @@ export function PoMailroomBoard() {
   }, []);
 
   const afterLaneMoveCompleted = useCallback(
-    (
+    async (
       srcColumn: MailroomColumnId,
       destColumn: MailroomColumnId,
       opts?: { dispatchHadPartialBalance?: boolean },
@@ -628,9 +630,35 @@ export function PoMailroomBoard() {
           dispatchHadPartialBalance: opts?.dispatchHadPartialBalance,
         }),
       );
-      refreshMailroomBoardInBackground();
+      await awaitMailroomBoardRefresh();
     },
-    [refreshMailroomBoardInBackground, focusMobileStage],
+    [awaitMailroomBoardRefresh, focusMobileStage],
+  );
+
+  const handleDispatchConfirmSuccess = useCallback(
+    async (result?: MailroomDispatchSuccess) => {
+      setWorkflowScreenBusy(true);
+      const src = pendingMailroomMoveSource.current ?? 'packing';
+      const target = mobilePendingDockTarget.current;
+      try {
+        if (target) {
+          setMobileDockStates((current) => ({
+            ...current,
+            [target]: transitionWorkflowDockState(current[target], 'accepted'),
+          }));
+        }
+        dismissMailroomConfirmation();
+        await afterLaneMoveCompleted(src, 'dispatched', {
+          dispatchHadPartialBalance: result?.dispatchHadPartialBalance,
+        });
+        if (result?.dispatchHadPartialBalance) {
+          toast.info('Shipped qty is in Dispatched');
+        }
+      } finally {
+        setWorkflowScreenBusy(false);
+      }
+    },
+    [afterLaneMoveCompleted, dismissMailroomConfirmation],
   );
 
   const beginMailroomScreenTransition = useCallback(() => {
@@ -641,21 +669,25 @@ export function PoMailroomBoard() {
   }, []);
 
   const endMailroomScreenTransition = useCallback(
-    (opts?: { src?: MailroomColumnId; dest?: MailroomColumnId; dispatchHadPartialBalance?: boolean }) => {
+    async (opts?: {
+      src?: MailroomColumnId;
+      dest?: MailroomColumnId;
+      dispatchHadPartialBalance?: boolean;
+    }) => {
       try {
         if (opts?.src && opts?.dest) {
-          afterLaneMoveCompleted(opts.src, opts.dest, {
+          await afterLaneMoveCompleted(opts.src, opts.dest, {
             dispatchHadPartialBalance: opts.dispatchHadPartialBalance,
           });
         } else {
-          refreshMailroomBoardInBackground();
+          await awaitMailroomBoardRefresh();
         }
       } finally {
         workflowOperationLock.current = false;
         setWorkflowScreenBusy(false);
       }
     },
-    [afterLaneMoveCompleted, refreshMailroomBoardInBackground],
+    [afterLaneMoveCompleted, awaitMailroomBoardRefresh],
   );
 
   const handleInboundMailroomWorkflowTransition = useCallback(
@@ -721,7 +753,7 @@ export function PoMailroomBoard() {
             return;
           }
           if (moveResult === 'completed') {
-            afterLaneMoveCompleted(srcCol.column, destCol.column);
+            await afterLaneMoveCompleted(srcCol.column, destCol.column);
           }
         } catch {
           toast.error('Could not update mailroom stage');
@@ -899,7 +931,7 @@ export function PoMailroomBoard() {
           }
           mobilePendingDockTarget.current = null;
           if (result === 'failed') {
-            refreshMailroomBoardInBackground();
+            void awaitMailroomBoardRefresh();
           }
         } catch (error) {
           toast.error(errorMessageFromUnknown(error, 'Could not open dispatch'));
@@ -978,9 +1010,9 @@ export function PoMailroomBoard() {
           [target]: transitionWorkflowDockState(current[target], dockVisual),
         }));
         if (result === 'completed') {
-          afterLaneMoveCompleted(snapshot.sourceColumn, target);
+          await afterLaneMoveCompleted(snapshot.sourceColumn, target);
         } else if (result === 'failed') {
-          refreshMailroomBoardInBackground();
+          void awaitMailroomBoardRefresh();
         }
       } catch (error) {
         if (!isMoveStale()) {
@@ -1009,7 +1041,7 @@ export function PoMailroomBoard() {
     poFlightScale,
     poFlightOpacity,
     afterLaneMoveCompleted,
-    refreshMailroomBoardInBackground,
+    awaitMailroomBoardRefresh,
   ]);
 
   const renderWorkflowDockStations = useCallback(() => {
@@ -1096,7 +1128,7 @@ export function PoMailroomBoard() {
         }
         pendingMailroomMoveSource.current = null;
         toast.success('Moved to Outstanding items');
-        afterLaneMoveCompleted(src, 'partial_dispatched');
+        await afterLaneMoveCompleted(src, 'partial_dispatched');
       } catch (e) {
         toast.error(errorMessageFromUnknown(e, 'Could not save reasons'));
         throw e;
@@ -1338,11 +1370,6 @@ export function PoMailroomBoard() {
             flexGrow: mailroomCompactStages ? 1 : 0,
           }}
         >
-          {showMobileWorkflowUi && allowDrag && cards.length > 0 ? (
-            <Text className="text-[10px] text-muted text-center px-2 pb-3">
-              Hold ≡ ~0.3s, then drop on the glass destination that opens below (hinged bin).
-            </Text>
-          ) : null}
           {cards.length === 0 ? (
             <View className="py-4 px-2 items-center gap-2">
               <Text className="text-[11px] text-muted text-center">
@@ -1854,27 +1881,7 @@ export function PoMailroomBoard() {
           setDispatchPreset(null);
           dismissMailroomConfirmation();
         }}
-        onSuccess={async (result) => {
-          setWorkflowScreenBusy(true);
-          setDetailSalesOrderId(null);
-          const src = pendingMailroomMoveSource.current ?? 'packing';
-          const target = mobilePendingDockTarget.current;
-          if (target) {
-            setMobileDockStates((current) => ({ ...current, [target]: transitionWorkflowDockState(current[target], 'accepted') }));
-          }
-          dismissMailroomConfirmation();
-          try {
-            afterLaneMoveCompleted(src, 'dispatched', {
-              dispatchHadPartialBalance: result?.dispatchHadPartialBalance,
-            });
-            if (result?.dispatchHadPartialBalance) {
-              toast.info('Shipped qty is in Dispatched');
-            }
-          } finally {
-            setDispatchPreset(null);
-            setWorkflowScreenBusy(false);
-          }
-        }}
+        onSuccess={handleDispatchConfirmSuccess}
       />
 
 
@@ -1949,7 +1956,7 @@ export function PoMailroomBoard() {
                     try {
                       await deleteInbound.mutateAsync(inboundId);
                       toast.success('Customer PO deleted');
-                      refreshMailroomBoardInBackground();
+                      await awaitMailroomBoardRefresh();
                     } catch (e) {
                       toast.error(errorMessageFromUnknown(e, 'Could not delete customer PO'));
                     } finally {

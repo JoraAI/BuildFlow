@@ -1,4 +1,4 @@
-import type { MailroomPoCard } from '@/services/inbound-orders.queries';
+import type { MailroomBoardLine, MailroomPoCard } from '@/services/inbound-orders.queries';
 import { isMailroomStageTransitionAllowed, type MailroomStageId } from '@buildflow/shared';
 
 export type MailroomColumnId = MailroomStageId;
@@ -20,7 +20,7 @@ export const MAILROOM_COLUMNS: Array<{
     column: 'po',
     droppableId: 'mailroom-col-po',
     title: 'PO',
-    subtitle: 'Incoming POs from Email & WhatsApp',
+    subtitle: 'New POs from WhatsApp, email, upload, quote, and manual orders',
     borderClass: 'border-sky-500/60',
     headerClass: 'bg-sky-500/10',
     accentClass: 'text-sky-700',
@@ -106,6 +106,27 @@ export function cardsForColumn(column: MailroomColumnId, board: MailroomBoardCol
   if (column === 'packing') return board.yetToDispatch;
   if (column === 'partial_dispatched') return board.partialDispatched ?? [];
   return board.dispatched;
+}
+
+/** Merge line rows from every board column for one sales order (checkout, quote, email, multi-lane POs). */
+export function mailroomPoCardWithAllLines(
+  board: MailroomBoardColumns,
+  salesOrderId: string,
+  preferColumn?: MailroomColumnId,
+): MailroomPoCard | undefined {
+  const base = findMailroomPoCard(board, salesOrderId, preferColumn);
+  if (!base) return undefined;
+  const byLine = new Map<string, MailroomBoardLine>();
+  for (const col of MAILROOM_COLUMNS) {
+    if (col.column === 'po') continue;
+    const card = cardsForColumn(col.column, board).find((c) => c.salesOrderId === salesOrderId);
+    if (!card) continue;
+    for (const line of card.lines) {
+      byLine.set(line.salesOrderLineId, line);
+    }
+  }
+  if (byLine.size <= base.lines.length) return base;
+  return { ...base, lines: [...byLine.values()] };
 }
 
 export function findMailroomPoCard(

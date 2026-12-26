@@ -2,6 +2,7 @@
  * Enterprise mailroom — upload dispatch proof, verify matches, pick vehicle, approve dispatch.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   View,
   Text,
@@ -24,17 +25,24 @@ import {
   useRejectMailroomDispatch,
   useUploadExternalInvoice,
   type ExternalInvoiceMatchRow,
+  type MailroomBoard,
   type MailroomPoCard,
 } from '@/services/inbound-orders.queries';
 import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
 import { readInboundPoFileAsBase64 } from '@/hooks/useInboundPoUpload';
 import { poLabelFromCard } from '@/components/inventory/PoMailroomPoCard';
+import { mailroomLinesForDispatchModal } from '@/components/inventory/mailroom-line-ids';
+import { applyMailroomDispatchOptimistic } from '@/components/inventory/mailroom-board-optimistic';
+import { mailroomDispatchProofInboundId } from '@/components/inventory/mailroom-po-workflow';
 import { MailroomPartialReasonCategoryGrid } from '@/components/inventory/MailroomPartialReasonCategoryGrid';
 import {
   mailroomPartialReasonExplanation,
 } from '@/components/inventory/mailroom-partial-reason-helpers';
 import type { MailroomPartialReasonCategory } from '@buildflow/shared';
-import { isMailroomDispatchAlreadyDoneError } from '@/utils/mailroom-dispatch-errors';
+import {
+  isMailroomDispatchAlreadyDoneError,
+  isMailroomDispatchTransactionLostError,
+} from '@/utils/mailroom-dispatch-errors';
 
 type RowState = ExternalInvoiceMatchRow & { quantity: string; selected: boolean };
 
@@ -56,6 +64,7 @@ type Props = {
 
 export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSuccess }: Props) {
   const { isPhone } = useViewport();
+  const qc = useQueryClient();
   const upload = useUploadExternalInvoice();
   const confirm = useConfirmMailroomDispatch();
   const directDispatch = useDirectVehicleDispatch();
@@ -75,10 +84,14 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const [partialReasonCategory, setPartialReasonCategory] =
     useState<MailroomPartialReasonCategory>('STOCK_UNAVAILABLE');
   const [partialDispatchNote, setPartialDispatchNote] = useState('');
-  const [finishingAfterApprove, setFinishingAfterApprove] = useState(false);
+  const [approveSubmitting, setApproveSubmitting] = useState(false);
   const approveInFlightRef = useRef(false);
+  const presetInitKeyRef = useRef<string | null>(null);
   const confirmBusy =
-    confirm.isPending || directDispatch.isPending || reject.isPending || finishingAfterApprove;
+    approveSubmitting ||
+    confirm.isPending ||
+    directDispatch.isPending ||
+    reject.isPending;
 
   const reset = useCallback(() => {
     setDocumentId(null);
@@ -93,7 +106,8 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     setDriverName('');
     setPartialReasonCategory('STOCK_UNAVAILABLE');
     setPartialDispatchNote('');
-    setFinishingAfterApprove(false);
+    setApproveSubmitting(false);
+    approveInFlightRef.current = false;
   }, []);
 
   const rowsFromUpload = useCallback((uploaded: ExternalInvoiceMatchRow[]): RowState[] => {
@@ -112,24 +126,29 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
 
   useEffect(() => {
     if (!visible) {
+      presetInitKeyRef.current = null;
       reset();
       return;
     }
     if (!preset) return;
+    const initKey = `${preset.card.salesOrderId}:${[...preset.lineIds].sort().join(',')}`;
+    if (presetInitKeyRef.current === initKey) return;
+    presetInitKeyRef.current = initKey;
     reset();
     const preselect = new Set(preset.lineIds);
-    const seeded: RowState[] = preset.card.lines
-      .filter((l) => preselect.has(l.salesOrderLineId))
-      .map((l) => ({
+    const seeded: RowState[] = mailroomLinesForDispatchModal(preset.card).map((l) => {
+      const selected = preselect.has(l.salesOrderLineId);
+      return {
         salesOrderLineId: l.salesOrderLineId,
         itemName: l.itemName,
         suggestedQty: l.remainingQty,
         maxQty: l.remainingQty,
         confidence: 1,
         invoiceDescription: l.itemName,
-        quantity: String(l.remainingQty),
-        selected: true,
-      }));
+        quantity: selected ? String(l.remainingQty) : '0',
+        selected,
+      };
+    });
     setMatches(seeded);
   }, [visible, preset, reset]);
 
@@ -152,9 +171,10 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
           mimeType: asset.mimeType ?? undefined,
           file: asset.file,
         });
+        const inboundOrderMessageId = mailroomDispatchProofInboundId(preset.card);
         const res = await upload.mutateAsync({
           salesOrderId: preset.card.salesOrderId,
-          ...(preset.card.inboundId ? { inboundOrderMessageId: preset.card.inboundId } : {}),
+          ...(inboundOrderMessageId ? { inboundOrderMessageId } : {}),
           ...file,
         });
         setDocumentId(res.documentId);
@@ -166,12 +186,21 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         );
         setExtractionMethod(res.extractionMethod ?? null);
         setExtractWarning(res.extractWarning ?? null);
-        setMatches(rowsFromUpload(res.matches));
-        toast.success(
-          res.extractedLines?.length
-            ? 'Invoice read with AI — matched lines are selected below'
-            : 'Proof saved — select lines manually to dispatch',
-        );
+        const nextRows = rowsFromUpload(res.matches);
+        setMatches(nextRows);
+        const autoMatched = res.matches.some((m) => m.invoiceMatched === true);
+        const anyLineSelected = nextRows.some((r) => r.selected);
+        if (!autoMatched) {
+          toast.warning(
+            res.extractedLines?.length
+              ? 'Invoice read, but nothing matched this PO — tick the lines you are shipping'
+              : 'Could not read line items from the file — tick the lines you are shipping',
+          );
+        } else if (anyLineSelected) {
+          toast.success('Invoice read — matched lines are selected below');
+        } else {
+          toast.warning('Invoice read — tick at least one line below to dispatch');
+        }
       } catch (e) {
         const msg = errorMessageFromUnknown(e, 'Could not upload dispatch proof');
         setUploadError(msg);
@@ -183,10 +212,50 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     })();
   };
 
-  const applyFleet = (f: FleetVehicle) => {
+  const applyFleet = useCallback((f: FleetVehicle) => {
     setFleetVehicleId(f.id);
     setDriverName(f.defaultDriverName ?? '');
-  };
+  }, []);
+
+  const fleetVehicles = fleetQ.data ?? [];
+  const soleFleetVehicle = fleetVehicles.length === 1 ? fleetVehicles[0]! : null;
+  /** Avoid “tap Approve twice” when the sole vehicle is auto-picked in useEffect after first paint. */
+  const resolvedFleetVehicleId = fleetVehicleId ?? soleFleetVehicle?.id ?? null;
+  const resolvedDriverName =
+    fleetVehicleId != null
+      ? driverName
+      : soleFleetVehicle
+        ? (soleFleetVehicle.defaultDriverName ?? '')
+        : driverName;
+  const fleetChoicesLoading = visible && (fleetQ.isPending || fleetQ.isFetching) && fleetVehicles.length === 0;
+
+  useEffect(() => {
+    if (!visible || fleetVehicleId) return;
+    if (soleFleetVehicle) applyFleet(soleFleetVehicle);
+  }, [visible, fleetVehicleId, soleFleetVehicle, applyFleet]);
+
+  const dispatchProofMatch = useMemo(() => {
+    const proofOnFile = Boolean(documentId);
+    const autoMatchedCount = matches.filter((m) => m.invoiceMatched === true).length;
+    const selectedCount = matches.filter((m) => m.selected).length;
+    const invoiceDidNotAutoMatch =
+      proofOnFile && matches.length > 0 && autoMatchedCount === 0;
+    const mustSelectLinesToContinue =
+      proofOnFile && matches.length > 0 && selectedCount === 0;
+    const pickLinesMessage = invoiceDidNotAutoMatch
+      ? 'This invoice did not match this PO. Tick at least one line below before you can approve dispatch.'
+      : mustSelectLinesToContinue
+        ? 'Select at least one line on the list below to continue.'
+        : 'Select at least one line to ship';
+    return {
+      proofOnFile,
+      autoMatchedCount,
+      selectedCount,
+      invoiceDidNotAutoMatch,
+      mustSelectLinesToContinue,
+      pickLinesMessage,
+    };
+  }, [documentId, matches]);
 
   const validation = useMemo(() => {
     const selected = matches.filter((r) => r.selected);
@@ -212,9 +281,21 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     const hasUncheckedLines =
       matches.length > 0 && selected.length > 0 && matches.some((r) => !r.selected);
     const needsPartialReason = hasQtyShortfallOnSelected || hasUncheckedLines;
+    const linesBlocked =
+      selected.length === 0
+        ? dispatchProofMatch.mustSelectLinesToContinue
+          ? dispatchProofMatch.pickLinesMessage
+          : 'Select at least one line to ship'
+        : null;
     return {
-      vehicle: fleetVehicleId ? null : 'Select a vehicle to dispatch',
-      lines: selected.length === 0 ? 'Select at least one line to ship' : null,
+      vehicle: fleetChoicesLoading
+        ? 'Loading vehicles…'
+        : fleetVehicles.length === 0
+          ? 'Add a fleet vehicle in Settings before dispatching'
+          : resolvedFleetVehicleId
+            ? null
+            : 'Select a vehicle to dispatch',
+      lines: linesBlocked,
       partialNote:
         needsPartialReason &&
         partialReasonCategory === 'OTHER' &&
@@ -224,85 +305,191 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
       lineQtyErrors,
       needsPartialReason,
       canApprove:
-        Boolean(fleetVehicleId) &&
+        !fleetChoicesLoading &&
+        Boolean(resolvedFleetVehicleId) &&
         selected.length > 0 &&
         Object.keys(lineQtyErrors).length === 0 &&
         (!needsPartialReason ||
           (partialReasonCategory !== 'OTHER' || Boolean(partialDispatchNote.trim()))),
     };
-  }, [matches, fleetVehicleId, partialDispatchNote, partialReasonCategory]);
+  }, [
+    matches,
+    resolvedFleetVehicleId,
+    fleetChoicesLoading,
+    fleetVehicles.length,
+    partialDispatchNote,
+    partialReasonCategory,
+    dispatchProofMatch,
+  ]);
+
+  const patchBoardAfterDispatch = useCallback(
+    (input: {
+      salesOrderId: string;
+      matches: Array<{ salesOrderLineId: string; quantity: number }>;
+      partialReason?: {
+        reasonCategory: string;
+        explanation: string;
+        expectedResolutionAt?: string | null;
+      };
+    }) => {
+      qc.setQueriesData<MailroomBoard>(
+        { queryKey: ['inbound-orders', 'mailroom-board'] },
+        (board: MailroomBoard | undefined) =>
+          board ? applyMailroomDispatchOptimistic(board, input) : board,
+      );
+    },
+    [qc],
+  );
 
   const finishDispatchSuccess = useCallback(
-    async (hasOutstanding: boolean) => {
+    async (
+      hasOutstanding: boolean,
+      cachePatch?: {
+        salesOrderId: string;
+        matches: Array<{ salesOrderLineId: string; quantity: number }>;
+        partialReason?: {
+          reasonCategory: string;
+          explanation: string;
+          expectedResolutionAt?: string | null;
+        };
+      },
+    ) => {
+      if (cachePatch) {
+        try {
+          patchBoardAfterDispatch(cachePatch);
+        } catch {
+          // Dispatch already saved — never block success on optimistic cache.
+        }
+      }
       toast.success('Dispatched — stock updated');
-      setFinishingAfterApprove(true);
+      approveInFlightRef.current = false;
+      setApproveSubmitting(false);
+      onClose();
       try {
+        await onSuccess({ dispatchHadPartialBalance: hasOutstanding });
+      } catch {
+        toast.info('Dispatch saved — finishing board refresh…');
         try {
           await onSuccess({ dispatchHadPartialBalance: hasOutstanding });
         } catch {
-          // API dispatch already succeeded — do not show a false failure toast.
-          toast.info('Dispatch saved — finishing board refresh…');
+          // Dispatch succeeded; board refresh is best-effort after modal close.
         }
-        onClose();
-      } finally {
-        setFinishingAfterApprove(false);
-        approveInFlightRef.current = false;
       }
     },
-    [onClose, onSuccess],
+    [onClose, onSuccess, patchBoardAfterDispatch],
   );
 
-  const approve = () => {
+  const runDispatchApprove = useCallback(() => {
+    if (uploadBusy || approveSubmitting || approveInFlightRef.current) return;
+    if (confirm.isPending || directDispatch.isPending) return;
+    if (documentId && !matches.some((r) => r.selected)) {
+      toast.error(dispatchProofMatch.pickLinesMessage);
+      return;
+    }
+    if (!validation.canApprove) {
+      const hint =
+        validation.vehicle ??
+        validation.lines ??
+        validation.partialNote ??
+        'Complete vehicle, lines, and any outstanding reason before approving';
+      toast.error(hint);
+      return;
+    }
+    const vehicleId = resolvedFleetVehicleId;
+    if (!vehicleId) {
+      toast.error(fleetChoicesLoading ? 'Still loading vehicles — try again in a moment' : 'Select a vehicle to dispatch');
+      return;
+    }
+    const salesOrderId = preset?.card.salesOrderId;
+    if (!salesOrderId) {
+      toast.error('Select a purchase order before dispatching');
+      return;
+    }
+
+    approveInFlightRef.current = true;
+    setApproveSubmitting(true);
+
+    const selected = matches.filter((r) => r.selected);
+    const hasOutstanding = validation.needsPartialReason;
+    const dispatchInput = {
+      fleetVehicleId: vehicleId,
+      driverName: resolvedDriverName.trim() || null,
+      matches: selected.map((r) => ({
+        salesOrderLineId: r.salesOrderLineId,
+        quantity: Number(r.quantity),
+        selected: true,
+      })),
+      partialReason: hasOutstanding
+        ? {
+            reasonCategory: partialReasonCategory,
+            explanation: mailroomPartialReasonExplanation(
+              partialReasonCategory,
+              partialDispatchNote,
+            ),
+          }
+        : undefined,
+    };
+
     void (async () => {
-      if (uploadBusy || approveInFlightRef.current || confirm.isPending || directDispatch.isPending) return;
-      if (!validation.canApprove) return;
-      const selected = matches.filter((r) => r.selected);
-      const hasOutstanding = validation.needsPartialReason;
-      const vehicleId = fleetVehicleId;
-      if (!vehicleId) return;
-      approveInFlightRef.current = true;
-      const dispatchInput = {
-        fleetVehicleId: vehicleId,
-        driverName: driverName.trim() || null,
-        matches: selected.map((r) => ({
-          salesOrderLineId: r.salesOrderLineId,
-          quantity: Number(r.quantity),
-          selected: true,
-        })),
-        partialReason: hasOutstanding
-          ? {
-              reasonCategory: partialReasonCategory,
-              explanation: mailroomPartialReasonExplanation(
-                partialReasonCategory,
-                partialDispatchNote,
-              ),
-            }
-          : undefined,
-      };
       try {
         if (documentId) {
           await confirm.mutateAsync({ documentId, ...dispatchInput });
-        } else if (preset) {
+        } else {
+          // Same API for email/WhatsApp (inbound), checkout, quote, and manual SOs.
           await directDispatch.mutateAsync({
-            salesOrderId: preset.card.salesOrderId,
+            salesOrderId,
             ...dispatchInput,
           });
-        } else {
-          toast.error('Select a purchase order before dispatching');
-          approveInFlightRef.current = false;
-          return;
         }
-        await finishDispatchSuccess(hasOutstanding);
+        const cachePatch = {
+          salesOrderId,
+          matches: dispatchInput.matches,
+          partialReason: dispatchInput.partialReason,
+        };
+        await finishDispatchSuccess(hasOutstanding, cachePatch);
       } catch (e) {
         if (isMailroomDispatchAlreadyDoneError(e)) {
-          await finishDispatchSuccess(hasOutstanding);
+          const cachePatch = {
+            salesOrderId,
+            matches: dispatchInput.matches,
+            partialReason: dispatchInput.partialReason,
+          };
+          await finishDispatchSuccess(hasOutstanding, cachePatch);
           return;
         }
-        toast.error(errorMessageFromUnknown(e, 'Could not confirm dispatch'));
+        const msg = errorMessageFromUnknown(e, 'Could not confirm dispatch');
+        if (isMailroomDispatchTransactionLostError(e)) {
+          toast.error(
+            'Dispatch timed out on the server. Refresh the mailroom — if the PO moved, you are done; if it is still in Packing, approve once more.',
+          );
+        } else {
+          toast.error(
+            /outstanding|partial/i.test(msg)
+              ? `${msg} Tick every line you are shipping, set quantities, and choose a reason for what stays on the PO.`
+              : msg,
+          );
+        }
         approveInFlightRef.current = false;
+        setApproveSubmitting(false);
       }
     })();
-  };
+  }, [
+    uploadBusy,
+    approveSubmitting,
+    confirm,
+    directDispatch,
+    documentId,
+    dispatchProofMatch.pickLinesMessage,
+    fleetChoicesLoading,
+    finishDispatchSuccess,
+    resolvedDriverName,
+    resolvedFleetVehicleId,
+    matches,
+    partialDispatchNote,
+    partialReasonCategory,
+    preset?.card.salesOrderId,
+    validation,
+  ]);
 
   const dismissBlocked = uploadBusy || confirmBusy;
 
@@ -334,21 +521,37 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         className="flex-1"
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Pressable className="flex-1 bg-black/40 justify-end" onPress={dismissBlocked ? undefined : onClose}>
+        <Pressable
+          className="flex-1 bg-black/40 justify-end"
+          onPress={
+            dismissBlocked
+              ? undefined
+              : (event) => {
+                  if (Platform.OS === 'web') {
+                    const ne = (event as unknown as { nativeEvent?: { target?: EventTarget | null; currentTarget?: EventTarget | null } })
+                      .nativeEvent;
+                    if (
+                      ne?.target &&
+                      ne?.currentTarget &&
+                      ne.target !== ne.currentTarget
+                    ) {
+                      return;
+                    }
+                  }
+                  onClose();
+                }
+          }
+        >
           <Pressable
             className={`bg-card rounded-t-2xl max-h-[92%] ${isPhone ? '' : 'mx-auto w-full max-w-lg'}`}
-            onPress={(e) => e.stopPropagation()}
+            onPress={(e) => e.stopPropagation?.()}
           >
             {(uploadBusy || confirmBusy) ? (
               <View className="absolute inset-0 z-20 bg-black/25 items-center justify-center rounded-t-2xl">
                 <View className="bg-card rounded-xl px-5 py-4 items-center border border-border">
                   <ActivityIndicator size="large" />
                   <Text className="text-sm font-semibold text-text mt-3">
-                    {uploadBusy
-                      ? 'Reading invoice…'
-                      : finishingAfterApprove
-                        ? 'Updating mailroom…'
-                        : 'Confirming dispatch…'}
+                    {uploadBusy ? 'Reading invoice…' : 'Confirming dispatch…'}
                   </Text>
                 </View>
               </View>
@@ -368,7 +571,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 <Ionicons name="close" size={24} color="#64748b" />
               </Pressable>
             </View>
-            <ScrollView className="px-4 py-3" keyboardShouldPersistTaps="handled">
+            <ScrollView className="px-4 py-3" keyboardShouldPersistTaps="always">
               <Button
                 label={
                   uploadBusy
@@ -383,12 +586,38 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 disabled={uploadBusy || confirmBusy}
               />
               {documentId && proofFilename ? (
-                <View className="mt-3 mb-2 rounded-xl border-2 border-emerald-600/50 bg-emerald-500/10 px-3 py-3">
+                <View
+                  className={`mt-3 mb-2 rounded-xl border-2 px-3 py-3 ${
+                    dispatchProofMatch.invoiceDidNotAutoMatch
+                      ? 'border-amber-500 bg-amber-500/15'
+                      : dispatchProofMatch.mustSelectLinesToContinue
+                        ? 'border-amber-600/70 bg-amber-500/10'
+                        : 'border-emerald-600/50 bg-emerald-500/10'
+                  }`}
+                >
                   <View className="flex-row items-center gap-2">
-                    <Ionicons name="checkmark-circle" size={22} color="#059669" />
+                    <Ionicons
+                      name={
+                        dispatchProofMatch.invoiceDidNotAutoMatch ||
+                        dispatchProofMatch.mustSelectLinesToContinue
+                          ? 'alert-circle'
+                          : 'checkmark-circle'
+                      }
+                      size={22}
+                      color={
+                        dispatchProofMatch.invoiceDidNotAutoMatch ||
+                        dispatchProofMatch.mustSelectLinesToContinue
+                          ? '#d97706'
+                          : '#059669'
+                      }
+                    />
                     <View className="flex-1 min-w-0">
                       <Text className="text-xs font-bold text-text uppercase tracking-wide">
-                        Proof on file
+                        {dispatchProofMatch.invoiceDidNotAutoMatch
+                          ? 'Proof uploaded — no automatic match'
+                          : dispatchProofMatch.mustSelectLinesToContinue
+                            ? 'Proof uploaded — select lines to ship'
+                            : 'Proof on file'}
                       </Text>
                       <Text className="text-sm font-semibold text-text mt-0.5" numberOfLines={2}>
                         {proofFilename}
@@ -439,12 +668,12 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
               ) : null}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-3">
                 <View className="flex-row gap-2">
-                  {(fleetQ.data ?? []).map((f: FleetVehicle) => (
+                  {fleetVehicles.map((f: FleetVehicle) => (
                     <Pressable
                       key={f.id}
                       onPress={() => applyFleet(f)}
                       className={`px-3 py-2 rounded-xl border ${
-                        fleetVehicleId === f.id ? 'border-primary bg-primary/10' : 'border-border'
+                        resolvedFleetVehicleId === f.id ? 'border-primary bg-primary/10' : 'border-border'
                       }`}
                     >
                       <Text className="text-xs font-semibold text-text">
@@ -461,16 +690,47 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 onChangeText={setDriverName}
               />
 
-              {validation.lines ? (
+              {dispatchProofMatch.mustSelectLinesToContinue ? (
+                <View className="mb-3 rounded-xl border-2 border-amber-500 bg-amber-500/15 px-3 py-3">
+                  <Text className="text-sm font-bold text-amber-950">
+                    {dispatchProofMatch.invoiceDidNotAutoMatch
+                      ? 'Invoice did not match this PO'
+                      : 'Confirm what you are shipping'}
+                  </Text>
+                  <Text className="text-xs text-amber-950/90 mt-1 leading-5">
+                    {dispatchProofMatch.pickLinesMessage} Dispatch cannot continue until at least one line is
+                    selected.
+                  </Text>
+                </View>
+              ) : null}
+              {validation.lines && !dispatchProofMatch.mustSelectLinesToContinue ? (
                 <Text className="text-xs text-danger mb-2">{validation.lines}</Text>
               ) : null}
               {matches.length > 0 ? (
                 <>
                   <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
-                    Verify quantities
+                    {documentId ? 'Match invoice to PO lines' : 'Verify quantities'}
                   </Text>
-                  {matches.map((r) => (
-                    <Card key={r.salesOrderLineId} className="p-3 mb-2 border border-border">
+                  {documentId && dispatchProofMatch.autoMatchedCount > 0 ? (
+                    <Text className="text-[11px] text-muted mb-2">
+                      Lines on the invoice are pre-selected. Untick or adjust anything that should stay in Packing.
+                    </Text>
+                  ) : null}
+                  {matches.map((r) => {
+                    const emphasizePick =
+                      dispatchProofMatch.proofOnFile &&
+                      (dispatchProofMatch.mustSelectLinesToContinue || !r.invoiceMatched);
+                    return (
+                    <Card
+                      key={r.salesOrderLineId}
+                      className={`p-3 mb-2 border-2 ${
+                        r.selected
+                          ? 'border-emerald-600/55 bg-emerald-500/8'
+                          : emphasizePick
+                            ? 'border-amber-500 bg-amber-500/12'
+                            : 'border-border'
+                      }`}
+                    >
                       <Pressable onPress={() =>
                         setMatches((prev) =>
                           prev.map((x) =>
@@ -495,11 +755,12 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         </View>
                         {documentId ? (
                           <Text
-                            className={`text-[10px] mt-1 ml-6 ${
-                              r.invoiceMatched ? 'text-emerald-700' : 'text-muted'
+                            className={`text-[10px] mt-1 ml-6 font-medium ${
+                              r.invoiceMatched ? 'text-emerald-800' : 'text-amber-900'
                             }`}
                           >
-                            {r.invoiceMatched ? 'On invoice' : 'Not on invoice'} · {r.invoiceDescription}
+                            {r.invoiceMatched ? 'On invoice' : 'Not on invoice — select only if you are shipping it'} ·{' '}
+                            {r.invoiceDescription}
                           </Text>
                         ) : null}
                       </Pressable>
@@ -526,15 +787,16 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         <Text className="text-[10px] text-muted mt-1">Max {r.maxQty}</Text>
                       )}
                     </Card>
-                  ))}
+                  );
+                  })}
                   {validation.needsPartialReason ? (
                     <View className="mt-4 pt-3 border-t border-border">
                       <Text className="text-xs font-semibold text-muted uppercase tracking-wide mb-1">
                         Reason for outstanding
                       </Text>
                       <Text className="text-[11px] text-muted mb-3">
-                        Unchecked lines or partial quantities stay on this PO — pick one reason for everything
-                        left outstanding.
+                        Unchecked lines, partial quantities, or items not on this truck stay on the PO (including
+                        other checkout lines) — pick one reason for everything left outstanding.
                       </Text>
                       <MailroomPartialReasonCategoryGrid
                         reasonCategory={partialReasonCategory}
@@ -561,7 +823,10 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 </>
               ) : null}
             </ScrollView>
-            <View className="px-4 pb-4 pt-2 flex-row gap-2 border-t border-border">
+            <View
+              className="px-4 pb-4 pt-2 flex-row gap-2 border-t border-border"
+              onStartShouldSetResponder={() => true}
+            >
               <Button
                 label="Cancel"
                 variant="secondary"
@@ -573,7 +838,8 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                 label="Approve dispatch"
                 variant="accent"
                 className="flex-1"
-                onPress={approve}
+                loading={confirmBusy && !uploadBusy}
+                onPress={runDispatchApprove}
                 disabled={!preset || uploadBusy || confirmBusy || !validation.canApprove}
               />
             </View>

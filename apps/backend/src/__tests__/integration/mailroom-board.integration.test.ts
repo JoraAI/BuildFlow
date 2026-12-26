@@ -474,6 +474,95 @@ describe('PO mailroom board (integration)', () => {
     }
   });
 
+  async function seedEmailInboundMultiLine(externalKey: string) {
+    const id = randomUUID();
+    await prisma.inboundOrderMessage.create({
+      data: {
+        id,
+        companyId,
+        channel: 'EMAIL',
+        externalId: `email-${externalKey}`,
+        status: 'NEEDS_REVIEW',
+        receivedAt: new Date(),
+        attachments: [],
+        extractJson: {
+          customerName: `Email buyer ${externalKey}`,
+          externalPoNumber: `EPO-${externalKey}`,
+          lines: [],
+        },
+      },
+    });
+    const patched = await authPatch(token, `${INBOUND}/${id}`, {
+      customerName: `Email buyer ${externalKey}`,
+      externalPoNumber: `EPO-${externalKey}`,
+      lines: [
+        {
+          description: `Mailroom A ${suffix}`,
+          quantity: 6,
+          unit: 'NOS',
+          rate: 100,
+          resourceId: resourceA,
+          keep: true,
+        },
+        {
+          description: `Mailroom B ${suffix}`,
+          quantity: 4,
+          unit: 'NOS',
+          rate: 100,
+          resourceId: resourceB,
+          keep: true,
+        },
+      ],
+    });
+    expect(patched.status).toBe(200);
+    const soLines = patched.body.data.salesOrder?.lines as Array<{ id: string }>;
+    expect(soLines?.length).toBe(2);
+    return {
+      inboundId: id,
+      salesOrderId: patched.body.data.salesOrderId as string,
+      lineA: soLines![0]!.id,
+      lineB: soLines![1]!.id,
+    };
+  }
+
+  it('email channel PO supports multi-line partial direct dispatch with outstanding reason', async () => {
+    const { inboundId: emailInboundId, salesOrderId: emailSoId, lineA: emailLineA, lineB: emailLineB } =
+      await seedEmailInboundMultiLine(`email-partial-${suffix}`);
+
+    const row = await prisma.inboundOrderMessage.findFirstOrThrow({ where: { id: emailInboundId } });
+    expect(row.channel).toBe('EMAIL');
+
+    const accepted = await authPost(token, `${INBOUND}/${emailInboundId}/accept`);
+    expect(accepted.status).toBe(200);
+
+    const pack = await authPatch(token, `${INBOUND}/mailroom-board/lane`, {
+      salesOrderLineIds: [emailLineA, emailLineB],
+      lane: 'PACKAGING',
+    });
+    expect(pack.status).toBe(200);
+
+    const dispatch = await authPost(token, `${INBOUND}/mailroom-board/direct-dispatch`, {
+      salesOrderId: emailSoId,
+      fleetVehicleId,
+      matches: [{ salesOrderLineId: emailLineA, quantity: 2, selected: true }],
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Email PO partial ship — remainder outstanding',
+        expectedResolutionAt: today,
+      },
+    });
+    expect(dispatch.status).toBe(200);
+
+    const board = await authGet(token, `${INBOUND}/mailroom-board`);
+    const hit = findBoardCard(board.body.data, emailSoId);
+    expect(hit?.lane).toBe('partial');
+    const lineIdsOnCard = new Set(
+      (hit?.card.lines ?? []).map((l: { salesOrderLineId?: string }) => l.salesOrderLineId),
+    );
+    expect(lineIdsOnCard.has(emailLineA)).toBe(true);
+    expect(lineIdsOnCard.has(emailLineB)).toBe(true);
+  });
+
   it('serializes simultaneous reject requests (reject/reject)', async () => {
     const { inboundId: doubleRejectId } = await seedReviewInbound(`reject-race-${suffix}`);
     const [r1, r2] = await Promise.all([

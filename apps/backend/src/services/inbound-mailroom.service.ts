@@ -308,45 +308,74 @@ export function projectedOutstandingLineIds(
   return outstandingIds;
 }
 
+/** @internal Unit tests — lane targets after dispatch qty is applied on SO lines. */
+export function classifyMailroomLanesAfterDispatch(
+  lines: Array<{ id: string; quantity: number; deliveredQty: number }>,
+): { partialLineIds: string[]; dispatchedLineIds: string[]; anyOutstanding: boolean } {
+  const partialLineIds: string[] = [];
+  const dispatchedLineIds: string[] = [];
+  let anyOutstanding = false;
+  for (const line of lines) {
+    const remaining = Number(line.quantity) - Number(line.deliveredQty);
+    if (remaining > QTY_EPS) {
+      anyOutstanding = true;
+      partialLineIds.push(line.id);
+    } else {
+      dispatchedLineIds.push(line.id);
+    }
+  }
+  return { partialLineIds, dispatchedLineIds, anyOutstanding };
+}
+
+const MAILROOM_LANE_ELIGIBLE = ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED'] as const;
+
+type MailroomDispatchDb = Pick<
+  Prisma.TransactionClient,
+  'salesOrderLine' | 'salesOrderLinePartialHold'
+>;
+
+/** Lane + partial-hold cleanup after deliveredQty changes. Runs outside the dispatch tx when possible. */
 async function syncMailroomLanesAfterDispatch(
-  tx: Prisma.TransactionClient,
+  db: MailroomDispatchDb,
   companyId: string,
   salesOrderId: string,
   dispatchedAt: Date,
 ): Promise<{ anyOutstanding: boolean }> {
-  const soLines = await tx.salesOrderLine.findMany({
+  const soLines = await db.salesOrderLine.findMany({
     where: { salesOrderId, salesOrder: { companyId } },
     select: { id: true, quantity: true, deliveredQty: true },
   });
-  let anyOutstanding = false;
-  for (const line of soLines) {
-    const remaining = Number(line.quantity) - Number(line.deliveredQty);
-    if (remaining > QTY_EPS) {
-      anyOutstanding = true;
-      await tx.salesOrderLine.updateMany({
-        where: {
-          id: line.id,
-          salesOrderId,
-          salesOrder: { companyId },
-          mailroomLane: { in: ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED'] },
-        },
-        data: { mailroomLane: 'PARTIAL_DISPATCHED' },
-      });
-    } else {
-      await tx.salesOrderLine.updateMany({
-        where: {
-          id: line.id,
-          salesOrderId,
-          salesOrder: { companyId },
-          mailroomLane: { in: ['OPEN', 'PACKAGING', 'PARTIAL_DISPATCHED'] },
-        },
-        data: { mailroomLane: 'DISPATCHED' },
-      });
-      await tx.salesOrderLinePartialHold.updateMany({
-        where: { companyId, salesOrderLineId: line.id, active: true },
-        data: { active: false, clearedAt: dispatchedAt },
-      });
-    }
+  const { partialLineIds, dispatchedLineIds, anyOutstanding } = classifyMailroomLanesAfterDispatch(
+    soLines.map((line) => ({
+      id: line.id,
+      quantity: Number(line.quantity),
+      deliveredQty: Number(line.deliveredQty),
+    })),
+  );
+  const laneEligible = {
+    salesOrderId,
+    salesOrder: { companyId },
+    mailroomLane: { in: [...MAILROOM_LANE_ELIGIBLE] },
+  };
+  if (partialLineIds.length > 0) {
+    await db.salesOrderLine.updateMany({
+      where: { id: { in: partialLineIds }, ...laneEligible },
+      data: { mailroomLane: 'PARTIAL_DISPATCHED' },
+    });
+  }
+  if (dispatchedLineIds.length > 0) {
+    await db.salesOrderLine.updateMany({
+      where: { id: { in: dispatchedLineIds }, ...laneEligible },
+      data: { mailroomLane: 'DISPATCHED' },
+    });
+    await db.salesOrderLinePartialHold.updateMany({
+      where: {
+        companyId,
+        salesOrderLineId: { in: dispatchedLineIds },
+        active: true,
+      },
+      data: { active: false, clearedAt: dispatchedAt },
+    });
   }
   return { anyOutstanding };
 }
@@ -1733,6 +1762,24 @@ async function cancelStaleMailroomDraftRuns(companyId: string, soNumber: string)
   });
 }
 
+async function applyMailroomPostDispatch(
+  companyId: string,
+  userId: string,
+  salesOrderId: string,
+  dispatchedAt: Date,
+  reasons: Parameters<typeof applyPartialHoldsForLines>[2],
+): Promise<void> {
+  const { anyOutstanding } = await syncMailroomLanesAfterDispatch(
+    prisma,
+    companyId,
+    salesOrderId,
+    dispatchedAt,
+  );
+  if (anyOutstanding) {
+    await applyPartialHoldsForLines(companyId, userId, reasons);
+  }
+}
+
 async function runVehicleDispatch(
   companyId: string,
   userId: string,
@@ -1745,6 +1792,7 @@ async function runVehicleDispatch(
     transporterName?: string | null;
     lines: Array<{ salesOrderLineId: string; quantity: number }>;
     onDispatchTransaction?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
+    afterDispatchCommitted?: (ctx: { runId: string }) => Promise<void>;
   },
 ) {
   const fleet = await assertFleetVehicleForCompany(companyId, opts.fleetVehicleId);
@@ -1778,6 +1826,7 @@ async function runVehicleDispatch(
   try {
     return await dispatchDeliveryRun(companyId, userId, role, draft.id, {
       onDispatchTransaction: opts.onDispatchTransaction,
+      onDispatchAfterCommit: opts.afterDispatchCommitted,
     });
   } catch (error) {
     // The draft is only a reservation. Remove it when the atomic dispatch
@@ -1880,15 +1929,6 @@ export async function confirmMailroomDispatch(
       quantity: m.quantity,
     })),
     onDispatchTransaction: async (tx, runId) => {
-      const { anyOutstanding } = await syncMailroomLanesAfterDispatch(
-        tx,
-        companyId,
-        doc.salesOrderId,
-        dispatchedAt,
-      );
-      if (anyOutstanding) {
-        await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      }
       const applied = await tx.externalDispatchDocument.updateMany({
         where: { id: doc.id, companyId, status: 'REVIEW' },
         data: {
@@ -1905,6 +1945,15 @@ export async function confirmMailroomDispatch(
       if (applied.count !== 1) {
         throw ApiError.conflict('Dispatch document was already processed. Refresh the mailroom.');
       }
+    },
+    afterDispatchCommitted: async () => {
+      await applyMailroomPostDispatch(
+        companyId,
+        userId,
+        doc.salesOrderId,
+        dispatchedAt,
+        reasons,
+      );
     },
   });
 }
@@ -2099,16 +2148,14 @@ export async function directVehicleDispatch(
       salesOrderLineId: m.salesOrderLineId,
       quantity: m.quantity,
     })),
-    onDispatchTransaction: async (tx) => {
-      const { anyOutstanding } = await syncMailroomLanesAfterDispatch(
-        tx,
+    afterDispatchCommitted: async () => {
+      await applyMailroomPostDispatch(
         companyId,
+        userId,
         input.salesOrderId,
         dispatchedAt,
+        reasons,
       );
-      if (anyOutstanding) {
-        await applyPartialHoldsForLines(companyId, userId, reasons, tx);
-      }
     },
   });
 }

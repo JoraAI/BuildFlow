@@ -140,7 +140,9 @@ export const mailroomBoardFilterSchema = z.object({
   receivedFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   receivedTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   customers: mailroomBoardCustomersQuery,
-  channel: z.enum(['EMAIL', 'WHATSAPP', 'QUOTE', 'MANUAL', 'ALL']).optional(),
+  channel: z
+    .enum(['EMAIL', 'WHATSAPP', 'UPLOAD', 'QUOTE', 'MANUAL', 'CHECKOUT', 'ALL'])
+    .optional(),
   reasonCategory: mailroomPartialReasonSchema.optional(),
   delayedOnly: z.coerce.boolean().optional(),
   partialAgingOnly: z.coerce.boolean().optional(),

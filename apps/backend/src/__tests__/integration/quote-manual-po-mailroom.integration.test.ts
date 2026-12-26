@@ -3,10 +3,11 @@
  */
 import { prisma } from '../../lib/prisma';
 import { CHECKOUT_MAILROOM_NOTES_MARKER, todayDateOnly } from '@buildflow/shared';
-import { authGet, authPost, registerInventoryAndLogin } from './test-helpers';
+import { authGet, authPatch, authPost, registerInventoryAndLogin } from './test-helpers';
 
 const INBOUND = '/api/inventory/inbound-orders';
 const TX = '/api/inventory/transactions';
+const FLEET = '/api/inventory/fleet-vehicles';
 
 async function assertEnterpriseSchema(): Promise<void> {
   const rows = await prisma.$queryRaw<Array<{ ready: boolean }>>`
@@ -28,7 +29,9 @@ describe('Quote and manual SO PO mailroom (integration)', () => {
   let companyId: string;
   let projectId: string;
   let resourceId: string;
+  let resourceId2: string;
   let locationBalanceBefore: number;
+  let fleetVehicleId: string;
 
   beforeAll(async () => {
     await assertEnterpriseSchema();
@@ -53,17 +56,40 @@ describe('Quote and manual SO PO mailroom (integration)', () => {
     expect(item.status).toBe(201);
     resourceId = item.body.data.id as string;
 
+    const item2 = await authPost(token, '/api/resources', {
+      name: `Quote item B ${suffix}`,
+      type: 'MATERIAL',
+      unit: 'NOS',
+      rate: 70,
+      costPrice: 35,
+      distributorRate: 70,
+      customerRate: 70,
+    });
+    expect(item2.status).toBe(201);
+    resourceId2 = item2.body.data.id as string;
+
     await authPost(token, '/api/inventory/stock/quick-receipt', {
       vendorName: 'Vendor',
       invoiceNumber: `GRN-QM-${suffix}`,
       receivedDate: today,
-      lines: [{ resourceId, quantity: 20, unitCost: 45 }],
+      lines: [
+        { resourceId, quantity: 20, unitCost: 45 },
+        { resourceId: resourceId2, quantity: 20, unitCost: 35 },
+      ],
     });
 
     const bal = await prisma.stockBalance.findFirst({
       where: { resourceId, location: { companyId, projectId } },
     });
     locationBalanceBefore = Number(bal?.quantity ?? 0);
+
+    const fleet = await authPost(token, FLEET, {
+      registrationNumber: `KA01QMP${suffix.slice(-4)}`,
+      displayName: `Van ${suffix}`,
+      ownership: 'OWN',
+    });
+    expect(fleet.status).toBe(201);
+    fleetVehicleId = fleet.body.data.id as string;
   });
 
   it('quote convert links PO inbox; confirm creates mailroom card and draft invoice without stock OUT', async () => {
@@ -141,17 +167,86 @@ describe('Quote and manual SO PO mailroom (integration)', () => {
       data: { status: 'CONFIRMED' },
     });
 
-    const board = await authGet(token, `${INBOUND}/mailroom-board?singlePage=true`);
-    expect(board.status).toBe(200);
-    const openCard = (board.body.data.openPos as Array<{ salesOrderId: string }>).find(
-      (c) => c.salesOrderId === salesOrderId,
+    const board = await authGet(
+      token,
+      `${INBOUND}/mailroom-board?singlePage=true&repairBoard=true`,
     );
+    expect(board.status).toBe(200);
+    const cards = [
+      ...(board.body.data.openPos as Array<{ salesOrderId: string }>),
+      ...(board.body.data.yetToDispatch as Array<{ salesOrderId: string }>),
+    ];
+    const openCard = cards.find((c) => c.salesOrderId === salesOrderId);
     expect(openCard).toBeTruthy();
 
     const inbound = await prisma.inboundOrderMessage.findFirst({
       where: { companyId, salesOrderId, channel: 'QUOTE' },
     });
     expect(inbound?.status).toBe('ACCEPTED');
+  });
+
+  it('multi-line quote partial dispatch requires outstanding reason like checkout', async () => {
+    const quote = await authPost(token, '/api/inventory/quotes', {
+      customerName: 'Multi-line quote',
+      quoteDate: today,
+      lines: [
+        { resourceId, quantity: 2, unit: 'NOS', rate: 90 },
+        { resourceId: resourceId2, quantity: 4, unit: 'NOS', rate: 70 },
+      ],
+    });
+    expect(quote.status).toBe(201);
+    const quoteId = quote.body.data.id as string;
+    await authPost(token, `/api/inventory/quotes/${quoteId}/action`, { action: 'send' });
+    await authPost(token, `/api/inventory/quotes/${quoteId}/action`, { action: 'accept' });
+    const convert = await authPost(token, `/api/inventory/quotes/${quoteId}/sales-order`);
+    const salesOrderId = convert.body.data.salesOrder.id as string;
+
+    const confirm = await authPost(token, `${TX}/sales-orders/${salesOrderId}/action`, { action: 'confirm' });
+    expect(confirm.status).toBe(200);
+
+    const inv = await prisma.invoice.findFirst({
+      where: { companyId, salesOrderId, notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER } },
+    });
+    expect(inv?.status).toBe('DRAFT');
+
+    const soLines = await prisma.salesOrderLine.findMany({ where: { salesOrderId }, orderBy: { id: 'asc' } });
+    expect(soLines.length).toBe(2);
+    const shipLineId = soLines[0]!.id;
+
+    const packBoth = await authPatch(token, `${INBOUND}/mailroom-board/lane`, {
+      salesOrderLineIds: soLines.map((l) => l.id),
+      lane: 'PACKAGING',
+    });
+    expect(packBoth.status).toBe(200);
+
+    const shipOneOnly = await authPost(token, `${INBOUND}/mailroom-board/direct-dispatch`, {
+      salesOrderId,
+      fleetVehicleId,
+      matches: [{ salesOrderLineId: shipLineId, quantity: 2 }],
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Quote mailroom — second line still packing',
+      },
+    });
+    expect(shipOneOnly.status).toBe(200);
+
+    const invAfter = await prisma.invoice.findFirst({
+      where: { id: inv!.id },
+      include: { lineItems: true },
+    });
+    const shippedItem = invAfter?.lineItems.find((li) => li.resourceId === resourceId);
+    expect(Number(shippedItem?.quantity)).toBe(2);
+    expect(invAfter?.status).toBe('SENT');
+
+    const line2 = await prisma.salesOrderLine.findFirst({ where: { id: soLines[1]!.id } });
+    expect(Number(line2?.deliveredQty)).toBe(0);
+    expect(['PACKAGING', 'PARTIAL_DISPATCHED']).toContain(line2?.mailroomLane);
+
+    const board = await authGet(token, `${INBOUND}/mailroom-board?singlePage=true`);
+    const partialCard = (board.body.data.partialDispatched as Array<{ salesOrderId: string; lines: unknown[] }>).find(
+      (c) => c.salesOrderId === salesOrderId,
+    );
+    expect(partialCard?.lines.length).toBeGreaterThanOrEqual(1);
   });
 
   it('manual SO with linkPoInbox follows same confirm path', async () => {

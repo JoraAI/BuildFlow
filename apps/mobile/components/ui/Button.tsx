@@ -9,6 +9,8 @@ type Size = 'sm' | 'md' | 'lg';
 interface ButtonProps {
   label: string;
   onPress?: () => void;
+  /** Fires on touch down (helps web approve/submit when the first click only dismisses keyboard). */
+  onPressIn?: () => void;
   variant?: Variant;
   size?: Size;
   loading?: boolean;
@@ -59,6 +61,7 @@ const textSizes: Record<Size, string> = {
 export function Button({
   label,
   onPress,
+  onPressIn,
   variant = 'primary',
   size = 'md',
   loading = false,
@@ -72,6 +75,7 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={onPressIn}
       disabled={disabled || loading}
       accessibilityLabel={accessibilityLabel ?? label}
       // FIX (UI-M11): Add hover and focus-visible states for web so the app

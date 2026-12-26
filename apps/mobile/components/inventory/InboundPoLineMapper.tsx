@@ -106,13 +106,16 @@ export function InboundPoLineMapper({
   const [phonePane, setPhonePane] = useState<'lines' | 'catalog'>('lines');
   const catalogListRef = useRef<FlatList<Resource>>(null);
 
+  const lineCount = lines.length;
   useEffect(() => {
     const first = lines.findIndex((l) => l.keep !== false && !l.resourceId);
     setActiveIdx((prev) => {
-      if (prev >= 0 && prev < lines.length && lines[prev]?.keep !== false) return prev;
+      if (prev >= 0 && prev < lineCount && lines[prev]?.keep !== false) return prev;
       return first >= 0 ? first : 0;
     });
-  }, [lines]);
+    // Only re-seat activeIdx when line count changes (not every mapping edit).
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lines read for first-unmapped scan
+  }, [lineCount]);
 
   const materialsQ = useMaterials({
     type: 'MATERIAL',
@@ -170,14 +173,6 @@ export function InboundPoLineMapper({
     return merged;
   }, [materialsQ.data?.data, extrasById, resolvedActiveResource, activeLine?.resourceId]);
 
-  useEffect(() => {
-    const resource = activeResourceQ.data;
-    if (!resource || !activeLine?.resourceId || activeLine.resourceId !== resource.id) return;
-    if (activeLine.resourceName === resource.name) return;
-    setLines((prev) =>
-      prev.map((l, i) => (i === activeIdx ? { ...l, resourceName: resource.name } : l)),
-    );
-  }, [activeResourceQ.data, activeLine?.resourceId, activeLine?.resourceName, activeIdx, setLines]);
   const suggestedIds = useMemo(
     () => new Set((activeLine?.catalogCandidates ?? []).map((c) => c.id)),
     [activeLine],
@@ -213,6 +208,9 @@ export function InboundPoLineMapper({
     [isPhone, lines],
   );
 
+  const scrollCatalogKey = `${activeIdx}:${activeLine?.resourceId ?? ''}:${
+    activeLine?.catalogCandidates?.[0]?.id ?? ''
+  }`;
   useEffect(() => {
     const catalogVisible = split || phonePane === 'catalog';
     if (!catalogVisible || catalogRows.length === 0) return;
@@ -222,7 +220,9 @@ export function InboundPoLineMapper({
       scrollCatalogToTarget(line);
     });
     return () => cancelAnimationFrame(frame);
-  }, [split, phonePane, activeIdx, catalogRows, lines, scrollCatalogToTarget]);
+    // catalogRows length gates first paint; avoid re-scroll on every materials refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollCatalogToTarget, lines[activeIdx]
+  }, [split, phonePane, scrollCatalogKey, catalogRows.length, scrollCatalogToTarget]);
 
   const mapActiveToResource = useCallback(
     (r: Resource) => {

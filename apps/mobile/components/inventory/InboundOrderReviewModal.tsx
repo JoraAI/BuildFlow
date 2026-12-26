@@ -1,7 +1,7 @@
 /**
  * PO inbox catalog check — shared by PO inbox and mailroom drag-to-Open.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Modal, Pressable, ScrollView, TextInput } from 'react-native';
 import {
   Badge,
@@ -94,15 +94,37 @@ export function InboundOrderReviewModal({
   const [lines, setLines] = useState<InboundOrderLine[]>(extract.lines ?? []);
   const [createQueue, setCreateQueue] = useState<number[] | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState(false);
+  const linesDirtyRef = useRef(false);
+
+  const serverExtractSeed = useMemo(() => {
+    if (!displayMessage) return '';
+    const e = (displayMessage.extractJson ?? { lines: [] }) as InboundOrderExtract;
+    const lines = e.lines ?? [];
+    const lineSig = lines
+      .map((l) => `${l.description}\t${l.quantity}\t${l.resourceId ?? ''}`)
+      .join('\n');
+    return `${displayMessage.id}|${displayMessage.status}|${e.customerName ?? ''}|${lineSig}`;
+  }, [displayMessage]);
 
   useEffect(() => {
-    if (!message) return;
-    const e = (message.extractJson ?? { lines: [] }) as InboundOrderExtract;
+    if (!displayMessage) return;
+    if (linesDirtyRef.current) return;
+    const e = (displayMessage.extractJson ?? { lines: [] }) as InboundOrderExtract;
     setCustomerName(e.customerName ?? '');
     setLines(e.lines ?? []);
     setCreateQueue(null);
     setPendingConfirm(false);
-  }, [message?.id, message?.extractJson, displayMessage?.id, displayMessage?.extractJson, message]);
+  }, [serverExtractSeed]);
+
+  const setLinesFromMapper: React.Dispatch<React.SetStateAction<InboundOrderLine[]>> = (action) => {
+    linesDirtyRef.current = true;
+    setLines(action);
+  };
+
+  useEffect(() => {
+    if (!message?.id) return;
+    linesDirtyRef.current = false;
+  }, [message?.id]);
 
   useEffect(() => {
     if (displayMessage?.status === 'ACCEPTED') onClose();
@@ -192,7 +214,7 @@ export function InboundOrderReviewModal({
     const [, ...rest] = createQueue;
     if (rest.length > 0) {
       setCreateQueue(rest);
-      setLines(nextLines);
+      setLinesFromMapper(nextLines);
       return;
     }
     setCreateQueue(null);
@@ -261,7 +283,12 @@ export function InboundOrderReviewModal({
             />
             <Text className="text-xs font-semibold text-muted mb-2">Map PO lines to stock</Text>
             {editable ? (
-              <InboundPoLineMapper key={message.id} lines={lines} setLines={setLines} editable />
+              <InboundPoLineMapper
+                key={message.id}
+                lines={lines}
+                setLines={setLinesFromMapper}
+                editable
+              />
             ) : (
               lines.map((line, idx) => (
                 <Card key={`${line.description}-${idx}`} className="p-3 mb-2">
@@ -318,7 +345,7 @@ export function InboundOrderReviewModal({
                     }
                   : l,
               );
-              setLines(next);
+              setLinesFromMapper(next);
               advanceCreateQueue(next);
             }}
             onSkipDrop={() => {
@@ -328,7 +355,7 @@ export function InboundOrderReviewModal({
                   ? { ...l, resourceId: null, resourceName: null, keep: false }
                   : l,
               );
-              setLines(next);
+              setLinesFromMapper(next);
               advanceCreateQueue(next);
             }}
             onCancel={() => {

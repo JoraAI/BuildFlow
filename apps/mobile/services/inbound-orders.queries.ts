@@ -270,7 +270,7 @@ export type MailroomBoardFilters = {
   shipByFrom?: string;
   shipByTo?: string;
   customers?: string[];
-  channel?: 'EMAIL' | 'WHATSAPP' | 'QUOTE' | 'MANUAL' | 'ALL';
+  channel?: 'EMAIL' | 'WHATSAPP' | 'UPLOAD' | 'QUOTE' | 'MANUAL' | 'CHECKOUT' | 'ALL';
   reasonCategory?: string;
   delayedOnly?: boolean;
   partialAgingOnly?: boolean;
@@ -670,7 +670,7 @@ export function useConfirmMailroomDispatch() {
           partialReasons: input.partialReasons,
         }),
       }),
-    onSuccess: () => invalidateMailroom(qc),
+    onSuccess: () => invalidateInboundListAndMailroom(qc),
   });
 }
 
@@ -707,7 +707,7 @@ export function useDirectVehicleDispatch() {
         method: 'POST',
         body: JSON.stringify(input),
       }),
-    onSuccess: () => invalidateMailroom(qc),
+    onSuccess: () => invalidateInboundListAndMailroom(qc),
   });
 }
 

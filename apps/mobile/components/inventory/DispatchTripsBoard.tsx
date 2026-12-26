@@ -309,7 +309,7 @@ export function DispatchTripsBoard({
             onPress={() => setLorry((p) => ({ ...p, transportMode: 'OWN', transporterName: '' }))}
             className={`px-2 py-1 rounded-md border ${lorry.transportMode === 'OWN' ? 'border-primary bg-primary/10' : 'border-border'}`}
           >
-            <Text className="text-[10px]">Own lorry</Text>
+            <Text className="text-[10px]">Own Vehicle</Text>
           </Pressable>
           <Pressable
             onPress={() => setLorry((p) => ({ ...p, transportMode: 'THIRD_PARTY' }))}

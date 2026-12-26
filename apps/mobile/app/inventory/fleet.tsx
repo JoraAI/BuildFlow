@@ -70,7 +70,7 @@ export default function FleetScreen() {
         <Input label="Default driver" value={driver} onChangeText={setDriver} />
         <View className="flex-row gap-2 my-2">
           <Button
-            label="Own lorry"
+            label="Own Vehicle"
             size="sm"
             variant={ownership === 'OWN' ? 'accent' : 'secondary'}
             onPress={() => setOwnership('OWN')}
@@ -91,7 +91,7 @@ export default function FleetScreen() {
         <Card key={v.id} className="mx-4 p-4 mb-2">
           <Text className="text-sm font-bold text-text">{v.registrationNumber}</Text>
           <Text className="text-xs text-muted">
-            {v.ownership === 'OWN' ? 'Own lorry' : 'Standing hire'}
+            {v.ownership === 'OWN' ? 'Own Vehicle' : 'Standing hire'}
             {v.displayName ? ` · ${v.displayName}` : ''}
           </Text>
           {v.defaultDriverName ? <Text className="text-[11px] text-muted">Driver {v.defaultDriverName}</Text> : null}

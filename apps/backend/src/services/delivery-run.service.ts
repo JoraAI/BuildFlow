@@ -28,6 +28,9 @@ async function resolveProject(companyId: string, userId: string, role: string) {
   return projectId;
 }
 
+/** Neon/serverless: challans + stock OUT only — mailroom lane sync runs after commit. */
+const DISPATCH_INTERACTIVE_TX = { maxWait: 15_000, timeout: 90_000 } as const;
+
 const runInclude = {
   vehicles: { include: { fleetVehicle: true } },
   lines: true,
@@ -489,6 +492,7 @@ export async function dispatchDeliveryRun(
     locationId?: string;
     dispatchedAt?: Date;
     onDispatchTransaction?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
+    onDispatchAfterCommit?: (ctx: { runId: string; dispatchedAt: Date }) => Promise<void>;
   },
 ) {
   const projectId = await resolveProject(companyId, userId, role);
@@ -518,6 +522,7 @@ export async function dispatchDeliveryRun(
   }
 
   const dispatchedAt = opts?.dispatchedAt ?? new Date();
+  const invoiceLinks: Array<{ salesOrderId: string | null; deliveryChallanId: string }> = [];
 
   const updated = await prisma.$transaction(async (tx) => {
     // Claim this draft inside the same transaction as challans and stock-out.
@@ -620,21 +625,41 @@ export async function dispatchDeliveryRun(
           batchCode: line.batchCode,
         })),
       });
-      const { attachCheckoutMailroomInvoiceMovements } = await import('./invoice.service');
-      await attachCheckoutMailroomInvoiceMovements(tx, companyId, g.salesOrderId, dc.id);
+      invoiceLinks.push({ salesOrderId: g.salesOrderId, deliveryChallanId: dc.id });
       for (const l of g.lines) soIds.push(l.salesOrderId);
     }
 
+    if (opts?.onDispatchTransaction) await opts.onDispatchTransaction(tx, run.id);
+
     await markSalesOrdersDeliveredIfComplete(tx, soIds);
 
-    const dispatchedRun = await tx.deliveryRun.update({
-      where: { id: run.id },
-      data: { status: 'DISPATCHED', dispatchedAt },
-      include: runInclude,
+    return tx.deliveryRun.findUniqueOrThrow({ where: { id: run.id }, include: runInclude });
+  }, DISPATCH_INTERACTIVE_TX);
+
+  // Dispatch stock is already committed — never fail the HTTP response on best-effort follow-ups.
+  if (opts?.onDispatchAfterCommit) {
+    try {
+      await opts.onDispatchAfterCommit({ runId: run.id, dispatchedAt });
+    } catch (err) {
+      console.error('[dispatchDeliveryRun] mailroom post-dispatch failed', {
+        runId: run.id,
+        companyId,
+        err,
+      });
+    }
+  }
+
+  const { attachCheckoutMailroomInvoiceMovements } = await import('./invoice.service');
+  for (const link of invoiceLinks) {
+    await prisma.$transaction(async (tx) => {
+      await attachCheckoutMailroomInvoiceMovements(
+        tx,
+        companyId,
+        link.salesOrderId,
+        link.deliveryChallanId,
+      );
     });
-    if (opts?.onDispatchTransaction) await opts.onDispatchTransaction(tx, run.id);
-    return dispatchedRun;
-  });
+  }
 
   try {
     const resourceIds = [...new Set(run.lines.map((l) => l.resourceId))];

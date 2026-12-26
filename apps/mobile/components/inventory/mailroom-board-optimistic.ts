@@ -19,6 +19,15 @@ type ColumnKey = 'openPos' | 'yetToDispatch' | 'partialDispatched' | 'dispatched
 
 const COLUMN_KEYS: ColumnKey[] = ['openPos', 'yetToDispatch', 'partialDispatched', 'dispatched'];
 
+function cloneBoardColumns(board: MailroomBoard): Pick<MailroomBoard, ColumnKey> {
+  return {
+    openPos: (board.openPos ?? []).map(cloneCard),
+    yetToDispatch: (board.yetToDispatch ?? []).map(cloneCard),
+    partialDispatched: (board.partialDispatched ?? []).map(cloneCard),
+    dispatched: (board.dispatched ?? []).map(cloneCard),
+  };
+}
+
 const LANE_TO_COLUMN: Record<MailroomLane, ColumnKey> = {
   OPEN: 'openPos',
   PACKAGING: 'yetToDispatch',
@@ -199,21 +208,87 @@ export function applyMailroomLanePatchOptimistic(
   patch: MailroomLanePatchOptimistic,
 ): MailroomBoard {
   const lineIdSet = new Set(patch.salesOrderLineIds);
-  const draft: MailroomBoard = {
-    ...board,
-    openPos: board.openPos.map(cloneCard),
-    yetToDispatch: board.yetToDispatch.map(cloneCard),
-    partialDispatched: board.partialDispatched.map(cloneCard),
-    dispatched: board.dispatched.map(cloneCard),
-  };
+  const columns = cloneBoardColumns(board);
+  const draft: MailroomBoard = { ...board, ...columns };
 
   for (const key of COLUMN_KEYS) {
-    for (const card of draft[key]) {
+    for (const card of draft[key] ?? []) {
       for (const line of card.lines) {
         if (lineIdSet.has(line.salesOrderLineId)) {
           line.mailroomLane = patch.lane;
+          // Server clears partial holds when returning outstanding lines to Packing.
+          if (patch.lane === 'PACKAGING') {
+            line.partialHold = undefined;
+          }
         }
       }
+    }
+  }
+
+  return repartitionBoard(draft);
+}
+
+export type MailroomDispatchOptimisticInput = {
+  salesOrderId: string;
+  matches: Array<{ salesOrderLineId: string; quantity: number }>;
+  partialReason?: {
+    reasonCategory: string;
+    explanation: string;
+    expectedResolutionAt?: string | null;
+  };
+};
+
+/** Mirror server `syncMailroomLanesAfterDispatch` + holds — all channels (checkout, quote, inbound). */
+export function applyMailroomDispatchOptimistic(
+  board: MailroomBoard,
+  input: MailroomDispatchOptimisticInput,
+): MailroomBoard {
+  if (input.matches.length === 0) return board;
+  const shipped = new Map(
+    input.matches.map((m) => [m.salesOrderLineId, Math.max(0, m.quantity)] as const),
+  );
+
+  const columns = cloneBoardColumns(board);
+  const draft: MailroomBoard = { ...board, ...columns };
+
+  const touchLine = (line: MailroomBoardLine) => {
+    const add = shipped.get(line.salesOrderLineId);
+    if (add == null || add <= QTY_EPS) return;
+    line.deliveredQty = Math.min(line.orderedQty, line.deliveredQty + add);
+    line.remainingQty = Math.max(0, line.orderedQty - line.deliveredQty);
+  };
+
+  const orderLines: MailroomBoardLine[] = [];
+  for (const key of COLUMN_KEYS) {
+    for (const card of draft[key] ?? []) {
+      if (card.salesOrderId !== input.salesOrderId) continue;
+      for (const line of card.lines) {
+        touchLine(line);
+        orderLines.push(line);
+      }
+    }
+  }
+  if (orderLines.length === 0) return board;
+
+  const anyOutstanding = orderLines.some((l) => l.remainingQty > QTY_EPS);
+  const nowIso = new Date().toISOString();
+  for (const line of orderLines) {
+    if (line.remainingQty > QTY_EPS) {
+      line.mailroomLane = 'PARTIAL_DISPATCHED';
+      if (anyOutstanding && input.partialReason) {
+        line.partialHold = {
+          reasonCategory: input.partialReason.reasonCategory,
+          explanation: input.partialReason.explanation,
+          partialSinceAt: nowIso,
+          outstandingDays: 0,
+          delayed: false,
+          expectedResolutionAt: input.partialReason.expectedResolutionAt ?? null,
+          assignedTo: null,
+        };
+      }
+    } else if (line.deliveredQty > QTY_EPS) {
+      line.mailroomLane = 'DISPATCHED';
+      line.partialHold = undefined;
     }
   }
 

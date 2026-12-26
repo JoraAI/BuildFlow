@@ -19,7 +19,7 @@ import type { MailroomBoardFlow } from '@/components/inventory/mailroom-board-la
 
 export type MailroomBoardFilterState = {
   q: string;
-  channel: 'ALL' | 'EMAIL' | 'WHATSAPP' | 'QUOTE' | 'MANUAL';
+  channel: 'ALL' | 'EMAIL' | 'WHATSAPP' | 'UPLOAD' | 'QUOTE' | 'MANUAL' | 'CHECKOUT';
   stage: 'all' | MailroomColumnId;
   customers: string[];
   receivedFrom: string;
@@ -60,6 +60,8 @@ const CHANNEL_OPTIONS: SelectOption[] = [
   { value: 'WHATSAPP', title: 'WhatsApp' },
   { value: 'QUOTE', title: 'Quote' },
   { value: 'MANUAL', title: 'Manual order' },
+  { value: 'CHECKOUT', title: 'Checkout' },
+  { value: 'UPLOAD', title: 'Upload' },
 ];
 
 const DELAYED_OPTIONS: SelectOption[] = [

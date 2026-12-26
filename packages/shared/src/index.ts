@@ -24,6 +24,7 @@ export * from './utils/mailroom-sla';
 export * from './mailroom/partial-dispatch';
 export * from './mailroom/transitions';
 export * from './mailroom/checkout-mailroom';
+export * from './mailroom/po-channels';
 export * from './utils/procurement-eligibility';
 
 /* ------------------------------------------------------------------ */

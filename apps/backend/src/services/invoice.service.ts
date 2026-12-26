@@ -1671,11 +1671,12 @@ export async function attachCheckoutMailroomInvoiceMovements(
     },
     orderBy: { createdAt: 'asc' },
   });
-  if (!movement) return;
-  await tx.invoice.update({
-    where: { id: inv.id },
-    data: { stockMovementId: movement.id },
-  });
+  if (movement) {
+    await tx.invoice.update({
+      where: { id: inv.id },
+      data: { stockMovementId: movement.id },
+    });
+  }
   await syncMailroomQueueInvoiceToDispatch(tx, companyId, salesOrderId);
 }
 
