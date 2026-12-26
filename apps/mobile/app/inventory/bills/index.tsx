@@ -440,7 +440,7 @@ function NewBillModal({
         <Pressable
           onPress={(e) => e.stopPropagation()}
           className={`bg-card w-full overflow-hidden ${
-            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-lg max-h-[85%]'
+            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-2xl max-h-[90%]'
           }`}
         >
           <View className="px-5 pt-4 pb-3 border-b border-border flex-row items-center justify-between shrink-0">
@@ -497,7 +497,11 @@ function NewBillModal({
               <LineEditor
                 lines={materialLines}
                 setLines={setMaterialLines}
+                layoutMode="stacked"
+                rateLabel="Buy ₹"
                 rateOverrides={buyRateOverrides}
+                pickCache={pickCache}
+                onResourcePicked={onResourcePicked}
                 priceHint="Pick items from your catalog. Rates default to buy cost; edit to match the supplier invoice."
               />
             ) : (

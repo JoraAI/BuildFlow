@@ -267,6 +267,8 @@ export function LineEditor({
   /** Share pick cache with the parent modal for MRP / submit validation. */
   pickCache: externalPickCache,
   onResourcePicked: externalRemember,
+  layoutMode = 'auto',
+  rateLabel = 'Selling ₹',
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;
@@ -280,9 +282,12 @@ export function LineEditor({
   priceHint?: string;
   pickCache?: Map<string, Resource>;
   onResourcePicked?: (resource: Resource) => void;
+  layoutMode?: 'auto' | 'stacked' | 'table';
+  rateLabel?: string;
 }) {
   const { isPhone } = useViewport();
-  const tableMode = !isPhone;
+  const tableMode =
+    layoutMode === 'stacked' ? false : layoutMode === 'table' ? true : !isPhone;
   const internalPick = useResourcePickCache();
   const pickCache = externalPickCache ?? internalPick.cache;
   const remember = externalRemember ?? internalPick.remember;
@@ -428,7 +433,7 @@ export function LineEditor({
               {returnMode ? 'On doc' : 'Stock'}
             </Text>
             <Text className="w-[84px] text-[11px] font-bold text-muted uppercase">Qty</Text>
-            <Text className="w-[100px] text-[11px] font-bold text-muted uppercase">Selling ₹</Text>
+            <Text className="w-[100px] text-[11px] font-bold text-muted uppercase">{rateLabel}</Text>
             <Text className="w-[72px] text-[11px] font-bold text-muted uppercase">GST %</Text>
             <View className="w-8" />
           </View>
@@ -585,8 +590,8 @@ export function LineEditor({
                     <Input label="Qty" value={l.quantity} onChangeText={(v) => patch(l.key, 'quantity', v)} keyboardType="numeric" />
                   </View>
                   <View className="flex-1">
-                    <Input label="Selling ₹" value={l.rate} onChangeText={(v) => patch(l.key, 'rate', v)} keyboardType="numeric" />
-                  </View>
+                    <Input label={rateLabel} value={l.rate} onChangeText={(v) => patch(l.key, 'rate', v)} keyboardType="numeric" />
+                    </View>
                   <View className="w-[80px]">
                     <Input label="GST %" value={l.gstRate} onChangeText={(v) => patch(l.key, 'gstRate', v)} keyboardType="numeric" />
                   </View>
