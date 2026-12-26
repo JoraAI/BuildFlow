@@ -5,7 +5,7 @@ import { randomUUID } from 'crypto';
 import { Prisma, type InboundCatalogAliasEventType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
-import { normalizeKey } from './inbound-catalog-match';
+import { aliasDescriptionKeysFuzzyEquivalent, normalizeKey } from './inbound-catalog-match';
 import { parseProductSpecs } from './product-spec-parse';
 import type {
   ProductAliasListQuery,
@@ -420,6 +420,28 @@ export async function patchProductAlias(
         },
       });
     }
+    if (body.status && body.status !== existing.status) {
+      const eventType =
+        body.status === 'REJECTED'
+          ? 'REJECTED'
+          : body.status === 'DEACTIVATED'
+            ? 'DEACTIVATED'
+            : body.status === 'ACTIVE'
+              ? 'REACTIVATED'
+              : null;
+      if (eventType) {
+        await tx.inboundCatalogAliasEvent.create({
+          data: {
+            id: randomUUID(),
+            companyId,
+            aliasId: id,
+            eventType,
+            payload: { previousStatus: existing.status, status: body.status } as Prisma.InputJsonValue,
+            actorUserId: userId,
+          },
+        });
+      }
+    }
     return row;
   });
 }
@@ -465,6 +487,16 @@ export async function promoteCustomerAliasToCompany(
       where: { id: aliasId, companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
     });
     if (!source) throw ApiError.notFound('Active customer alias not found');
+
+    const allCustomerAliases = await tx.inboundCatalogAlias.findMany({
+      where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
+      select: { id: true, normalizedKey: true, resourceId: true, customerId: true },
+    });
+    const linkedCustomerAliases = allCustomerAliases.filter(
+      (row) =>
+        row.resourceId === source.resourceId &&
+        aliasDescriptionKeysFuzzyEquivalent(row.normalizedKey, source.normalizedKey),
+    );
 
     const existingCompanyAlias = await tx.inboundCatalogAlias.findUnique({
       where: {
@@ -529,7 +561,15 @@ export async function promoteCustomerAliasToCompany(
         companyId,
         aliasId: pending.id,
         eventType: 'PROMOTED_COMPANY',
-        payload: { fromCustomerAliasId: aliasId } as Prisma.InputJsonValue,
+        payload: {
+          fromCustomerAliasId: aliasId,
+          linkedCustomerAliasIds: linkedCustomerAliases.map((r) => r.id),
+          linkedNormalizedKeys: [...new Set(linkedCustomerAliases.map((r) => r.normalizedKey))],
+          preservedCustomerScopes: linkedCustomerAliases.map((r) => ({
+            aliasId: r.id,
+            customerId: r.customerId,
+          })),
+        } as Prisma.InputJsonValue,
         actorUserId: userId,
       },
     });

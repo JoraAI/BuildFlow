@@ -1,4 +1,5 @@
 import {
+  aliasDescriptionKeysFuzzyEquivalent,
   emptyInboundAliasLookup,
   normalizeKey,
   normalizeKeyLegacyAscii,
@@ -35,5 +36,22 @@ describe('inbound catalog alias keys', () => {
     expect(hit.resourceId).toBe('resource-legacy');
     expect(hit.method).toBe('COMPANY_ALIAS');
     expect(hit.aliasKey).toBe('desc:50mm');
+  });
+
+  it('treats spacing and casing variants as fuzzy-equivalent alias keys', () => {
+    const heavy = normalizeKey('MS Pipe Heavy 40mm');
+    const loose = normalizeKey('MS PIPE 40 MM');
+    expect(aliasDescriptionKeysFuzzyEquivalent(heavy, loose)).toBe(true);
+  });
+
+  it('resolves a learned alias via fuzzy-equivalent PO wording', () => {
+    const lookup = emptyInboundAliasLookup();
+    const stored = normalizeKey('MS Pipe Heavy 40mm');
+    lookup.companyByDescription.set(stored, 'pipe-id');
+    lookup.aliasIdByKey.set(`company:desc:${stored}`, 'alias-1');
+    const hit = resolveAliasResourceId({ description: 'MS PIPE 40 MM', sku: null }, lookup);
+    expect(hit.resourceId).toBe('pipe-id');
+    expect(hit.method).toBe('COMPANY_ALIAS');
+    expect(hit.aliasId).toBe('alias-1');
   });
 });

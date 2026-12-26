@@ -162,6 +162,67 @@ describe('inbound catalog alias integration', () => {
     await prisma.resource.deleteMany({ where: { companyId } });
   });
 
+  it('auto-promotes when customers agree via fuzzy-equivalent descriptions and keeps all customer rows', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Fuzzy ${randomUUID().slice(0, 6)}`,
+    });
+
+    const resource = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'MS Pipe 40mm',
+        sku: 'MSFZ',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 50,
+        gstRate: 18,
+      },
+    });
+    const c1 = await prisma.customer.create({
+      data: { companyId, name: 'FZ1', phone: `88${String(Date.now()).slice(-9)}` },
+    });
+    const c2 = await prisma.customer.create({
+      data: { companyId, name: 'FZ2', phone: `89${String(Date.now()).slice(-9)}` },
+    });
+
+    const descHeavy = 'MS Pipe Heavy 40mm';
+    const descLoose = 'MS PIPE 40 MM';
+    await upsertInboundCatalogAliasesFromLines(companyId, [poLine(descHeavy, resource.id)], {
+      customerId: c1.id,
+      userId,
+      learnMode: 'ACCEPT',
+    });
+    await upsertInboundCatalogAliasesFromLines(companyId, [poLine(descLoose, resource.id)], {
+      customerId: c2.id,
+      userId,
+      learnMode: 'ACCEPT',
+    });
+
+    const customerRows = await prisma.inboundCatalogAlias.count({
+      where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
+    });
+    expect(customerRows).toBe(2);
+
+    const pendingCompany = await prisma.inboundCatalogAlias.findFirst({
+      where: { companyId, scope: 'COMPANY', status: 'PENDING_REVIEW' },
+    });
+    expect(pendingCompany?.resourceId).toBe(resource.id);
+
+    const promoteEvent = await prisma.inboundCatalogAliasEvent.findFirst({
+      where: { companyId, eventType: 'PROMOTED_COMPANY', aliasId: pendingCompany!.id },
+    });
+    const payload = promoteEvent?.payload as { linkedCustomerAliasIds?: string[] } | null;
+    expect(payload?.linkedCustomerAliasIds?.length).toBe(2);
+
+    await prisma.inboundCatalogAliasEvent.deleteMany({ where: { companyId } });
+    await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
+    await prisma.customer.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
+
   it('does not promote when customers map same description to different resources', async () => {
     if (!ready) return;
 
@@ -349,6 +410,10 @@ describe('inbound catalog alias integration', () => {
     await recordInboundAliasReuseBatch(companyId, [row.id, row.id]);
     const after = await prisma.inboundCatalogAlias.findUniqueOrThrow({ where: { id: row.id } });
     expect(after.usageCount).toBe(before + 1);
+    const reusedEvents = await prisma.inboundCatalogAliasEvent.count({
+      where: { companyId, aliasId: row.id, eventType: 'REUSED' },
+    });
+    expect(reusedEvents).toBe(1);
 
     await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
     await prisma.customer.deleteMany({ where: { companyId } });

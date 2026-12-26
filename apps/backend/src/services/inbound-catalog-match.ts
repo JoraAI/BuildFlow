@@ -130,19 +130,102 @@ export function normalizeKey(v: string): string {
     .trim();
 }
 
+const METRIC_UNIT_ABBREVS = new Set([
+  'mm',
+  'cm',
+  'm',
+  'in',
+  'inch',
+  'kg',
+  'g',
+  'l',
+  'ltr',
+  'lt',
+  'nos',
+  'no',
+  'pc',
+  'pcs',
+  'ft',
+]);
+
+/** Join separated quantity + unit tokens (`40 mm` → `40mm`) for alias equivalence. */
+export function collapseMetricUnitsInKey(key: string): string {
+  return key.replace(/\b(\d+(?:\.\d+)?)\s+([a-z]{1,5})\b/gi, (whole, num, unitRaw) => {
+    const unit = String(unitRaw).toLowerCase();
+    if (METRIC_UNIT_ABBREVS.has(unit)) return `${num}${unit}`;
+    return whole;
+  });
+}
+
+export function compactAliasKey(key: string): string {
+  return collapseMetricUnitsInKey(key).replace(/\s+/g, '');
+}
+
+function aliasDescriptionTokenSet(key: string): Set<string> {
+  const tokens = collapseMetricUnitsInKey(key)
+    .split(/\s+/)
+    .filter((t) => t.length >= 1);
+  return new Set(tokens);
+}
+
+/** Whether two normalized description keys should share one learned alias (spacing / casing / light wording). */
+export function aliasDescriptionKeysFuzzyEquivalent(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const collapsedA = collapseMetricUnitsInKey(a);
+  const collapsedB = collapseMetricUnitsInKey(b);
+  if (collapsedA === collapsedB) return true;
+  if (compactAliasKey(collapsedA) === compactAliasKey(collapsedB)) return true;
+  const ta = aliasDescriptionTokenSet(a);
+  const tb = aliasDescriptionTokenSet(b);
+  let inter = 0;
+  for (const t of ta) {
+    if (tb.has(t)) inter++;
+  }
+  const union = ta.size + tb.size - inter;
+  if (union === 0) return false;
+  return inter / union >= 0.75;
+}
+
+/** Fast-path alias lookup keys for a PO description (exact + legacy + unit/spacing folds). */
+export function aliasDescriptionLookupVariants(raw: string): string[] {
+  const primary = normalizeKey(raw);
+  const legacy = normalizeKeyLegacyAscii(raw);
+  const collapsed = collapseMetricUnitsInKey(primary);
+  const compact = compactAliasKey(collapsed);
+  const out: string[] = [];
+  for (const k of [primary, legacy, collapsed, compact]) {
+    if (k.length >= 2 && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 function lookupAliasMap(
   map: Map<string, string>,
   primaryKey: string,
   raw: string,
 ): { resourceId: string; matchedKey: string } | undefined {
-  if (primaryKey.length >= 2) {
-    const hit = map.get(primaryKey);
-    if (hit) return { resourceId: hit, matchedKey: primaryKey };
+  for (const key of aliasDescriptionLookupVariants(raw)) {
+    if (key.length < 2) continue;
+    const hit = map.get(key);
+    if (hit) return { resourceId: hit, matchedKey: key };
   }
-  const legacyKey = normalizeKeyLegacyAscii(raw);
-  if (legacyKey.length >= 2 && legacyKey !== primaryKey) {
-    const legacyHit = map.get(legacyKey);
-    if (legacyHit) return { resourceId: legacyHit, matchedKey: legacyKey };
+  if (primaryKey.length >= 2) {
+    const direct = map.get(primaryKey);
+    if (direct) return { resourceId: direct, matchedKey: primaryKey };
+  }
+  return undefined;
+}
+
+function fuzzyFindInDescriptionAliasMap(
+  map: Map<string, string>,
+  descKey: string,
+): { resourceId: string; matchedKey: string } | undefined {
+  if (descKey.length < 2) return undefined;
+  for (const [storedKey, resourceId] of map) {
+    if (aliasDescriptionKeysFuzzyEquivalent(storedKey, descKey)) {
+      return { resourceId, matchedKey: storedKey };
+    }
   }
   return undefined;
 }
@@ -358,7 +441,9 @@ export function resolveAliasResourceId(
         };
       }
     }
-    const descHit = lookupAliasMap(lookup.customerByDescription, descKey, line.description);
+    const descHit =
+      lookupAliasMap(lookup.customerByDescription, descKey, line.description) ??
+      fuzzyFindInDescriptionAliasMap(lookup.customerByDescription, descKey);
     if (descHit) {
       const aliasKey = `desc:${descHit.matchedKey}`;
       return {
@@ -382,7 +467,9 @@ export function resolveAliasResourceId(
       };
     }
   }
-  const descHit = lookupAliasMap(lookup.companyByDescription, descKey, line.description);
+  const descHit =
+    lookupAliasMap(lookup.companyByDescription, descKey, line.description) ??
+    fuzzyFindInDescriptionAliasMap(lookup.companyByDescription, descKey);
   if (descHit) {
     const aliasKey = `desc:${descHit.matchedKey}`;
     return {
