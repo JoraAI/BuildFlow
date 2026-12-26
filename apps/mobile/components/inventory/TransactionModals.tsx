@@ -235,7 +235,7 @@ function partyOptions(customers: PartyRow[] | undefined) {
 
 function useProjectStockBalances(locationId?: string) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data } = useStockBalancesLite(projectId, locationId);
+  const { data } = useStockBalancesLite(projectId, { locationId });
   return useMemo(
     () =>
       new Map<string, number>(

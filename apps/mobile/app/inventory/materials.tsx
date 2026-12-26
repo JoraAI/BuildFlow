@@ -22,7 +22,7 @@ import {
 import { useSetB2bPublished } from '@/services/b2b-buyer.queries';
 import {
   useQuickVendorReceipt,
-  useStockBalancesLite,
+  useStockBalancesLitePerMaterialPages,
   useImportOpeningStock,
   type StockBalanceLiteRow,
 } from '@/services/expansion.queries';
@@ -181,7 +181,12 @@ export default function InventoryMaterialsScreen() {
   const [b2bLocal, setB2bLocal] = useState<Record<string, boolean>>({});
   const isB2bPublished = (r: Resource) =>
     b2bLocal[r.id] !== undefined ? b2bLocal[r.id]! : Boolean(r.b2bPublished);
-  const { data: stock } = useStockBalancesLite(user?.defaultProjectId ?? '');
+  const projectId = user?.defaultProjectId ?? '';
+  const { stock, refetchAll: refetchStockBalances } = useStockBalancesLitePerMaterialPages(
+    projectId,
+    materialsInfinite?.pages,
+    { enabled: hasLoadedPages && !filters.isSearchReloading },
+  );
 
   const stockByResourceId = useMemo(() => {
     const map = new Map<string, number>();
@@ -400,7 +405,9 @@ export default function InventoryMaterialsScreen() {
             refreshing={pullRefreshing}
             onRefresh={() => {
               setPullRefreshing(true);
-              void refetch().finally(() => setPullRefreshing(false));
+              void Promise.all([refetch(), refetchStockBalances()]).finally(() =>
+                setPullRefreshing(false),
+              );
             }}
             tintColor="#1E3A5F"
           />

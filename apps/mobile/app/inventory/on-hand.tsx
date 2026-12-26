@@ -238,11 +238,10 @@ export default function InventoryStockScreen() {
   }, [stockSummaryInfinite, isSearchReloading]);
 
   const checkoutBalancesNeeded = issueOpen || !!adjustRow || buffering || openingOpen;
-  const { data: balancesLite, refetch: refetchBalances } = useStockBalancesLite(
-    projectId,
-    selectedLocationId,
-    checkoutBalancesNeeded,
-  );
+  const { data: balancesLite, refetch: refetchBalances } = useStockBalancesLite(projectId, {
+    locationId: selectedLocationId,
+    enabled: checkoutBalancesNeeded,
+  });
 
   const checkoutStockRows = useMemo((): StockSummaryRow[] => {
     const byId = new Map(stockListRows.map((r) => [r.resourceId, r]));

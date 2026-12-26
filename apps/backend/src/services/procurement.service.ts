@@ -1658,9 +1658,12 @@ export async function getStockBalancesLite(
   userId: string,
   role: string,
   projectId: string,
-  opts: { locationId?: string } = {},
+  opts: { locationId?: string; resourceIds?: string[] } = {},
 ): Promise<StockBalanceLiteRow[]> {
   await assertProjectAccess(companyId, userId, role as never, projectId);
+
+  const scopedIds = opts.resourceIds?.filter(Boolean);
+  if (scopedIds && scopedIds.length === 0) return [];
 
   const locations = await prisma.stockLocation.findMany({
     where: { companyId, projectId, ...(opts.locationId ? { id: opts.locationId } : {}) },
@@ -1669,28 +1672,35 @@ export async function getStockBalancesLite(
   const locationIds = locations.map((l) => l.id);
   if (locationIds.length === 0) return [];
 
+  const balanceWhere: Prisma.StockBalanceWhereInput = { locationId: { in: locationIds } };
+  const batchWhere: Prisma.StockBatchBalanceWhereInput = {
+    locationId: { in: locationIds },
+    quantity: { gt: 0 },
+    expiresAt: { not: null },
+  };
+  if (scopedIds?.length) {
+    balanceWhere.resourceId = { in: scopedIds };
+    batchWhere.resourceId = { in: scopedIds };
+  }
+
   const [balanceSums, batchMins] = await Promise.all([
     prisma.stockBalance.groupBy({
       by: ['resourceId'],
-      where: { locationId: { in: locationIds } },
+      where: balanceWhere,
       _sum: { quantity: true },
     }),
     prisma.stockBatchBalance.groupBy({
       by: ['resourceId'],
-      where: {
-        locationId: { in: locationIds },
-        quantity: { gt: 0 },
-        expiresAt: { not: null },
-      },
+      where: batchWhere,
       _min: { expiresAt: true },
     }),
   ]);
 
-  const resourceIds = balanceSums.map((b) => b.resourceId);
-  if (resourceIds.length === 0) return [];
+  const withBalanceIds = balanceSums.map((b) => b.resourceId);
+  if (withBalanceIds.length === 0) return [];
 
   const resources = await prisma.resource.findMany({
-    where: { companyId, id: { in: resourceIds } },
+    where: { companyId, id: { in: withBalanceIds } },
     select: { id: true, reorderPoint: true },
   });
   const reorderById = new Map(resources.map((r) => [r.id, Number(r.reorderPoint) || 0]));

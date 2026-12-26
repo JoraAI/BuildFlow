@@ -5,6 +5,7 @@
 import {
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -357,20 +358,70 @@ export interface StockBalanceLiteRow {
   nextExpiryAt: string | null;
 }
 
-export function useStockBalancesLite(
-  projectId: string,
-  locationId?: string,
-  enabled = true,
-) {
+export type StockBalancesLiteOpts = {
+  locationId?: string;
+  enabled?: boolean;
+  resourceIds?: string[];
+};
+
+function stockBalancesLitePath(projectId: string, opts?: StockBalancesLiteOpts): string {
+  const qs = new URLSearchParams();
+  if (opts?.locationId) qs.set('locationId', opts.locationId);
+  const ids = opts?.resourceIds?.filter(Boolean);
+  if (ids?.length) qs.set('resourceIds', ids.join(','));
+  const q = qs.toString();
+  return `/projects/${projectId}/procurement/stock/balances${q ? `?${q}` : ''}`;
+}
+
+/** Full balance map, or a subset when `resourceIds` is set (max 100 per request). */
+export function useStockBalancesLite(projectId: string, opts?: StockBalancesLiteOpts) {
+  const locationId = opts?.locationId;
+  const resourceIds = opts?.resourceIds;
+  const enabled = opts?.enabled !== false;
+  const idsKey = resourceIds?.length ? resourceIds.join(',') : 'all';
   return useQuery({
-    queryKey: [...expansionKeys.stockBalancesLite(projectId), locationId ?? 'all'],
+    queryKey: [...expansionKeys.stockBalancesLite(projectId), locationId ?? 'all', idsKey],
     queryFn: () =>
-      apiFetch<StockBalanceLiteRow[]>(
-        `/projects/${projectId}/procurement/stock/balances${locationId ? `?locationId=${locationId}` : ''}`,
-      ),
-    enabled: !!projectId && enabled,
+      apiFetch<StockBalanceLiteRow[]>(stockBalancesLitePath(projectId, { locationId, resourceIds })),
+    enabled: !!projectId && enabled && (!resourceIds || resourceIds.length > 0),
     ...inventoryStockQueryOptions(),
   });
+}
+
+/** One balances request per loaded materials page (50 SKUs) as the user scrolls. */
+export function useStockBalancesLitePerMaterialPages(
+  projectId: string,
+  pages: Array<{ data: Array<{ id: string }> }> | undefined,
+  opts?: { locationId?: string; enabled?: boolean },
+) {
+  const locationId = opts?.locationId;
+  const listEnabled = opts?.enabled !== false && !!projectId;
+  const queries = useQueries({
+    queries: (pages ?? []).map((page, pageIndex) => {
+      const resourceIds = page.data.map((r) => r.id);
+      return {
+        queryKey: [
+          ...expansionKeys.stockBalancesLite(projectId),
+          locationId ?? 'all',
+          'material-page',
+          pageIndex,
+          resourceIds.join(','),
+        ],
+        queryFn: () =>
+          apiFetch<StockBalanceLiteRow[]>(
+            stockBalancesLitePath(projectId, { locationId, resourceIds }),
+          ),
+        enabled: listEnabled && resourceIds.length > 0,
+        staleTime: 5 * 60 * 1000,
+      };
+    }),
+  });
+  const stock = queries.flatMap((q) => q.data ?? []);
+  const isLoading = queries.some((q) => q.isLoading);
+  const refetchAll = async () => {
+    await Promise.all(queries.map((q) => q.refetch()));
+  };
+  return { stock, isLoading, refetchAll };
 }
 
 export function useStockSummary(projectId: string, locationId?: string) {
