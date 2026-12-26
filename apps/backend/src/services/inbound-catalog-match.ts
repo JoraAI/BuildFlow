@@ -1,5 +1,9 @@
 /**
  * Catalog matching for inbound PO lines (exported for unit tests).
+ *
+ * Fuzzy top-K ranking always scores the full in-batch catalogue (≤~10k rows) for
+ * correctness. Token buckets in the index are used only for diagnostics, not to
+ * cap candidate sets.
  */
 import type { Prisma } from '@prisma/client';
 import { productSpecsConflict, type ProductSpecSnapshot } from './product-spec-parse';
@@ -45,8 +49,8 @@ export type CatalogMatchOptions = {
   suggestions?: 'always' | 'when_needed';
 };
 
-const FUZZY_PREFILTER_CAP = 800;
 const MIN_TOKEN_LEN = 3;
+const SCORE_FLOOR = 0.55;
 
 export type CatalogMatchIndex = {
   resources: CatalogRow[];
@@ -54,6 +58,9 @@ export type CatalogMatchIndex = {
   nameToId: Map<string, string>;
   tokenToIndices: Map<string, Set<number>>;
   idToRow: Map<string, CatalogRow>;
+  /** Normalized catalogue fields — built once per batch for scoreMatch. */
+  normName: string[];
+  normCodes: string[][];
 };
 
 function catalogTokensFromKey(key: string): string[] {
@@ -71,24 +78,34 @@ function indexCatalogTokens(tokenToIndices: Map<string, Set<number>>, token: str
   set.add(index);
 }
 
+function normalizedCodesForRow(r: CatalogRow): string[] {
+  return [r.sku, r.itemCode, r.barcode]
+    .filter(Boolean)
+    .map((c) => normalizeKey(String(c)));
+}
+
 export function buildCatalogMatchIndex(resources: CatalogRow[]): CatalogMatchIndex {
   const codeToId = new Map<string, string>();
   const nameToId = new Map<string, string>();
   const tokenToIndices = new Map<string, Set<number>>();
   const idToRow = new Map<string, CatalogRow>();
+  const normName: string[] = [];
+  const normCodes: string[][] = [];
 
   resources.forEach((r, i) => {
     idToRow.set(r.id, r);
     const nameKey = normalizeKey(r.name);
+    normName.push(nameKey);
+    const codes = normalizedCodesForRow(r);
+    normCodes.push(codes);
+
     if (nameKey.length >= 2 && !nameToId.has(nameKey)) {
       nameToId.set(nameKey, r.id);
     }
     for (const t of catalogTokensFromKey(nameKey)) {
       indexCatalogTokens(tokenToIndices, t, i);
     }
-    for (const raw of [r.sku, r.itemCode, r.barcode]) {
-      if (!raw) continue;
-      const codeKey = normalizeKey(String(raw));
+    for (const codeKey of codes) {
       if (codeKey.length >= 2 && !codeToId.has(codeKey)) {
         codeToId.set(codeKey, r.id);
       }
@@ -98,9 +115,13 @@ export function buildCatalogMatchIndex(resources: CatalogRow[]): CatalogMatchInd
     }
   });
 
-  return { resources, codeToId, nameToId, tokenToIndices, idToRow };
+  return { resources, codeToId, nameToId, tokenToIndices, idToRow, normName, normCodes };
 }
 
+/**
+ * Union of catalogue row indices sharing description/SKU tokens (diagnostic only).
+ * Not used to cap fuzzy ranking — see rankCatalogCandidates.
+ */
 export function fuzzyCandidateIndices(
   line: { description: string; sku?: string | null },
   index: CatalogMatchIndex,
@@ -111,20 +132,10 @@ export function fuzzyCandidateIndices(
   for (const t of [...catalogTokensFromKey(descKey), ...catalogTokensFromKey(skuKey)]) {
     const bucket = index.tokenToIndices.get(t);
     if (!bucket) continue;
-    for (const i of bucket) {
-      indices.add(i);
-      if (indices.size >= FUZZY_PREFILTER_CAP) break;
-    }
-    if (indices.size >= FUZZY_PREFILTER_CAP) break;
+    for (const i of bucket) indices.add(i);
   }
   if (indices.size === 0) return null;
   return Array.from(indices);
-}
-
-function rowsForFuzzy(line: { description: string; sku?: string | null }, index: CatalogMatchIndex): CatalogRow[] {
-  const picked = fuzzyCandidateIndices(line, index);
-  if (!picked) return index.resources;
-  return picked.map((i) => index.resources[i]!);
 }
 
 /** Historical key form: non-ASCII letters were stripped (pre mailroom remediation). */
@@ -218,21 +229,67 @@ export function scoreMatch(line: { description: string; sku?: string | null }, r
   return 0;
 }
 
+function scoreMatchAtIndex(
+  line: { description: string; sku?: string | null },
+  index: CatalogMatchIndex,
+  rowIndex: number,
+): number {
+  const desc = normalizeKey(line.description);
+  const sku = normalizeKey(line.sku ?? '');
+  const name = index.normName[rowIndex]!;
+  const codes = index.normCodes[rowIndex]!;
+
+  if (sku && codes.includes(sku)) return 1;
+  if (sku && name === sku) return 0.95;
+  if (desc && name === desc) return 0.95;
+  if (desc && (desc.includes(name) || name.includes(desc)) && name.length >= 3) {
+    const overlap = Math.min(desc.length, name.length) / Math.max(desc.length, name.length);
+    return 0.55 + 0.35 * overlap;
+  }
+  for (const c of codes) {
+    if (c && desc.includes(c)) return 0.7;
+  }
+  return 0;
+}
+
+/** Brute-force reference top-K over a catalogue array (tests / benchmarks). */
+export function rankCatalogCandidatesBruteForce(
+  line: { description: string; sku?: string | null },
+  resources: CatalogRow[],
+  k = 8,
+): CatalogCandidate[] {
+  const scored = resources
+    .map((r) => ({ id: r.id, name: r.name, score: scoreMatch(line, r) }))
+    .filter((c) => c.score >= SCORE_FLOOR)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return scored.slice(0, k);
+}
+
 export function rankCatalogCandidates(
   line: { description: string; sku?: string | null },
   resources: CatalogRow[],
   k = 8,
   index?: CatalogMatchIndex,
 ): CatalogCandidate[] {
-  const pool = index ? rowsForFuzzy(line, index) : resources;
-  const scored = pool
-    .map((r) => ({ id: r.id, name: r.name, score: scoreMatch(line, r) }))
-    .filter((c) => c.score >= 0.55)
-    .sort((a, b) => b.score - a.score);
-  if (scored.length > 0) return scored.slice(0, k);
-  if (index && pool.length < index.resources.length) {
-    return rankCatalogCandidates(line, index.resources, k);
+  const catalog = index?.resources ?? resources;
+  const scored: CatalogCandidate[] = [];
+  if (index) {
+    for (let i = 0; i < catalog.length; i++) {
+      const score = scoreMatchAtIndex(line, index, i);
+      if (score >= SCORE_FLOOR) {
+        const r = catalog[i]!;
+        scored.push({ id: r.id, name: r.name, score });
+      }
+    }
+  } else {
+    for (const r of catalog) {
+      const score = scoreMatch(line, r);
+      if (score >= SCORE_FLOOR) {
+        scored.push({ id: r.id, name: r.name, score });
+      }
+    }
   }
+  scored.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   return scored.slice(0, k);
 }
 
@@ -240,11 +297,10 @@ function bestScoreForLine(
   line: { description: string; sku?: string | null },
   index: CatalogMatchIndex,
 ): number {
-  const pool = rowsForFuzzy(line, index);
   let max = 0;
-  for (const r of pool) max = Math.max(max, scoreMatch(line, r));
-  if (max > 0 || pool.length >= index.resources.length) return max;
-  for (const r of index.resources) max = Math.max(max, scoreMatch(line, r));
+  for (let i = 0; i < index.resources.length; i++) {
+    max = Math.max(max, scoreMatchAtIndex(line, index, i));
+  }
   return max;
 }
 
@@ -321,6 +377,47 @@ function bandFromScore(score: number, method: InboundMatchMethod): InboundMatchB
   if (score >= 0.9) return 'HIGH';
   if (score >= 0.7) return 'MEDIUM';
   return 'LOW';
+}
+
+export type InboundCatalogMatchBatchStats = {
+  lineCount: number;
+  catalogRows: number;
+  indexBuildMs: number;
+  matchMs: number;
+  methodCounts: Partial<Record<InboundMatchMethod, number>>;
+};
+
+/** Match all PO lines sharing one pre-built index (one DB fetch + one index build per batch). */
+export function matchInboundLinesToCatalog(
+  lines: Array<{ description: string; sku?: string | null; keep?: boolean }>,
+  resources: CatalogRow[],
+  aliases: InboundAliasLookup | InboundAliasMaps | undefined,
+  customerId: string | null | undefined,
+  catalogIndex: CatalogMatchIndex,
+  options?: Pick<CatalogMatchOptions, 'suggestions'>,
+): { results: CatalogMatchResult[]; stats: InboundCatalogMatchBatchStats } {
+  const matchStart = performance.now();
+  const methodCounts: Partial<Record<InboundMatchMethod, number>> = {};
+  const results = lines.map((line) => {
+    const match = matchLineToCatalogTopK(line, resources, aliases, customerId, {
+      index: catalogIndex,
+      suggestions: options?.suggestions ?? 'when_needed',
+    });
+    if (match.matchMethod) {
+      methodCounts[match.matchMethod] = (methodCounts[match.matchMethod] ?? 0) + 1;
+    }
+    return match;
+  });
+  return {
+    results,
+    stats: {
+      lineCount: lines.length,
+      catalogRows: resources.length,
+      indexBuildMs: 0,
+      matchMs: performance.now() - matchStart,
+      methodCounts,
+    },
+  };
 }
 
 /** Auto-pick when top >= 0.9 and gap to #2 >= 0.1; ambiguous when close scores and top < 0.9. */
@@ -421,7 +518,7 @@ export function matchLineToCatalogTopK(
 
   const top = candidates[0]!;
   const second = candidates[1];
-  const close = candidates.filter((c) => top.score - c.score <= 0.05 && c.score >= 0.55);
+  const close = candidates.filter((c) => top.score - c.score <= 0.05 && c.score >= SCORE_FLOOR);
 
   if (top.score >= 0.9 && (!second || top.score - second.score >= 0.1)) {
     if (productSpecsConflict(line.description, top.name)) {
@@ -462,7 +559,7 @@ export function matchLineToCatalogTopK(
     };
   }
 
-  if (top.score >= 0.55 && top.score < 0.9) {
+  if (top.score >= SCORE_FLOOR && top.score < 0.9) {
     return {
       resourceId: null,
       resourceName: null,

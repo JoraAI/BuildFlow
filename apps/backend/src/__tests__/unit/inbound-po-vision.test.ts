@@ -12,6 +12,7 @@ import {
   fuzzyCandidateIndices,
   matchLineToCatalogTopK,
   rankCatalogCandidates,
+  rankCatalogCandidatesBruteForce,
   scoreMatch,
   normalizeKey,
   emptyInboundAliasLookup,
@@ -173,7 +174,7 @@ function syntheticCatalog(size: number): CatalogRow[] {
 
 describe('catalog match index', () => {
   it('indexed rank matches full-catalog rank on sample lines', () => {
-    const catalog = syntheticCatalog(5000);
+    const catalog = syntheticCatalog(1000);
     const index = buildCatalogMatchIndex(catalog);
     const samples = [
       { description: 'Philips LED Bulb 9W', sku: 'PL9W' },
@@ -182,14 +183,14 @@ describe('catalog match index', () => {
       { description: 'unknown widget xyz', sku: null },
     ];
     for (const line of samples) {
-      const brute = rankCatalogCandidates(line, catalog, 8);
+      const brute = rankCatalogCandidatesBruteForce(line, catalog, 8);
       const indexed = rankCatalogCandidates(line, catalog, 8, index);
       expect(indexed.map((c) => c.id)).toEqual(brute.map((c) => c.id));
     }
   });
 
   it('matchLineToCatalogTopK with index matches without index', () => {
-    const catalog = syntheticCatalog(2000);
+    const catalog = syntheticCatalog(1000);
     const index = buildCatalogMatchIndex(catalog);
     const line = { description: 'Fixture item 99 pipe connector', sku: 'FX99' };
     const a = matchLineToCatalogTopK(line, catalog, undefined, null, { index });
@@ -198,12 +199,15 @@ describe('catalog match index', () => {
     expect(a.matchMethod).toBe(b.matchMethod);
   });
 
-  it('prefilter returns bounded candidate set for tokenized descriptions', () => {
-    const catalog = syntheticCatalog(3000);
+  it('token bucket diagnostic can be large; ranking still uses full catalogue', () => {
+    const catalog = syntheticCatalog(1000);
     const index = buildCatalogMatchIndex(catalog);
-    const picked = fuzzyCandidateIndices({ description: 'Fixture item 50 pipe', sku: null }, index);
+    const line = { description: 'Fixture item 50 pipe', sku: null };
+    const picked = fuzzyCandidateIndices(line, index);
     expect(picked).not.toBeNull();
-    expect(picked!.length).toBeLessThanOrEqual(800);
+    const brute = rankCatalogCandidatesBruteForce(line, catalog, 8);
+    const ranked = rankCatalogCandidates(line, catalog, 8, index);
+    expect(ranked.map((c) => c.id)).toEqual(brute.map((c) => c.id));
   });
 });
 

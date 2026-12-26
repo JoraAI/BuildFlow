@@ -19,7 +19,7 @@ import { resolveLlmVisionConfig } from './integration.service';
 import { ocrImageToText } from './ocr.service';
 import {
   buildCatalogMatchIndex,
-  matchLineToCatalogTopK,
+  matchInboundLinesToCatalog,
   type CatalogMatchIndex,
   type CatalogRow,
 } from './inbound-catalog-match';
@@ -138,12 +138,17 @@ function applyCatalogAndValidation(
   }
 
   const index = catalogIndex ?? buildCatalogMatchIndex(resources);
-  extract.lines = extract.lines.map((line: InboundOrderLine) => {
-    const match = matchLineToCatalogTopK(line, resources, aliases, customerId, {
-      index,
-      suggestions: 'when_needed',
-    });
-    const catalog = match.resourceId ? resources.find((r) => r.id === match.resourceId) : null;
+  const { results: matchResults } = matchInboundLinesToCatalog(
+    extract.lines,
+    resources,
+    aliases,
+    customerId,
+    index,
+    { suggestions: 'when_needed' },
+  );
+  extract.lines = extract.lines.map((line: InboundOrderLine, lineIndex: number) => {
+    const match = matchResults[lineIndex]!;
+    const catalog = match.resourceId ? index.idToRow.get(match.resourceId) ?? null : null;
     const docQty = line.docQuantity;
     const quantityMismatch =
       docQty != null && docQty > 0 && Math.abs(docQty - line.quantity) > 0.001;
@@ -762,6 +767,7 @@ export async function processInboundMessage(
     const customerEarly = await resolveCustomer(msg.companyId, tempExtract);
     const customerIdEarly = customerEarly?.id ?? null;
 
+    const catalogFetchStart = performance.now();
     const [resources, aliases] = await Promise.all([
       prisma.resource.findMany({
         where: { companyId: msg.companyId, isDeleted: false, type: ResourceType.MATERIAL },
@@ -778,8 +784,13 @@ export async function processInboundMessage(
       }),
       loadInboundCatalogAliasMaps(msg.companyId, customerIdEarly),
     ]);
+    const catalogFetchMs = performance.now() - catalogFetchStart;
 
+    const indexBuildStart = performance.now();
     const catalogIndex = buildCatalogMatchIndex(resources as CatalogRow[]);
+    const indexBuildMs = performance.now() - indexBuildStart;
+
+    const matchBatchStart = performance.now();
     let extract = applyCatalogAndValidation(
       parsed,
       resources as CatalogRow[],
@@ -787,6 +798,22 @@ export async function processInboundMessage(
       customerIdEarly,
       catalogIndex,
     );
+    const matchBatchMs = performance.now() - matchBatchStart;
+
+    logger.info('inbound catalog match batch', {
+      companyId: msg.companyId,
+      inboundMessageId: id,
+      catalogRows: resources.length,
+      aliasKeys:
+        aliases.companyByDescription.size +
+        aliases.companyBySku.size +
+        aliases.customerByDescription.size +
+        aliases.customerBySku.size,
+      lineCount: extract.lines.length,
+      catalogFetchMs: Math.round(catalogFetchMs),
+      indexBuildMs: Math.round(indexBuildMs),
+      matchBatchMs: Math.round(matchBatchMs),
+    });
     extract = await reconcileAmbiguousLines(msg.companyId, extract, resources as CatalogRow[]);
 
     if (customerEarly) {
