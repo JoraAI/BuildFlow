@@ -54,6 +54,8 @@ Then **restart** the backend and Expo.
 
 Do **not** point `apps/backend/.env.test` at Neon — leave it on the local test DB.
 
+`apps/backend` `pnpm run build`, `lint`, and `typecheck` set `NODE_OPTIONS='--max-old-space-size=4096'` in `package.json` to avoid OOM on large trees (especially WSL).
+
 ## One-time: seed `saas`
 
 ```bash

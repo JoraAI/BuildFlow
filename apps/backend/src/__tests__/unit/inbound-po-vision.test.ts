@@ -15,7 +15,7 @@ import {
   scoreMatch,
   normalizeKey,
   emptyInboundAliasLookup,
-  setDescriptionAliasVariant,
+  installDescriptionAliasRow,
   type CatalogRow,
 } from '../../services/inbound-catalog-match';
 
@@ -142,15 +142,19 @@ describe('inbound-catalog-match', () => {
 
   it('prefers customer-specific alias over company alias', () => {
     const lookup = emptyInboundAliasLookup();
-    setDescriptionAliasVariant(
-      lookup.companyByDescription,
+    installDescriptionAliasRow(
+      lookup,
+      'company',
       normalizeKey('MS PIPE 40MM'),
+      'MS PIPE 40MM',
       CATALOG[1]!.id,
       'co',
     );
-    setDescriptionAliasVariant(
-      lookup.customerByDescription,
+    installDescriptionAliasRow(
+      lookup,
+      'customer',
       normalizeKey('MS PIPE 40MM'),
+      'MS PIPE 40MM',
       CATALOG[0]!.id,
       'cust',
     );

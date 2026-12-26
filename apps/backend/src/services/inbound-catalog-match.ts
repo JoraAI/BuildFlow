@@ -228,6 +228,45 @@ export type DescriptionAliasVariantHit = {
   aliasId: string;
 };
 
+/** Per-alias fuzzy probes built at load time (one entry per ACTIVE description alias row). */
+export type DescriptionAliasRowProbe = {
+  aliasId: string;
+  resourceId: string;
+  normalizedKey: string;
+  fuzzyProbeKeys: string[];
+};
+
+export function buildDescriptionAliasFuzzyProbeKeys(
+  storedKey: string,
+  variantSource: string,
+): string[] {
+  const out: string[] = [];
+  const push = (k: string) => {
+    if (k.length >= 2 && !out.includes(k)) out.push(k);
+  };
+  push(storedKey);
+  for (const v of aliasDescriptionLookupVariants(variantSource)) {
+    push(v);
+  }
+  return out;
+}
+
+export function registerDescriptionAliasRowProbe(
+  probes: DescriptionAliasRowProbe[],
+  storedKey: string,
+  variantSource: string,
+  resourceId: string,
+  aliasId: string,
+): void {
+  if (probes.some((p) => p.aliasId === aliasId)) return;
+  probes.push({
+    aliasId,
+    resourceId,
+    normalizedKey: storedKey,
+    fuzzyProbeKeys: buildDescriptionAliasFuzzyProbeKeys(storedKey, variantSource),
+  });
+}
+
 export function appendDescriptionAliasVariant(
   map: Map<string, DescriptionAliasVariantHit[]>,
   variantKey: string,
@@ -265,6 +304,7 @@ function aliasSpecKeyForMatched(matchedKey: string): string {
 /** Collect all description alias hits (variant + fuzzy); dedupe repeated references by alias id only. */
 export function collectDescriptionAliasCandidates(
   map: Map<string, DescriptionAliasVariantHit[]>,
+  rowProbes: DescriptionAliasRowProbe[],
   descKey: string,
   raw: string,
 ): DescriptionAliasCandidate[] {
@@ -304,10 +344,16 @@ export function collectDescriptionAliasCandidates(
   }
 
   if (descKey.length >= 2) {
-    for (const [mapKey, hits] of map) {
-      if (!hits.length) continue;
-      if (aliasDescriptionKeysFuzzyEquivalent(mapKey, descKey)) {
-        considerHits(mapKey, hits, 1);
+    for (const probe of rowProbes) {
+      let matchedProbeKey: string | null = null;
+      for (const key of probe.fuzzyProbeKeys) {
+        if (aliasDescriptionKeysFuzzyEquivalent(key, descKey)) {
+          matchedProbeKey = key;
+          break;
+        }
+      }
+      if (matchedProbeKey) {
+        consider(matchedProbeKey, probe.resourceId, probe.aliasId, 1);
       }
     }
   }
@@ -419,6 +465,8 @@ export type InboundAliasLookup = {
   aliasSpecById: Map<string, ProductSpecSnapshot | null>;
   /** SKU keys: `customer:sku:*`, `company:sku:*` (description hits carry aliasId directly). */
   aliasIdByKey: Map<string, string>;
+  customerDescriptionProbes: DescriptionAliasRowProbe[];
+  companyDescriptionProbes: DescriptionAliasRowProbe[];
 };
 
 /** @deprecated use InboundAliasLookup — kept for unit tests */
@@ -435,7 +483,29 @@ export function emptyInboundAliasLookup(): InboundAliasLookup {
     customerBySku: new Map(),
     aliasSpecById: new Map(),
     aliasIdByKey: new Map(),
+    customerDescriptionProbes: [],
+    companyDescriptionProbes: [],
   };
+}
+
+/** Register variant map entries and row probes like production load (unit tests). */
+export function installDescriptionAliasRow(
+  lookup: InboundAliasLookup,
+  scope: 'customer' | 'company',
+  storedKey: string,
+  variantSource: string,
+  resourceId: string,
+  aliasId: string,
+): void {
+  const map = scope === 'customer' ? lookup.customerByDescription : lookup.companyByDescription;
+  const probes =
+    scope === 'customer' ? lookup.customerDescriptionProbes : lookup.companyDescriptionProbes;
+  registerDescriptionAliasRowProbe(probes, storedKey, variantSource, resourceId, aliasId);
+  const hit: DescriptionAliasVariantHit = { resourceId, aliasId };
+  for (const variant of aliasDescriptionLookupVariants(variantSource)) {
+    appendDescriptionAliasVariant(map, variant, hit);
+  }
+  appendDescriptionAliasVariant(map, storedKey, hit);
 }
 
 export function aliasLookupFromLegacy(legacy?: InboundAliasMaps): InboundAliasLookup {
@@ -443,6 +513,7 @@ export function aliasLookupFromLegacy(legacy?: InboundAliasMaps): InboundAliasLo
   if (!legacy) return lookup;
   for (const [k, v] of legacy.byDescription) {
     setDescriptionAliasVariant(lookup.companyByDescription, k, v, '');
+    registerDescriptionAliasRowProbe(lookup.companyDescriptionProbes, k, k, v, '');
   }
   for (const [k, v] of legacy.bySku) lookup.companyBySku.set(k, v);
   return lookup;
@@ -622,6 +693,7 @@ export function resolveAliasResourceId(
     }
     const customerDescCandidates = collectDescriptionAliasCandidates(
       lookup.customerByDescription,
+      lookup.customerDescriptionProbes,
       descKey,
       line.description,
     );
@@ -657,6 +729,7 @@ export function resolveAliasResourceId(
   }
   const companyDescCandidates = collectDescriptionAliasCandidates(
     lookup.companyByDescription,
+    lookup.companyDescriptionProbes,
     descKey,
     line.description,
   );

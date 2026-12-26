@@ -14,9 +14,11 @@ import {
   aliasDescriptionKeysFuzzyEquivalent,
   aliasDescriptionLookupVariants,
   appendDescriptionAliasVariant,
+  registerDescriptionAliasRowProbe,
   type CatalogRow,
   type InboundAliasLookup,
   type DescriptionAliasVariantHit,
+  type DescriptionAliasRowProbe,
 } from './inbound-catalog-match';
 import {
   parseProductSpecs,
@@ -89,6 +91,7 @@ function isAliasUniqueConflict(err: unknown): boolean {
 
 function registerDescriptionAliasKey(
   map: Map<string, DescriptionAliasVariantHit[]>,
+  rowProbes: DescriptionAliasRowProbe[],
   aliasSpecById: Map<string, ProductSpecSnapshot | null>,
   storedKey: string,
   variantSource: string,
@@ -97,6 +100,7 @@ function registerDescriptionAliasKey(
   spec: ProductSpecSnapshot | null,
 ): void {
   aliasSpecById.set(aliasId, spec);
+  registerDescriptionAliasRowProbe(rowProbes, storedKey, variantSource, resourceId, aliasId);
   const hit: DescriptionAliasVariantHit = { resourceId, aliasId };
   const registerVariant = (variant: string) => {
     appendDescriptionAliasVariant(map, variant, hit);
@@ -137,6 +141,7 @@ export async function loadInboundCatalogAliasMaps(
         if (isCompany) {
           registerDescriptionAliasKey(
             lookup.companyByDescription,
+            lookup.companyDescriptionProbes,
             lookup.aliasSpecById,
             row.normalizedKey,
             variantSource,
@@ -148,6 +153,7 @@ export async function loadInboundCatalogAliasMaps(
         if (isForCustomer) {
           registerDescriptionAliasKey(
             lookup.customerByDescription,
+            lookup.customerDescriptionProbes,
             lookup.aliasSpecById,
             row.normalizedKey,
             variantSource,
@@ -295,18 +301,20 @@ function customerAliasesFuzzyConflict(
   return null;
 }
 
+export type PromotionCacheCustomerRow = {
+  id: string;
+  customerId: string | null;
+  normalizedKey: string;
+  displayDescription: string | null;
+  resourceId: string;
+  usageCount: number;
+  skuKey: string | null;
+  customerProductCode: string | null;
+  specSnapshot: Prisma.JsonValue | null;
+};
+
 export type PromotionAliasCache = {
-  customerActive: Array<{
-    id: string;
-    customerId: string | null;
-    normalizedKey: string;
-    displayDescription: string | null;
-    resourceId: string;
-    usageCount: number;
-    skuKey: string | null;
-    customerProductCode: string | null;
-    specSnapshot: Prisma.JsonValue | null;
-  }>;
+  customerActive: PromotionCacheCustomerRow[];
   /** COMPANY rows indexed by normalized description key (promotion uniqueness check). */
   companyByNormalizedKey: Map<
     string,
@@ -368,6 +376,18 @@ export async function loadPromotionAliasCache(
     }
   }
   return { customerActive, companyByNormalizedKey, companySkuOwnerByKey };
+}
+
+/** Apply customer alias upserts from the current transaction onto a loaded promotion cache. */
+export function mergePromotionCacheCustomerUpserts(
+  cache: PromotionAliasCache,
+  upserts: PromotionCacheCustomerRow[],
+): void {
+  for (const row of upserts) {
+    const idx = cache.customerActive.findIndex((r) => r.id === row.id);
+    if (idx >= 0) cache.customerActive[idx] = row;
+    else cache.customerActive.push(row);
+  }
 }
 
 function activeCustomerAliasesForPromotionClass(
@@ -531,6 +551,7 @@ export async function upsertInboundCatalogAliasesFromLines(
   try {
     await prisma.$transaction(async (tx) => {
       const promotionKeys = new Set<string>();
+      const promotionCustomerUpserts: PromotionCacheCustomerRow[] = [];
 
       const resourceIds = [...new Set(accepted.map((line) => line.resourceId!))];
       const catalogRows = await tx.resource.findMany({
@@ -749,6 +770,20 @@ export async function upsertInboundCatalogAliasesFromLines(
           },
         });
 
+        if (scope === 'CUSTOMER' && status === 'ACTIVE') {
+          promotionCustomerUpserts.push({
+            id: alias.id,
+            customerId: alias.customerId,
+            normalizedKey: alias.normalizedKey,
+            displayDescription: alias.displayDescription,
+            resourceId: alias.resourceId,
+            usageCount: alias.usageCount,
+            skuKey: alias.skuKey,
+            customerProductCode: alias.customerProductCode,
+            specSnapshot: alias.specSnapshot,
+          });
+        }
+
         if (scope === 'CUSTOMER' && useDescriptionKey) {
           promotionKeys.add(
             `${descKey}\0${line.resourceId!}\0${skuKey.length >= 1 ? skuKey : ''}`,
@@ -758,6 +793,7 @@ export async function upsertInboundCatalogAliasesFromLines(
 
       if (promotionKeys.size > 0) {
         const promotionCacheAtEnd = await loadPromotionAliasCache(tx, companyId);
+        mergePromotionCacheCustomerUpserts(promotionCacheAtEnd, promotionCustomerUpserts);
         for (const key of promotionKeys) {
           const [normalizedKey, resourceId, skuKeyRaw] = key.split('\0');
           await maybeAutoPromoteCompanyAliasFromCustomerConsensus(

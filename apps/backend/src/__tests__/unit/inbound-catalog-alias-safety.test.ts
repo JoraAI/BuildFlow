@@ -10,6 +10,8 @@ import {
   normalizeKey,
   resolveAliasResourceId,
   buildCatalogMatchIndex,
+  installDescriptionAliasRow,
+  registerDescriptionAliasRowProbe,
   setDescriptionAliasVariant,
   type CatalogRow,
 } from '../../services/inbound-catalog-match';
@@ -68,7 +70,7 @@ describe('fuzzy alias ambiguity', () => {
   it('resolves a single fuzzy candidate', () => {
     const lookup = emptyInboundAliasLookup();
     const key = normalizeKey('MS Pipe Heavy 40mm');
-    setDescriptionAliasVariant(lookup.companyByDescription, key, 'pipe-a', 'a1');
+    installDescriptionAliasRow(lookup, 'company', key, 'MS Pipe Heavy 40mm', 'pipe-a', 'a1');
     lookup.aliasSpecById.set('a1', null);
     const hit = resolveAliasResourceId({ description: 'MS PIPE 40 MM', sku: null }, lookup);
     expect(hit.resourceId).toBe('pipe-a');
@@ -79,11 +81,12 @@ describe('fuzzy alias ambiguity', () => {
     const lookup = emptyInboundAliasLookup();
     const a = normalizeKey('MS Pipe 40mm heavy');
     const b = normalizeKey('MS Pipe 40mm light');
-    setDescriptionAliasVariant(lookup.companyByDescription, a, 'res-a', 'id-a');
-    setDescriptionAliasVariant(lookup.companyByDescription, b, 'res-b', 'id-b');
+    installDescriptionAliasRow(lookup, 'company', a, a, 'res-a', 'id-a');
+    installDescriptionAliasRow(lookup, 'company', b, b, 'res-b', 'id-b');
     const descKey = normalizeKey('MS Pipe 40mm');
     const candidates = collectDescriptionAliasCandidates(
       lookup.companyByDescription,
+      lookup.companyDescriptionProbes,
       descKey,
       'MS Pipe 40mm',
     );
@@ -101,9 +104,16 @@ describe('fuzzy alias ambiguity', () => {
     const lookup = emptyInboundAliasLookup();
     const k1 = normalizeKey('MS Pipe 40mm heavy');
     const k2 = normalizeKey('MS Pipe 40mm light');
-    setDescriptionAliasVariant(lookup.customerByDescription, k1, 'r1', 'k1');
-    setDescriptionAliasVariant(lookup.customerByDescription, k2, 'r2', 'k2');
-    setDescriptionAliasVariant(lookup.companyByDescription, normalizeKey('MS Pipe 40mm'), 'c2', 'co');
+    installDescriptionAliasRow(lookup, 'customer', k1, k1, 'r1', 'k1');
+    installDescriptionAliasRow(lookup, 'customer', k2, k2, 'r2', 'k2');
+    installDescriptionAliasRow(
+      lookup,
+      'company',
+      normalizeKey('MS Pipe 40mm'),
+      'MS Pipe 40mm',
+      'c2',
+      'co',
+    );
     const m = matchLineToCatalogTopK(
       { description: 'MS Pipe 40mm', sku: null },
       catalog,
@@ -120,7 +130,7 @@ describe('fuzzy alias ambiguity', () => {
     const lookup = emptyInboundAliasLookup();
     const lineDesc = 'MS Pipe 40mm Grade 43';
     const key = normalizeKey(lineDesc);
-    setDescriptionAliasVariant(lookup.companyByDescription, key, 'p40', 'co-spec');
+    installDescriptionAliasRow(lookup, 'company', key, lineDesc, 'p40', 'co-spec');
     lookup.aliasSpecById.set('co-spec', parseProductSpecs('MS Pipe 40mm Grade 53'));
     const m = matchLineToCatalogTopK(
       { description: lineDesc, sku: null },
@@ -178,8 +188,8 @@ describe('scoped specification snapshots', () => {
   it('uses customer snapshot when customer and company share description wording', () => {
     const lookup = emptyInboundAliasLookup();
     const desc = normalizeKey('MS Pipe 40mm');
-    setDescriptionAliasVariant(lookup.customerByDescription, desc, 'pipe-40', 'cust-alias');
-    setDescriptionAliasVariant(lookup.companyByDescription, desc, 'pipe-40', 'co-alias');
+    installDescriptionAliasRow(lookup, 'customer', desc, 'MS Pipe 40mm', 'pipe-40', 'cust-alias');
+    installDescriptionAliasRow(lookup, 'company', desc, 'MS Pipe 40mm Grade 53', 'pipe-40', 'co-alias');
     lookup.aliasSpecById.set('cust-alias', parseProductSpecs('MS Pipe 40mm Grade 43'));
     lookup.aliasSpecById.set('co-alias', parseProductSpecs('MS Pipe 40mm Grade 53'));
 
@@ -239,7 +249,7 @@ describe('same-resource fuzzy specification validation', () => {
     for (const stored of keys) {
       const k = normalizeKey(stored);
       const id = `id-${k.replace(/\s/g, '-')}`;
-      setDescriptionAliasVariant(lookup.companyByDescription, k, 'p40', id);
+      installDescriptionAliasRow(lookup, 'company', k, stored, 'p40', id);
       lookup.aliasSpecById.set(id, aliasSpecs[stored] ?? null);
     }
     return lookup;
@@ -330,8 +340,23 @@ describe('shared description variant index', () => {
       resourceId: 'res-b',
       aliasId: 'alias-b',
     });
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      sharedVariant,
+      'MS PIPE 40 MM',
+      'res-a',
+      'alias-a',
+    );
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      sharedVariant,
+      'MS PIPE 40 MM',
+      'res-b',
+      'alias-b',
+    );
     const candidates = collectDescriptionAliasCandidates(
       lookup.companyByDescription,
+      lookup.companyDescriptionProbes,
       sharedVariant,
       'MS PIPE 40 MM',
     );
@@ -352,6 +377,20 @@ describe('shared description variant index', () => {
       resourceId: 'p40',
       aliasId: 'g43',
     });
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      normalizeKey('row grade 53'),
+      'MS PIPE 40 MM',
+      'p40',
+      'g53',
+    );
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      normalizeKey('row grade 43'),
+      'MS PIPE 40 MM',
+      'p40',
+      'g43',
+    );
     lookup.aliasSpecById.set('g53', parseProductSpecs('Grade 53'));
     lookup.aliasSpecById.set('g43', parseProductSpecs('Grade 43'));
     const m = matchLineToCatalogTopK(
@@ -376,6 +415,20 @@ describe('shared description variant index', () => {
       resourceId: 'p40',
       aliasId: 'sch80',
     });
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      normalizeKey('row sch 40'),
+      'MS PIPE 40 MM',
+      'p40',
+      'sch40',
+    );
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      normalizeKey('row sch 80'),
+      'MS PIPE 40 MM',
+      'p40',
+      'sch80',
+    );
     lookup.aliasSpecById.set('sch40', parseProductSpecs('Sch 40'));
     lookup.aliasSpecById.set('sch80', parseProductSpecs('Sch 80'));
     const m = matchLineToCatalogTopK(
@@ -419,6 +472,7 @@ describe('shared description variant index', () => {
     appendDescriptionAliasVariant(lookup.companyByDescription, sharedVariant, hit);
     const candidates = collectDescriptionAliasCandidates(
       lookup.companyByDescription,
+      lookup.companyDescriptionProbes,
       sharedVariant,
       'MS PIPE 40 MM',
     );
@@ -428,8 +482,8 @@ describe('shared description variant index', () => {
   it('isolates customer and company hits under the same variant string', () => {
     const pipe = materialRow({ id: 'p40', name: 'MS Pipe 40mm Grade 53' });
     const lookup = emptyInboundAliasLookup();
-    setDescriptionAliasVariant(lookup.customerByDescription, sharedVariant, 'p40', 'cust');
-    setDescriptionAliasVariant(lookup.companyByDescription, sharedVariant, 'p40', 'co');
+    installDescriptionAliasRow(lookup, 'customer', sharedVariant, 'MS PIPE 40 MM', 'p40', 'cust');
+    installDescriptionAliasRow(lookup, 'company', sharedVariant, 'MS PIPE 40 MM', 'p40', 'co');
     lookup.aliasSpecById.set('cust', parseProductSpecs('Grade 43'));
     lookup.aliasSpecById.set('co', parseProductSpecs('Grade 53'));
     const customerM = matchLineToCatalogTopK(
@@ -450,5 +504,29 @@ describe('shared description variant index', () => {
       { index: buildCatalogMatchIndex([pipe]) },
     );
     expect(companyM.resourceId).toBe('p40');
+  });
+});
+
+describe('description alias row probes', () => {
+  it('discovers alias via display probes when variant map has no PO variant hit', () => {
+    const lookup = emptyInboundAliasLookup();
+    const storedKey = normalizeKey('warehouse internal code 771');
+    const display = 'MS PIPE 40 MM';
+    registerDescriptionAliasRowProbe(
+      lookup.companyDescriptionProbes,
+      storedKey,
+      display,
+      'p40',
+      'probe-1',
+    );
+    setDescriptionAliasVariant(lookup.companyByDescription, storedKey, 'p40', 'probe-1');
+    const descKey = normalizeKey(display);
+    const candidates = collectDescriptionAliasCandidates(
+      lookup.companyByDescription,
+      lookup.companyDescriptionProbes,
+      descKey,
+      display,
+    );
+    expect(candidates.some((c) => c.aliasId === 'probe-1')).toBe(true);
   });
 });
