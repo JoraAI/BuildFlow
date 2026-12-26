@@ -4,7 +4,12 @@
  * Fuzzy top-K ranking scans the full in-batch catalogue once per line (≤~10k rows).
  */
 import type { Prisma } from '@prisma/client';
-import { productSpecsConflict, type ProductSpecSnapshot } from './product-spec-parse';
+import {
+  normalizeStoredSpec,
+  productSpecsConflict,
+  productSpecsPairConflict,
+  type ProductSpecSnapshot,
+} from './product-spec-parse';
 
 export type CatalogRow = {
   id: string;
@@ -275,12 +280,51 @@ export type ResolveAliasOutcome = {
   aliasId: string | null;
   /** Multiple alias rows resolved to different master SKUs for this description. */
   ambiguous?: boolean;
+  /** Same resource but fuzzy alias snapshots disagree — manual selection required. */
+  specConflictAmongCandidates?: boolean;
   /** Customer-scope ambiguity — caller must not fall through to company aliases. */
   customerScopeBlocked?: boolean;
 };
 
+function storedSpecForAliasId(
+  aliasId: string | null,
+  aliasSpecById: Map<string, ProductSpecSnapshot | null>,
+): ProductSpecSnapshot | null {
+  if (!aliasId) return null;
+  return aliasSpecById.get(aliasId) ?? null;
+}
+
+function descriptionCandidatesSpecViable(
+  candidates: DescriptionAliasCandidate[],
+  lineDescription: string,
+  catalogName: string | null,
+  aliasSpecById: Map<string, ProductSpecSnapshot | null>,
+): boolean {
+  const catalogLabel = catalogName ?? '';
+  const parsedSpecs = candidates.map((c) =>
+    normalizeStoredSpec(storedSpecForAliasId(c.aliasId, aliasSpecById)),
+  );
+  for (let i = 0; i < candidates.length; i++) {
+    const stored = parsedSpecs[i];
+    if (productSpecsConflict(lineDescription, catalogLabel, stored)) return false;
+  }
+  for (let i = 0; i < parsedSpecs.length; i++) {
+    const left = parsedSpecs[i];
+    if (!left) continue;
+    for (let j = i + 1; j < parsedSpecs.length; j++) {
+      const right = parsedSpecs[j];
+      if (!right) continue;
+      if (productSpecsPairConflict(left, right)) return false;
+    }
+  }
+  return true;
+}
+
 function pickDescriptionAliasCandidate(
   candidates: DescriptionAliasCandidate[],
+  lineDescription: string,
+  catalogNameForResource: string | null,
+  aliasSpecById: Map<string, ProductSpecSnapshot | null>,
 ): ResolveAliasOutcome {
   if (candidates.length === 0) {
     return { resourceId: null, method: null, aliasKey: null, aliasId: null };
@@ -289,6 +333,24 @@ function pickDescriptionAliasCandidate(
   const resourceIds = new Set(candidates.map((c) => c.resourceId));
   if (resourceIds.size > 1) {
     return { resourceId: null, method: null, aliasKey: null, aliasId: null, ambiguous: true };
+  }
+
+  if (
+    !descriptionCandidatesSpecViable(
+      candidates,
+      lineDescription,
+      catalogNameForResource,
+      aliasSpecById,
+    )
+  ) {
+    return {
+      resourceId: null,
+      method: null,
+      aliasKey: null,
+      aliasId: null,
+      ambiguous: true,
+      specConflictAmongCandidates: true,
+    };
   }
 
   const sorted = [...candidates].sort(
@@ -311,7 +373,8 @@ export type InboundAliasLookup = {
   companyBySku: Map<string, string>;
   customerByDescription: Map<string, string>;
   customerBySku: Map<string, string>;
-  aliasSpecByKey: Map<string, ProductSpecSnapshot | null>;
+  /** Specification snapshot keyed by inbound_catalog_aliases.id (scope-isolated). */
+  aliasSpecById: Map<string, ProductSpecSnapshot | null>;
   /** Keys: `customer:desc:*`, `customer:sku:*`, `company:desc:*`, `company:sku:*`. */
   aliasIdByKey: Map<string, string>;
 };
@@ -328,7 +391,7 @@ export function emptyInboundAliasLookup(): InboundAliasLookup {
     companyBySku: new Map(),
     customerByDescription: new Map(),
     customerBySku: new Map(),
-    aliasSpecByKey: new Map(),
+    aliasSpecById: new Map(),
     aliasIdByKey: new Map(),
   };
 }
@@ -489,6 +552,7 @@ export function resolveAliasResourceId(
   lookup: InboundAliasLookup,
   customerId?: string | null,
   lineNorm?: NormalizedPoLine,
+  catalogNameForResource?: (resourceId: string) => string | null,
 ): ResolveAliasOutcome {
   const norm = lineNorm ?? normalizeLineForScoring(line);
   const descKey = norm.descKey;
@@ -512,14 +576,22 @@ export function resolveAliasResourceId(
         };
       }
     }
+    const customerDescCandidates = collectDescriptionAliasCandidates(
+      lookup.customerByDescription,
+      descKey,
+      line.description,
+      'customer',
+      lookup.aliasIdByKey,
+    );
+    const customerCatalogName =
+      customerDescCandidates.length > 0 && catalogNameForResource
+        ? catalogNameForResource(customerDescCandidates[0]!.resourceId)
+        : null;
     const customerDesc = pickDescriptionAliasCandidate(
-      collectDescriptionAliasCandidates(
-        lookup.customerByDescription,
-        descKey,
-        line.description,
-        'customer',
-        lookup.aliasIdByKey,
-      ),
+      customerDescCandidates,
+      line.description,
+      customerCatalogName,
+      lookup.aliasSpecById,
     );
     if (customerDesc.ambiguous) {
       return { ...customerDesc, method: 'CUSTOMER_ALIAS', customerScopeBlocked: true };
@@ -541,14 +613,22 @@ export function resolveAliasResourceId(
       };
     }
   }
+  const companyDescCandidates = collectDescriptionAliasCandidates(
+    lookup.companyByDescription,
+    descKey,
+    line.description,
+    'company',
+    lookup.aliasIdByKey,
+  );
+  const companyCatalogName =
+    companyDescCandidates.length > 0 && catalogNameForResource
+      ? catalogNameForResource(companyDescCandidates[0]!.resourceId)
+      : null;
   const companyDesc = pickDescriptionAliasCandidate(
-    collectDescriptionAliasCandidates(
-      lookup.companyByDescription,
-      descKey,
-      line.description,
-      'company',
-      lookup.aliasIdByKey,
-    ),
+    companyDescCandidates,
+    line.description,
+    companyCatalogName,
+    lookup.aliasSpecById,
   );
   if (companyDesc.ambiguous) {
     return { ...companyDesc, method: 'COMPANY_ALIAS' };
@@ -626,36 +706,53 @@ export function matchLineToCatalogTopK(
       ? aliases
       : aliasLookupFromLegacy(aliases as InboundAliasMaps | undefined);
 
-  const aliasHit = resolveAliasResourceId(line, lookup, customerId, lineNorm);
+  const catalogNameForResource = (resourceId: string) =>
+    index.idToRow.get(resourceId)?.name ?? null;
+
+  const aliasHit = resolveAliasResourceId(
+    line,
+    lookup,
+    customerId,
+    lineNorm,
+    catalogNameForResource,
+  );
   if (aliasHit.customerScopeBlocked) {
+    const blockedReason = aliasHit.specConflictAmongCandidates
+      ? 'Conflicting customer alias specifications — pick master SKU manually'
+      : 'Ambiguous customer alias — pick master SKU manually';
     return {
       resourceId: null,
       resourceName: null,
       confidence: 0.5,
-      unmatchedReason: 'Ambiguous customer alias — pick master SKU manually',
+      unmatchedReason: blockedReason,
       catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, true, 8),
       matchMethod: 'CUSTOMER_ALIAS',
       matchBand: 'LOW',
       matchedViaAlias: true,
+      specConflict: aliasHit.specConflictAmongCandidates,
     };
   }
   if (aliasHit.ambiguous && aliasHit.method) {
+    const reason = aliasHit.specConflictAmongCandidates
+      ? 'Conflicting alias specifications — pick master SKU manually'
+      : 'Ambiguous alias match — pick master SKU manually';
     return {
       resourceId: null,
       resourceName: null,
       confidence: 0.5,
-      unmatchedReason: 'Ambiguous alias match — pick master SKU manually',
+      unmatchedReason: reason,
       catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, true, 8),
       matchMethod: aliasHit.method,
       matchBand: 'LOW',
       matchedViaAlias: true,
+      specConflict: aliasHit.specConflictAmongCandidates,
     };
   }
   if (aliasHit.resourceId && aliasHit.method) {
     const catalog = index.idToRow.get(aliasHit.resourceId);
     if (catalog) {
-      const specStored = aliasHit.aliasKey
-        ? lookup.aliasSpecByKey.get(aliasHit.aliasKey)
+      const specStored = aliasHit.aliasId
+        ? lookup.aliasSpecById.get(aliasHit.aliasId)
         : undefined;
       if (productSpecsConflict(line.description, catalog.name, specStored ?? undefined)) {
         return {

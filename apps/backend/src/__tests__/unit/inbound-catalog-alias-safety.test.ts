@@ -68,7 +68,7 @@ describe('fuzzy alias ambiguity', () => {
     const key = normalizeKey('MS Pipe Heavy 40mm');
     lookup.companyByDescription.set(key, 'pipe-a');
     lookup.aliasIdByKey.set(`company:desc:${key}`, 'a1');
-    lookup.aliasSpecByKey.set(`desc:${key}`, null);
+    lookup.aliasSpecById.set('a1', null);
     const hit = resolveAliasResourceId({ description: 'MS PIPE 40 MM', sku: null }, lookup);
     expect(hit.resourceId).toBe('pipe-a');
     expect(hit.ambiguous).toBeFalsy();
@@ -124,7 +124,8 @@ describe('fuzzy alias ambiguity', () => {
     const lineDesc = 'MS Pipe 40mm Grade 43';
     const key = normalizeKey(lineDesc);
     lookup.companyByDescription.set(key, 'p40');
-    lookup.aliasSpecByKey.set(`desc:${key}`, parseProductSpecs('MS Pipe 40mm Grade 53'));
+    lookup.aliasIdByKey.set(`company:desc:${key}`, 'co-spec');
+    lookup.aliasSpecById.set('co-spec', parseProductSpecs('MS Pipe 40mm Grade 53'));
     const m = matchLineToCatalogTopK(
       { description: lineDesc, sku: null },
       [pipe40],
@@ -172,5 +173,153 @@ describe('alias learning policy', () => {
       { catalogResources: cat, aliasLookup: lookup, customerId: 'c1' },
     );
     expect(out.some((l) => l.mappingVerified)).toBe(true);
+  });
+});
+
+describe('scoped specification snapshots', () => {
+  const pipe = materialRow({ id: 'pipe-40', name: 'MS Pipe 40mm Grade 53' });
+
+  it('uses customer snapshot when customer and company share description wording', () => {
+    const lookup = emptyInboundAliasLookup();
+    const desc = normalizeKey('MS Pipe 40mm');
+    lookup.customerByDescription.set(desc, 'pipe-40');
+    lookup.companyByDescription.set(desc, 'pipe-40');
+    lookup.aliasIdByKey.set(`customer:desc:${desc}`, 'cust-alias');
+    lookup.aliasIdByKey.set(`company:desc:${desc}`, 'co-alias');
+    lookup.aliasSpecById.set('cust-alias', parseProductSpecs('MS Pipe 40mm Grade 43'));
+    lookup.aliasSpecById.set('co-alias', parseProductSpecs('MS Pipe 40mm Grade 53'));
+
+    const index = buildCatalogMatchIndex([pipe]);
+    const customerMatch = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm', sku: null },
+      [pipe],
+      lookup,
+      'customer-1',
+      { index },
+    );
+    expect(customerMatch.resourceId).toBeNull();
+    expect(customerMatch.specConflict).toBe(true);
+
+    const companyMatch = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm', sku: null },
+      [pipe],
+      lookup,
+      null,
+      { index },
+    );
+    expect(companyMatch.resourceId).toBe('pipe-40');
+  });
+
+  it('isolates SKU alias snapshots by alias id across scopes', () => {
+    const rowA = materialRow({ id: 'sku-a', name: 'Widget Grade 53', sku: 'W1' });
+    const rowB = materialRow({ id: 'sku-b', name: 'Widget Grade 43', sku: 'W1' });
+    const lookup = emptyInboundAliasLookup();
+    const skuKey = normalizeKey('W1');
+    lookup.customerBySku.set(skuKey, 'sku-b');
+    lookup.companyBySku.set(skuKey, 'sku-a');
+    lookup.aliasIdByKey.set(`customer:sku:${skuKey}`, 'cust-sku');
+    lookup.aliasIdByKey.set(`company:sku:${skuKey}`, 'co-sku');
+    lookup.aliasSpecById.set('cust-sku', parseProductSpecs('Grade 43'));
+    lookup.aliasSpecById.set('co-sku', parseProductSpecs('Grade 53'));
+
+    const customerHit = matchLineToCatalogTopK(
+      { description: 'Widget Grade 53', sku: 'W1' },
+      [rowA, rowB],
+      lookup,
+      'cust',
+      { index: buildCatalogMatchIndex([rowA, rowB]) },
+    );
+    expect(customerHit.resourceId).toBeNull();
+    expect(customerHit.specConflict).toBe(true);
+  });
+});
+
+describe('same-resource fuzzy specification validation', () => {
+  const pipe = materialRow({ id: 'p40', name: 'MS Pipe Sch 40 40mm' });
+
+  function lookupWithFuzzyAliases(
+    keys: string[],
+    aliasSpecs: Record<string, ReturnType<typeof parseProductSpecs>>,
+  ) {
+    const lookup = emptyInboundAliasLookup();
+    for (const stored of keys) {
+      const k = normalizeKey(stored);
+      lookup.companyByDescription.set(k, 'p40');
+      const id = `id-${k.replace(/\s/g, '-')}`;
+      lookup.aliasIdByKey.set(`company:desc:${k}`, id);
+      lookup.aliasSpecById.set(id, aliasSpecs[stored] ?? null);
+    }
+    return lookup;
+  }
+
+  it('blocks when fuzzy aliases on same resource disagree on grade', () => {
+    const lookup = lookupWithFuzzyAliases(
+      ['MS Pipe Heavy 40mm', 'MS Pipe light 40mm'],
+      {
+        'MS Pipe Heavy 40mm': parseProductSpecs('Grade 53'),
+        'MS Pipe light 40mm': parseProductSpecs('Grade 43'),
+      },
+    );
+    const m = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm', sku: null },
+      [pipe],
+      lookup,
+      null,
+      { index: buildCatalogMatchIndex([pipe]) },
+    );
+    expect(m.resourceId).toBeNull();
+    expect(m.specConflict).toBe(true);
+  });
+
+  it('blocks when fuzzy aliases on same resource disagree on schedule', () => {
+    const lookup = lookupWithFuzzyAliases(
+      ['MS Pipe Heavy 40mm', 'MS Pipe light 40mm'],
+      {
+        'MS Pipe Heavy 40mm': parseProductSpecs('Sch 40'),
+        'MS Pipe light 40mm': parseProductSpecs('Sch 80'),
+      },
+    );
+    const m = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm', sku: null },
+      [pipe],
+      lookup,
+      null,
+      { index: buildCatalogMatchIndex([pipe]) },
+    );
+    expect(m.resourceId).toBeNull();
+    expect(m.specConflict).toBe(true);
+  });
+
+  it('allows compatible fuzzy aliases on the same resource', () => {
+    const lookup = lookupWithFuzzyAliases(
+      ['MS Pipe Heavy 40mm', 'MS PIPE 40 MM'],
+      { 'MS Pipe Heavy 40mm': parseProductSpecs('MS Pipe 40mm'), 'MS PIPE 40 MM': null },
+    );
+    const m = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm', sku: null },
+      [pipe],
+      lookup,
+      null,
+      { index: buildCatalogMatchIndex([pipe]) },
+    );
+    expect(m.resourceId).toBe('p40');
+  });
+
+  it('does not treat incomplete snapshot as proof against a complete peer', () => {
+    const lookup = lookupWithFuzzyAliases(
+      ['MS Pipe Heavy 40mm Grade 53', 'MS Pipe 40mm light'],
+      {
+        'MS Pipe Heavy 40mm Grade 53': parseProductSpecs('Grade 53'),
+        'MS Pipe 40mm light': {},
+      },
+    );
+    const m = matchLineToCatalogTopK(
+      { description: 'MS Pipe 40mm Grade 53', sku: null },
+      [pipe],
+      lookup,
+      null,
+      { index: buildCatalogMatchIndex([pipe]) },
+    );
+    expect(m.resourceId).toBe('p40');
   });
 });

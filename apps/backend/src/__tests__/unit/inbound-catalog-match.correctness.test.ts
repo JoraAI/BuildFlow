@@ -319,7 +319,8 @@ describe('inbound catalog match correctness', () => {
     const lookup = emptyInboundAliasLookup();
     const key = normalizeKey('MS Pipe 40mm 3mm thick');
     lookup.companyByDescription.set(key, cat[0]!.id);
-    lookup.aliasSpecByKey.set(`desc:${key}`, { thicknessMm: 3 });
+    lookup.aliasIdByKey.set(`company:desc:${key}`, 'alias-thick');
+    lookup.aliasSpecById.set('alias-thick', { thicknessMm: 3 });
     const m = matchLineToCatalogTopK(
       { description: 'MS Pipe 40mm 3mm thick', sku: null },
       cat,

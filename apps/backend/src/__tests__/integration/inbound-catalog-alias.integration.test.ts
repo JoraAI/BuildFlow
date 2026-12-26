@@ -569,4 +569,190 @@ describe('inbound catalog alias integration', () => {
     await prisma.customer.deleteMany({ where: { companyId } });
     await prisma.resource.deleteMany({ where: { companyId } });
   });
+
+  it('loads isolated spec snapshots for customer vs company rows sharing description', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Snap ${randomUUID().slice(0, 6)}`,
+    });
+    const resource = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'TMT Bar',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 1,
+        gstRate: 18,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: { companyId, name: 'Snap', phone: `85${String(Date.now()).slice(-9)}` },
+    });
+    const shared = 'TMT Bar same words';
+    await prisma.inboundCatalogAlias.create({
+      data: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        scope: 'COMPANY',
+        status: 'ACTIVE',
+        normalizedKey: normalizeKey(shared),
+        displayDescription: `${shared} Grade 43`,
+        resourceId: resource.id,
+        specSnapshot: { grade: '53' },
+        source: 'MANUAL',
+        createdByUserId: userId,
+        updatedByUserId: userId,
+      },
+    });
+    await prisma.inboundCatalogAlias.create({
+      data: {
+        companyId,
+        customerScopeKey: customer.id,
+        customerId: customer.id,
+        scope: 'CUSTOMER',
+        status: 'ACTIVE',
+        normalizedKey: normalizeKey(shared),
+        displayDescription: `${shared} Grade 43`,
+        resourceId: resource.id,
+        specSnapshot: { grade: '43' },
+        source: 'MANUAL',
+        createdByUserId: userId,
+        updatedByUserId: userId,
+      },
+    });
+
+    const lookup = await loadInboundCatalogAliasMaps(companyId, customer.id);
+    const catalog = [
+      {
+        id: resource.id,
+        name: resource.name,
+        sku: null,
+        itemCode: null,
+        barcode: null,
+        unit: resource.unit,
+        rate: resource.rate,
+        gstRate: resource.gstRate,
+      },
+    ];
+    const index = buildCatalogMatchIndex(catalog);
+    const customerMatch = matchLineToCatalogTopK(
+      { description: `${shared} Grade 43`, sku: null },
+      catalog,
+      lookup,
+      customer.id,
+      { index },
+    );
+    expect(customerMatch.resourceId).toBe(resource.id);
+
+    const companyLookup = await loadInboundCatalogAliasMaps(companyId, null);
+    const blocked = matchLineToCatalogTopK(
+      { description: `${shared} Grade 43`, sku: null },
+      catalog,
+      companyLookup,
+      null,
+      { index },
+    );
+    expect(blocked.resourceId).toBeNull();
+    expect(blocked.specConflict).toBe(true);
+
+    await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
+    await prisma.customer.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
+
+  it('does not overwrite MANUAL aliases on unverified PATCH or ACCEPT', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Manual ${randomUUID().slice(0, 6)}`,
+    });
+    const resourceA = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Verified Item A',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 1,
+        gstRate: 18,
+      },
+    });
+    const resourceB = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Verified Item B',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 2,
+        gstRate: 18,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: { companyId, name: 'Man', phone: `84${String(Date.now()).slice(-9)}` },
+    });
+    const desc = 'Human verified alias phrase';
+    await upsertInboundCatalogAliasesFromLines(companyId, [poLine(desc, resourceA.id)], {
+      customerId: customer.id,
+      userId,
+      learnMode: 'ACCEPT',
+    });
+    const manual = await prisma.inboundCatalogAlias.findFirstOrThrow({
+      where: { companyId, customerScopeKey: customer.id },
+    });
+    expect(manual.source).toBe('MANUAL');
+
+    await upsertInboundCatalogAliasesFromLines(
+      companyId,
+      [
+        {
+          description: desc,
+          quantity: 1,
+          resourceId: resourceB.id,
+          keep: true,
+          mappingVerified: false,
+          matchMethod: 'CUSTOMER_ALIAS',
+        },
+      ],
+      { customerId: customer.id, userId, learnMode: 'ACCEPT' },
+    );
+    await upsertInboundCatalogAliasesFromLines(
+      companyId,
+      [
+        {
+          description: desc,
+          quantity: 1,
+          resourceId: resourceB.id,
+          keep: true,
+          mappingVerified: false,
+        },
+      ],
+      {
+        customerId: customer.id,
+        userId,
+        learnMode: 'PATCH',
+        catalogResources: [
+          {
+            id: resourceB.id,
+            name: resourceB.name,
+            sku: null,
+            itemCode: null,
+            barcode: null,
+            unit: 'nos',
+            rate: 2 as never,
+            gstRate: 18 as never,
+          },
+        ],
+      },
+    );
+
+    const after = await prisma.inboundCatalogAlias.findUniqueOrThrow({ where: { id: manual.id } });
+    expect(after.resourceId).toBe(resourceA.id);
+    expect(after.source).toBe('MANUAL');
+
+    await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
+    await prisma.customer.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
 });

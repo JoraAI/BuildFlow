@@ -88,7 +88,7 @@ function isAliasUniqueConflict(err: unknown): boolean {
 function registerDescriptionAliasKey(
   map: Map<string, string>,
   aliasIdByKey: Map<string, string>,
-  aliasSpecByKey: Map<string, ProductSpecSnapshot | null>,
+  aliasSpecById: Map<string, ProductSpecSnapshot | null>,
   scope: 'customer' | 'company',
   storedKey: string,
   variantSource: string,
@@ -96,12 +96,12 @@ function registerDescriptionAliasKey(
   aliasId: string,
   spec: ProductSpecSnapshot | null,
 ): void {
+  aliasSpecById.set(aliasId, spec);
   const registerVariant = (variant: string) => {
     const existing = map.get(variant);
     if (existing && existing !== resourceId) return;
     if (!map.has(variant)) map.set(variant, resourceId);
     aliasIdByKey.set(`${scope}:desc:${variant}`, aliasId);
-    aliasSpecByKey.set(`desc:${variant}`, spec);
   };
   for (const variant of aliasDescriptionLookupVariants(variantSource)) {
     registerVariant(variant);
@@ -140,7 +140,7 @@ export async function loadInboundCatalogAliasMaps(
           registerDescriptionAliasKey(
             lookup.companyByDescription,
             lookup.aliasIdByKey,
-            lookup.aliasSpecByKey,
+            lookup.aliasSpecById,
             'company',
             row.normalizedKey,
             variantSource,
@@ -153,7 +153,7 @@ export async function loadInboundCatalogAliasMaps(
           registerDescriptionAliasKey(
             lookup.customerByDescription,
             lookup.aliasIdByKey,
-            lookup.aliasSpecByKey,
+            lookup.aliasSpecById,
             'customer',
             row.normalizedKey,
             variantSource,
@@ -164,14 +164,13 @@ export async function loadInboundCatalogAliasMaps(
         }
       }
       if (row.skuKey) {
+        lookup.aliasSpecById.set(row.id, spec);
         if (isCompany) {
           lookup.companyBySku.set(row.skuKey, row.resourceId);
-          lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
           lookup.aliasIdByKey.set(`company:sku:${row.skuKey}`, row.id);
         }
         if (isForCustomer) {
           lookup.customerBySku.set(row.skuKey, row.resourceId);
-          lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
           lookup.aliasIdByKey.set(`customer:sku:${row.skuKey}`, row.id);
         }
       }
@@ -314,27 +313,67 @@ export type PromotionAliasCache = {
     customerProductCode: string | null;
     specSnapshot: Prisma.JsonValue | null;
   }>;
+  /** COMPANY rows indexed by normalized description key (promotion uniqueness check). */
+  companyByNormalizedKey: Map<
+    string,
+    { id: string; resourceId: string; status: string }
+  >;
+  /** COMPANY SKU alias owner by skuKey (ACTIVE + PENDING_REVIEW). */
+  companySkuOwnerByKey: Map<string, { id: string; resourceId: string }>;
 };
 
 export async function loadPromotionAliasCache(
   tx: Prisma.TransactionClient,
   companyId: string,
 ): Promise<PromotionAliasCache> {
-  const customerActive = await tx.inboundCatalogAlias.findMany({
-    where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
-    select: {
-      id: true,
-      customerId: true,
-      normalizedKey: true,
-      displayDescription: true,
-      resourceId: true,
-      usageCount: true,
-      skuKey: true,
-      customerProductCode: true,
-      specSnapshot: true,
-    },
-  });
-  return { customerActive };
+  const [customerActive, companyRows] = await Promise.all([
+    tx.inboundCatalogAlias.findMany({
+      where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
+      select: {
+        id: true,
+        customerId: true,
+        normalizedKey: true,
+        displayDescription: true,
+        resourceId: true,
+        usageCount: true,
+        skuKey: true,
+        customerProductCode: true,
+        specSnapshot: true,
+      },
+    }),
+    tx.inboundCatalogAlias.findMany({
+      where: {
+        companyId,
+        scope: 'COMPANY',
+        status: { in: ['ACTIVE', 'PENDING_REVIEW'] },
+      },
+      select: {
+        id: true,
+        normalizedKey: true,
+        resourceId: true,
+        status: true,
+        skuKey: true,
+      },
+    }),
+  ]);
+  const companyByNormalizedKey = new Map<
+    string,
+    { id: string; resourceId: string; status: string }
+  >();
+  const companySkuOwnerByKey = new Map<string, { id: string; resourceId: string }>();
+  for (const row of companyRows) {
+    if (row.normalizedKey) {
+      companyByNormalizedKey.set(row.normalizedKey, {
+        id: row.id,
+        resourceId: row.resourceId,
+        status: row.status,
+      });
+    }
+    if (row.skuKey) {
+      companySkuOwnerByKey.set(row.skuKey, { id: row.id, resourceId: row.resourceId });
+    }
+  }
+  return { customerActive, companyByNormalizedKey, companySkuOwnerByKey };
 }
 
 function activeCustomerAliasesForPromotionClass(
@@ -390,29 +429,13 @@ async function maybeAutoPromoteCompanyAliasFromCustomerConsensus(
   }
 
   if (keys.skuKey) {
-    const skuOwner = await tx.inboundCatalogAlias.findFirst({
-      where: {
-        companyId,
-        scope: 'COMPANY',
-        skuKey: keys.skuKey,
-        status: { in: ['ACTIVE', 'PENDING_REVIEW'] },
-      },
-      select: { id: true, resourceId: true },
-    });
+    const skuOwner = cache.companySkuOwnerByKey.get(keys.skuKey);
     if (skuOwner && skuOwner.resourceId !== keys.resourceId) {
       return;
     }
   }
 
-  const existingCompany = await tx.inboundCatalogAlias.findUnique({
-    where: {
-      companyId_customerScopeKey_normalizedKey: {
-        companyId,
-        customerScopeKey: 'COMPANY',
-        normalizedKey: keys.normalizedKey,
-      },
-    },
-  });
+  const existingCompany = cache.companyByNormalizedKey.get(keys.normalizedKey);
   if (existingCompany) {
     if (existingCompany.resourceId === keys.resourceId) return;
     await tx.inboundCatalogAliasEvent.create({
@@ -455,6 +478,15 @@ async function maybeAutoPromoteCompanyAliasFromCustomerConsensus(
       updatedByUserId: userId,
     },
   });
+  cache.companyByNormalizedKey.set(keys.normalizedKey, {
+    id: pending.id,
+    resourceId: keys.resourceId,
+    status: pending.status,
+  });
+  const promotedSku = keys.skuKey ?? sample.skuKey;
+  if (promotedSku) {
+    cache.companySkuOwnerByKey.set(promotedSku, { id: pending.id, resourceId: keys.resourceId });
+  }
   await tx.inboundCatalogAliasEvent.create({
     data: {
       id: randomUUID(),
