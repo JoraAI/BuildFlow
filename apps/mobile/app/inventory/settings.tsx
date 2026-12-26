@@ -148,6 +148,8 @@ export default function InventorySettingsScreen() {
   const [gstin, setGstin] = useState('');
   const [pan, setPan] = useState('');
   const [fssaiLicenceNo, setFssaiLicenceNo] = useState('');
+  const [distributorDiscountPct, setDistributorDiscountPct] = useState('20');
+  const [customerDiscountPct, setCustomerDiscountPct] = useState('23');
 
   const [auditorIncludeNonGst, setAuditorIncludeNonGst] = useState(false);
 
@@ -205,6 +207,12 @@ export default function InventorySettingsScreen() {
     setCompanyPhone(reportSettings.companyPhone ?? '');
     setCompanyEmail(reportSettings.companyEmail ?? '');
     setFssaiLicenceNo(reportSettings.fssaiLicenceNo ?? '');
+    if (reportSettings.distributorDiscountPct != null) {
+      setDistributorDiscountPct(String(reportSettings.distributorDiscountPct));
+    }
+    if (reportSettings.customerDiscountPct != null) {
+      setCustomerDiscountPct(String(reportSettings.customerDiscountPct));
+    }
   }, [reportSettings]);
 
   const savePoApproval = async () => {
@@ -361,13 +369,22 @@ export default function InventorySettingsScreen() {
             />
           </View>
           <Text className="text-xs text-muted mt-1">
-            Enterprise inventory
+            {enterpriseIm ? 'Enterprise inventory' : 'BuildFlow Inventory'}
             {subscription?.status === 'TRIAL' && subscription.daysRemaining != null
               ? ` · ${subscription.daysRemaining} day${subscription.daysRemaining === 1 ? '' : 's'} left in trial`
               : subscription?.status === 'ACTIVE'
-                ? ' · active'
-                : ''}
+                ? enterpriseIm
+                  ? ' · active'
+                  : ` · ${subscription.billingInterval === 'YEARLY' ? 'yearly' : 'monthly'} billing`
+                : enterpriseIm
+                  ? ''
+                  : ' · 14-day trial'}
           </Text>
+          {subscription?.pendingBillingInterval === 'MONTHLY' && !enterpriseIm ? (
+            <Text className="text-[11px] text-muted mt-2">
+              Switches to monthly after this yearly period. Unused yearly time is not refunded.
+            </Text>
+          ) : null}
           <View className="flex-row gap-6 mt-4">
             <View>
               <Text className="text-xs text-muted">Stores</Text>
@@ -380,13 +397,15 @@ export default function InventorySettingsScreen() {
               <Text className="text-lg font-bold text-primary">
                 {subscription?.usage?.userCount ?? 0}
                 {' / '}
-                {subscription?.usage?.maxUsers == null
-                  ? 'Unlimited'
-                  : subscription.usage.maxUsers}
+                {enterpriseIm
+                  ? subscription?.usage?.maxUsers == null
+                    ? 'Unlimited'
+                    : subscription.usage.maxUsers
+                  : subscription?.usage?.maxUsers ?? 10}
               </Text>
             </View>
           </View>
-          {/* Enterprise IM: plan payment amounts / Razorpay checkout hidden for now. */}
+          {/* SaaS plan amounts / Razorpay checkout hidden for now (contact sales). */}
         </Card>
         <Card className="p-5 mb-4">
           <Text className="text-base font-bold text-text mb-1">
@@ -424,8 +443,8 @@ export default function InventorySettingsScreen() {
           <Text className="text-base font-bold text-text mb-1">Shop type</Text>
           <Text className="text-xs text-muted mb-3">
             Chosen at signup and cannot be changed. Retailer: product library plus batch/expiry.
-            Wholesaler / distribution: stock, sales, and parties. Manufacturer: recipes, production,
-            and buyer orders.
+            Wholesaler: distributor and customer sell prices. Manufacturer: recipes, production, and
+            buyer orders.
           </Text>
           <Text className="text-sm font-semibold text-text">{shopTypeLabel}</Text>
         </Card>
@@ -1137,7 +1156,64 @@ export default function InventorySettingsScreen() {
           </View>
         </Card>
 
-        {/* Enterprise IM: Dist/Cust trade-discount section removed for super-distributor. */}
+        {!enterpriseIm &&
+        ((company?.inventoryVertical ?? user?.inventoryVertical) === 'WHOLESALER' ||
+          (company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER') ? (
+          <Card className="p-5 mb-4">
+            <Text className="text-base font-bold text-text mb-1">B2B trade discounts</Text>
+            <Text className="text-xs text-muted mb-3">
+              Default % off MRP for role-based pricing
+              {(company?.inventoryVertical ?? user?.inventoryVertical) === 'MANUFACTURER'
+                ? ' and buyer app catalog'
+                : ''}
+              . Per-party override wins; explicit price-list rates win over both.
+            </Text>
+            <Input
+              label="Distributor discount %"
+              value={distributorDiscountPct}
+              onChangeText={setDistributorDiscountPct}
+              keyboardType="decimal-pad"
+            />
+            <View className="h-2" />
+            <Input
+              label="Customer discount %"
+              value={customerDiscountPct}
+              onChangeText={setCustomerDiscountPct}
+              keyboardType="decimal-pad"
+            />
+            {user?.role === 'OWNER' || user?.role === 'INVENTORY_MANAGER' ? (
+              <View className="mt-3">
+                <Button
+                  label="Save trade discounts"
+                  variant="secondary"
+                  loading={updateReportSettings.isPending}
+                  onPress={() => {
+                    void run(async () => {
+                      const d = Number(distributorDiscountPct);
+                      const c = Number(customerDiscountPct);
+                      if (
+                        !Number.isFinite(d) ||
+                        d < 0 ||
+                        d > 100 ||
+                        !Number.isFinite(c) ||
+                        c < 0 ||
+                        c > 100
+                      ) {
+                        toast.error('Enter discount % between 0 and 100');
+                        return;
+                      }
+                      await updateReportSettings.mutateAsync({
+                        distributorDiscountPct: d,
+                        customerDiscountPct: c,
+                      });
+                      toast.success('Trade discounts saved');
+                    });
+                  }}
+                />
+              </View>
+            ) : null}
+          </Card>
+        ) : null}
 
         {enterpriseIm ? (
           <Card className="p-5 mb-4">

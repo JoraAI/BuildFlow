@@ -29,6 +29,11 @@ export function showsInventoryMarketing(): boolean {
   return effectiveMarketingVariant() !== 'construction';
 }
 
+/** Public /pricing product cards and plan comparison — off until checkout is live. */
+export function showsPublicPricingSection(): boolean {
+  return false;
+}
+
 export { isEnterpriseImSurface };
 
 export function marketingBrandName(): string {
