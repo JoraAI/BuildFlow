@@ -54,6 +54,7 @@ type LineRowProps = {
   nested?: boolean;
   /** Dispatched column: show shipped qty (and remaining when partial). */
   showDispatchedQty?: boolean;
+  onEditHoldReason?: (line: MailroomBoardLine) => void;
 };
 
 function mailroomLineQtyLabel(line: MailroomBoardLine, showDispatchedQty: boolean): string {
@@ -84,7 +85,13 @@ function partialReasonLabel(category: string): string {
   );
 }
 
-export function PoMailroomLineRow({ line, dragHandle, nested, showDispatchedQty }: LineRowProps) {
+export function PoMailroomLineRow({
+  line,
+  dragHandle,
+  nested,
+  showDispatchedQty,
+  onEditHoldReason,
+}: LineRowProps) {
   const lineSla = slaBadge(line.sla, line.remainingQty);
   const partialBadge = partialLineBadge(line);
   const qtyText = mailroomLineQtyLabel(line, showDispatchedQty === true);
@@ -118,6 +125,16 @@ export function PoMailroomLineRow({ line, dragHandle, nested, showDispatchedQty 
           </Text>
         ) : null}
       </View>
+      {onEditHoldReason && hold && line.remainingQty > 0.0001 ? (
+        <Pressable
+          onPress={() => onEditHoldReason(line)}
+          hitSlop={8}
+          accessibilityLabel="Edit hold reason"
+          className="shrink-0 px-2 py-1 rounded-lg border border-border"
+        >
+          <Text className="text-[10px] font-semibold text-primary">Edit</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

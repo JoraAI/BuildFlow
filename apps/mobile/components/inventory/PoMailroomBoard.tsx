@@ -13,6 +13,7 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   useMailroomBoard,
   usePatchMailroomLane,
+  usePatchMailroomPartialReason,
   type MailroomBoard,
   type MailroomPoCard,
   type MailroomBoardLine,
@@ -169,6 +170,8 @@ export function PoMailroomBoard() {
   const workflowOperationLock = useRef(false);
   const [expandedPoIds, setExpandedPoIds] = useState<Set<string>>(() => new Set());
   const [dispatchPreset, setDispatchPreset] = useState<MailroomDispatchPreset | null>(null);
+  const patchPartialReason = usePatchMailroomPartialReason();
+  const [editHoldLines, setEditHoldLines] = useState<MailroomBoardLine[] | null>(null);
   const [partialPreset, setPartialPreset] = useState<{
     card: MailroomPoCard;
     lineIds: string[];
@@ -918,6 +921,27 @@ export function PoMailroomBoard() {
     [partialPreset, patchLane, afterLaneMoveCompleted],
   );
 
+  const submitEditHoldReason = useCallback(
+    async (rows: PartialReasonRow[]) => {
+      const row = rows[0];
+      if (!row) return;
+      try {
+        await patchPartialReason.mutateAsync({
+          salesOrderLineId: row.salesOrderLineId,
+          reasonCategory: row.reasonCategory,
+          explanation: row.explanation.trim(),
+          expectedResolutionAt: row.expectedResolutionAt.trim() || null,
+        });
+        setEditHoldLines(null);
+        toast.success('Hold reason updated');
+      } catch (e) {
+        toast.error(errorMessageFromUnknown(e, 'Could not update hold reason'));
+        throw e;
+      }
+    },
+    [patchPartialReason],
+  );
+
   const webMailroomDragBlocked =
     patchLane.isPending || dispatchPreset != null || partialPreset != null || mobilePoFlight != null;
 
@@ -1186,6 +1210,11 @@ export function PoMailroomBoard() {
                     line={line}
                     nested
                     showDispatchedQty={columnId === 'dispatched'}
+                    onEditHoldReason={
+                      columnId === 'partial_dispatched'
+                        ? (l) => setEditHoldLines([l])
+                        : undefined
+                    }
                   />
                 )}
               />
@@ -1411,6 +1440,7 @@ export function PoMailroomBoard() {
           onColumnResize={boardLayout.setColumnWidth}
           onColumnBodyResize={boardLayout.setColumnBodyHeight}
           onOpenPoDetail={setDetailSalesOrderId}
+          onEditHoldReason={(line) => setEditHoldLines([line])}
           onDownloadColumn={(columnId) =>
             void downloadMailroomBoardCsv(apiBoardFilters as unknown as Record<string, unknown>, columnId)
           }
@@ -1676,7 +1706,20 @@ export function PoMailroomBoard() {
         onSubmit={submitPartialReasons}
       />
 
-      <MailroomPoLinesSheet inspect={mailroomPoInspect} onClose={() => setMailroomPoInspect(null)} />
+      <MailroomPartialReasonModal
+        visible={editHoldLines != null}
+        mode="edit"
+        lines={editHoldLines ?? []}
+        busy={patchPartialReason.isPending}
+        onClose={() => setEditHoldLines(null)}
+        onSubmit={submitEditHoldReason}
+      />
+
+      <MailroomPoLinesSheet
+        inspect={mailroomPoInspect}
+        onClose={() => setMailroomPoInspect(null)}
+        onEditHoldReason={(line) => setEditHoldLines([line])}
+      />
       <MailroomDispatchStockSheet
         visible={dispatchStockOpen}
         onClose={() => setDispatchStockOpen(false)}

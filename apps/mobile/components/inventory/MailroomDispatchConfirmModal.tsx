@@ -29,6 +29,11 @@ import {
 import { useFleetVehicles, type FleetVehicle } from '@/services/fleet.queries';
 import { readInboundPoFileAsBase64 } from '@/hooks/useInboundPoUpload';
 import { poLabelFromCard } from '@/components/inventory/PoMailroomPoCard';
+import { MailroomPartialReasonCategoryGrid } from '@/components/inventory/MailroomPartialReasonCategoryGrid';
+import {
+  mailroomPartialReasonExplanation,
+} from '@/components/inventory/mailroom-partial-reason-helpers';
+import type { MailroomPartialReasonCategory } from '@buildflow/shared';
 
 type RowState = ExternalInvoiceMatchRow & { quantity: string; selected: boolean };
 
@@ -67,6 +72,8 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
   const [matches, setMatches] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);
   const [driverName, setDriverName] = useState('');
+  const [partialReasonCategory, setPartialReasonCategory] =
+    useState<MailroomPartialReasonCategory>('STOCK_UNAVAILABLE');
   const [partialDispatchNote, setPartialDispatchNote] = useState('');
 
   const reset = useCallback(() => {
@@ -80,6 +87,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
     setMatches([]);
     setFleetVehicleId(null);
     setDriverName('');
+    setPartialReasonCategory('STOCK_UNAVAILABLE');
     setPartialDispatchNote('');
   }, []);
 
@@ -199,8 +207,10 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
       vehicle: fleetVehicleId ? null : 'Select a vehicle to dispatch',
       lines: selected.length === 0 ? 'Select at least one line to ship' : null,
       partialNote:
-        hasPartialBalance && !partialDispatchNote.trim()
-          ? 'Add a reason for the outstanding balance'
+        hasPartialBalance &&
+        partialReasonCategory === 'OTHER' &&
+        !partialDispatchNote.trim()
+          ? 'Explain the outstanding balance (required for Other)'
           : null,
       lineQtyErrors,
       hasPartialBalance,
@@ -208,9 +218,10 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
         Boolean(fleetVehicleId) &&
         selected.length > 0 &&
         Object.keys(lineQtyErrors).length === 0 &&
-        (!hasPartialBalance || Boolean(partialDispatchNote.trim())),
+        (!hasPartialBalance ||
+          (partialReasonCategory !== 'OTHER' || Boolean(partialDispatchNote.trim()))),
     };
-  }, [matches, fleetVehicleId, partialDispatchNote]);
+  }, [matches, fleetVehicleId, partialDispatchNote, partialReasonCategory]);
 
   const approve = () => {
     void (async () => {
@@ -231,8 +242,11 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
           })),
           partialReason: hasOutstanding
             ? {
-                reasonCategory: 'STOCK_UNAVAILABLE',
-                explanation: partialDispatchNote.trim(),
+                reasonCategory: partialReasonCategory,
+                explanation: mailroomPartialReasonExplanation(
+                  partialReasonCategory,
+                  partialDispatchNote,
+                ),
               }
             : undefined,
         };
@@ -414,22 +428,34 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                     Verify quantities
                   </Text>
                   <Text className="text-[11px] text-muted mb-2">
-                    If any selected quantity is below its available balance, provide one dispatch-level reason for all outstanding lines.
+                    Partial dispatch: pick one reason category for all lines left outstanding on this PO.
                   </Text>
-                  <TextInput
-                    className={`border rounded-lg px-3 py-2 text-sm text-text mb-1 min-h-[64px] ${
-                      validation.partialNote ? 'border-danger' : 'border-border'
-                    }`}
-                    multiline
-                    placeholder="Reason for outstanding balance (required only for partial dispatch)"
-                    value={partialDispatchNote}
-                    onChangeText={setPartialDispatchNote}
-                  />
-                  {validation.partialNote ? (
-                    <Text className="text-xs text-danger mb-3">{validation.partialNote}</Text>
-                  ) : (
-                    <View className="mb-3" />
-                  )}
+                  {validation.hasPartialBalance ? (
+                    <>
+                      <MailroomPartialReasonCategoryGrid
+                        reasonCategory={partialReasonCategory}
+                        onSelect={setPartialReasonCategory}
+                      />
+                      <TextInput
+                        className={`border rounded-lg px-3 py-2 text-sm text-text mb-1 min-h-[64px] ${
+                          validation.partialNote ? 'border-danger' : 'border-border'
+                        }`}
+                        multiline
+                        placeholder={
+                          partialReasonCategory === 'OTHER'
+                            ? 'Explain the outstanding balance (required)'
+                            : 'Optional notes beyond the category label'
+                        }
+                        value={partialDispatchNote}
+                        onChangeText={setPartialDispatchNote}
+                      />
+                      {validation.partialNote ? (
+                        <Text className="text-xs text-danger mb-3">{validation.partialNote}</Text>
+                      ) : (
+                        <View className="mb-3" />
+                      )}
+                    </>
+                  ) : null}
                   {matches.map((r) => (
                     <Card key={r.salesOrderLineId} className="p-3 mb-2 border border-border">
                       <Pressable onPress={() =>

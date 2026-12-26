@@ -508,6 +508,27 @@ export function usePatchPoShipBy() {
   });
 }
 
+export function usePatchMailroomPartialReason() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      salesOrderLineId: string;
+      reasonCategory: string;
+      explanation: string;
+      expectedResolutionAt?: string | null;
+      assignedTo?: string | null;
+    }) =>
+      apiFetch<MailroomPartialHoldView>(
+        '/inventory/inbound-orders/mailroom-board/partial-reason',
+        { method: 'PATCH', body: JSON.stringify(body) },
+      ),
+    onSuccess: () => {
+      invalidateMailroom(qc);
+      void qc.invalidateQueries({ queryKey: ['mailroom-po-detail'] });
+    },
+  });
+}
+
 export function usePatchMailroomLane() {
   const qc = useQueryClient();
   return useMutation({

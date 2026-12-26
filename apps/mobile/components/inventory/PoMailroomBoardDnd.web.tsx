@@ -363,6 +363,7 @@ function PoColumn({
   wide,
   stackedSection,
   onOpenPoDetail,
+  onEditHoldReason,
   dragDisabled = false,
 }: {
   chrome: ColumnChromeProps;
@@ -376,6 +377,7 @@ function PoColumn({
   wide: boolean;
   stackedSection?: boolean;
   onOpenPoDetail?: (salesOrderId: string) => void;
+  onEditHoldReason?: (line: MailroomPoCard['lines'][number]) => void;
   dragDisabled?: boolean;
 }) {
   const columnId = chrome.columnId;
@@ -537,7 +539,14 @@ function PoColumn({
               if (!canDrag) {
                 return (
                   <div key={compositeId} className={`rounded-xl border bg-card overflow-hidden mb-2 ${borderClass}`}>
-                    <PoMailroomLineRow line={line} nested showDispatchedQty />
+                    <PoMailroomLineRow
+                      line={line}
+                      nested
+                      showDispatchedQty={columnId === 'dispatched'}
+                      onEditHoldReason={
+                        columnId === 'partial_dispatched' ? onEditHoldReason : undefined
+                      }
+                    />
                   </div>
                 );
               }
@@ -569,6 +578,9 @@ function PoColumn({
                             line={line}
                             nested
                             showDispatchedQty={columnId === 'dispatched'}
+                            onEditHoldReason={
+                              columnId === 'partial_dispatched' ? onEditHoldReason : undefined
+                            }
                             dragHandle={
                               <PoMailroomDragGrip
                                 compact
@@ -632,6 +644,7 @@ export function PoMailroomBoardWebDnD({
   onColumnResize,
   onColumnBodyResize,
   onOpenPoDetail,
+  onEditHoldReason,
   onDownloadColumn,
   dragDisabled = false,
 }: {
@@ -657,6 +670,7 @@ export function PoMailroomBoardWebDnD({
   onColumnResize: (columnId: MailroomColumnId, widthPx: number) => void;
   onColumnBodyResize: (columnId: MailroomColumnId, bodyHeightPx: number) => void;
   onOpenPoDetail?: (salesOrderId: string) => void;
+  onEditHoldReason?: (line: MailroomPoCard['lines'][number]) => void;
   onDownloadColumn?: (columnId: MailroomColumnId) => void;
   /** Block card drags while a lane move or dispatch modal is in flight. */
   dragDisabled?: boolean;
@@ -756,6 +770,7 @@ export function PoMailroomBoardWebDnD({
           wide={wide}
           stackedSection={stackedSection}
           onOpenPoDetail={onOpenPoDetail}
+          onEditHoldReason={onEditHoldReason}
           dragDisabled={dragDisabled}
         />
       );

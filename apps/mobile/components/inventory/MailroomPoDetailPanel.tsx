@@ -26,6 +26,13 @@ export type MailroomPoDetailData = {
       partialSinceAt: string;
       expectedResolutionAt?: string | null;
     } | null;
+    reasonAudits: Array<{
+      previousReason: string | null;
+      newReason: string;
+      previousExplanation: string | null;
+      newExplanation: string;
+      updatedAt: string;
+    }>;
   }>;
   dispatchHistory: Array<{ filename: string; dispatchedAt: string | null }>;
 };
@@ -85,6 +92,36 @@ export function MailroomPoDetailPanel({ salesOrderId }: { salesOrderId: string }
                   Expected resolution {line.partialHold.expectedResolutionAt.slice(0, 10)}
                 </Text>
               ) : null}
+            </View>
+          ) : null}
+          {line.reasonAudits?.length ? (
+            <View className="mt-2 pt-2 border-t border-border/60">
+              <Text className="text-[10px] font-semibold text-muted uppercase tracking-wide mb-1.5">
+                Reason history
+              </Text>
+              {line.reasonAudits.map((audit, idx) => (
+                <View key={`${audit.updatedAt}-${idx}`} className="mb-2">
+                  <Text className="text-[10px] text-muted">
+                    {audit.updatedAt.slice(0, 10)} ·{' '}
+                    {audit.previousReason
+                      ? `${MAILROOM_PARTIAL_REASON_LABELS[audit.previousReason as keyof typeof MAILROOM_PARTIAL_REASON_LABELS] ?? audit.previousReason} → ${
+                          MAILROOM_PARTIAL_REASON_LABELS[audit.newReason as keyof typeof MAILROOM_PARTIAL_REASON_LABELS] ??
+                          audit.newReason
+                        }`
+                      : MAILROOM_PARTIAL_REASON_LABELS[
+                          audit.newReason as keyof typeof MAILROOM_PARTIAL_REASON_LABELS
+                        ] ?? audit.newReason}
+                  </Text>
+                  {audit.previousExplanation && audit.previousReason ? (
+                    <Text className="text-[10px] text-muted mt-0.5" numberOfLines={2}>
+                      Was: {audit.previousExplanation}
+                    </Text>
+                  ) : null}
+                  <Text className="text-[10px] text-text mt-0.5" numberOfLines={3}>
+                    {audit.newExplanation}
+                  </Text>
+                </View>
+              ))}
             </View>
           ) : null}
         </View>

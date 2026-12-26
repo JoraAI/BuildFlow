@@ -18,9 +18,11 @@ type InspectState = {
 export function MailroomPoLinesSheet({
   inspect,
   onClose,
+  onEditHoldReason,
 }: {
   inspect: InspectState | null;
   onClose: () => void;
+  onEditHoldReason?: (line: MailroomPoCard['lines'][number]) => void;
 }) {
   const insets = useSafeAreaInsets();
   const open = inspect != null;
@@ -64,6 +66,11 @@ export function MailroomPoLinesSheet({
                     line={line}
                     nested
                     showDispatchedQty={columnId === 'dispatched'}
+                    onEditHoldReason={
+                      columnId === 'partial_dispatched' && onEditHoldReason
+                        ? onEditHoldReason
+                        : undefined
+                    }
                   />
                 ))}
                 <View style={{ height: Math.max(insets.bottom, 16) }} />
