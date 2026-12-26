@@ -28,7 +28,8 @@ import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenLis
 import { INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS } from '@/constants/inventory-accounting';
 import { useCompany } from '@/services/settings.queries';
 import { resolveBuyCost } from '@buildflow/shared';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
+import type { Resource } from '@/services/estimate.queries';
 import {
   LineEditor,
   emptyDraftLine,
@@ -254,29 +255,8 @@ function NewBillModal({
   const hasGstin = Boolean(company?.gstin?.trim());
   const defaultGst = hasGstin ? '18' : '0';
   const { data: vendors } = useVendors();
-  const { data: resourceData } = useResources();
-  const resources: Resource[] = useMemo(
-    () => (Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? [])),
-    [resourceData],
-  );
-  const resourceById = useMemo(() => new Map(resources.map((r) => [r.id, r])), [resources]);
-  const buyRateOverrides = useMemo(() => {
-    const next: Record<string, number> = {};
-    for (const r of resources) {
-      const unit = r.unit || 'nos';
-      const baseCost = Number(r.costPrice ?? 0);
-      const wac = Number(r.avgCost ?? 0);
-      const buy = resolveBuyCost({
-        resource: {
-          unit,
-          costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
-        },
-        unitName: unit,
-      });
-      if (buy > 0) next[r.id] = buy;
-    }
-    return next;
-  }, [resources]);
+  const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
+  const [buyRateOverrides, setBuyRateOverrides] = useState<Record<string, number>>({});
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [billNumber, setBillNumber] = useState('');
@@ -300,8 +280,26 @@ function NewBillModal({
     setMaterialLines([emptyDraftLine()]);
     setMiscLines([emptyMiscLine(defaultGst)]);
     setNotes('');
+    setBuyRateOverrides({});
     setError('');
   }, [open, defaultGst]);
+
+  const onResourcePicked = (resource: Resource) => {
+    rememberResource(resource);
+    const unit = resource.unit || 'nos';
+    const baseCost = Number(resource.costPrice ?? 0);
+    const wac = Number(resource.avgCost ?? 0);
+    const buy = resolveBuyCost({
+      resource: {
+        unit,
+        costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
+      },
+      unitName: unit,
+    });
+    if (buy > 0) {
+      setBuyRateOverrides((prev) => ({ ...prev, [resource.id]: buy }));
+    }
+  };
 
   const materialTotals = useMemo(() => {
     const good = materialLines.filter(
@@ -335,7 +333,7 @@ function NewBillModal({
     return materialLines
       .filter((l) => l.resourceId && Number(l.quantity) > 0)
       .map((l) => {
-        const resource = resourceById.get(l.resourceId!);
+        const resource = pickCache.get(l.resourceId!);
         const qty = Number(l.quantity) || 0;
         const rate = Number(l.rate) || 0;
         const amount = round2(qty * rate);
@@ -440,7 +438,7 @@ function NewBillModal({
         <Pressable
           onPress={(e) => e.stopPropagation()}
           className={`bg-card w-full overflow-hidden ${
-            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-lg max-h-[85%]'
+            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-2xl max-h-[90%]'
           }`}
         >
           <View className="px-5 pt-4 pb-3 border-b border-border flex-row items-center justify-between shrink-0">
@@ -497,7 +495,11 @@ function NewBillModal({
               <LineEditor
                 lines={materialLines}
                 setLines={setMaterialLines}
+                layoutMode="stacked"
+                rateLabel="Buy ₹"
                 rateOverrides={buyRateOverrides}
+                pickCache={pickCache}
+                onResourcePicked={onResourcePicked}
                 priceHint="Pick items from your catalog. Rates default to buy cost; edit to match the supplier invoice."
               />
             ) : (

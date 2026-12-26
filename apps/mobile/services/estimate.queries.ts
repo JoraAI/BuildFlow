@@ -285,6 +285,15 @@ function patchMaterialsCaches(qc: QueryClient, patch: (prev: MaterialsListResult
   );
 }
 
+export function useResource(resourceId: string | undefined) {
+  return useQuery({
+    queryKey: ['resource', resourceId] as const,
+    queryFn: () => apiFetch<Resource>(`/resources/${resourceId}`),
+    enabled: !!resourceId,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export function useMaterials(opts?: {
   search?: string;
   page?: number;
