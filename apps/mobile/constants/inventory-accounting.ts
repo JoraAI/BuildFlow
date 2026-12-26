@@ -1,4 +1,10 @@
-/** Vendor bill categories for Inventory / IM (no construction ERP cost types). */
+/**
+ * Manual vendor bill create UI (inventory) uses Other only.
+ * Material bills appear in lists from GRN / scan-invoice (procurement) as MATERIAL.
+ */
+export const INVENTORY_VENDOR_BILL_MANUAL_CATEGORY_OPTIONS = [{ title: 'Other', value: 'OTHER' }] as const;
+
+/** List/filter labels: Material (stock) and Other (misc). */
 export const INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS = [
   { title: 'Material', value: 'MATERIAL' },
   { title: 'Other', value: 'OTHER' },

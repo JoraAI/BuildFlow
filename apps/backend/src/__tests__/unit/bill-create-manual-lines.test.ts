@@ -38,7 +38,7 @@ const mockCompanyFind = prisma.company.findFirst as jest.Mock;
 beforeEach(() => {
   jest.clearAllMocks();
   mockProjectFind.mockResolvedValue({ id: PROJECT, companyId: COMPANY });
-  mockCompanyFind.mockResolvedValue({ gstin: '36ABCDE1234F1Z5' });
+  mockCompanyFind.mockResolvedValue({ gstin: '36ABCDE1234F1Z5', subscriptionPlan: 'ENTERPRISE' });
 });
 
 describe('extractBillSnapshotLines', () => {
@@ -64,7 +64,7 @@ describe('extractBillSnapshotLines', () => {
 });
 
 describe('createBill manual lines', () => {
-  it('recomputes totals and persists MANUAL snapshot lines', async () => {
+  it('recomputes totals and persists MANUAL snapshot lines (construction tenant)', async () => {
     let capturedSnapshot: unknown;
     mockBillCreate.mockImplementation((args: { data: Record<string, unknown> }) => {
       capturedSnapshot = args.data.billSnapshot;
@@ -134,7 +134,8 @@ describe('createBill manual lines', () => {
     );
   });
 
-  it('stores misc Other lines and notes without resourceId', async () => {
+  it('stores misc Other lines and notes without resourceId (inventory tenant)', async () => {
+    mockCompanyFind.mockResolvedValue({ gstin: '36ABCDE1234F1Z5', subscriptionPlan: 'INVENTORY' });
     mockBillCreate.mockImplementation((args: { data: Record<string, unknown> }) =>
       Promise.resolve({
         ...args.data,
@@ -174,6 +175,43 @@ describe('createBill manual lines', () => {
     expect(result.gstAmount).toBe(36);
     expect(result.notes).toBe('June logistics');
     expect(result.lines?.every((l) => !('resourceId' in l) || !l.resourceId)).toBe(true);
+  });
+
+  it('rejects MATERIAL category for inventory tenants', async () => {
+    mockCompanyFind.mockResolvedValue({ gstin: '36ABCDE1234F1Z5', subscriptionPlan: 'INVENTORY' });
+    await expect(
+      createBill(COMPANY, USER, 'OWNER', {
+        projectId: PROJECT,
+        vendorName: 'ABC Traders',
+        billDate: new Date('2025-06-01'),
+        subtotal: 100,
+        category: 'MATERIAL',
+        lines: [{ description: 'Cement', amount: 100, gstRate: 0 }],
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('GRN or scan invoice') });
+    expect(mockBillCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects catalog resourceId lines for inventory manual bills', async () => {
+    mockCompanyFind.mockResolvedValue({ gstin: '36ABCDE1234F1Z5', subscriptionPlan: 'INVENTORY' });
+    await expect(
+      createBill(COMPANY, USER, 'OWNER', {
+        projectId: PROJECT,
+        vendorName: 'ABC Traders',
+        billDate: new Date('2025-06-01'),
+        subtotal: 100,
+        category: 'OTHER',
+        lines: [
+          {
+            resourceId: '00000000-0000-0000-0000-0000000000a1',
+            description: 'Item',
+            amount: 100,
+            gstRate: 0,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining('Stock item lines') });
+    expect(mockBillCreate).not.toHaveBeenCalled();
   });
 
   it('without lines returns no lines key (regression)', async () => {

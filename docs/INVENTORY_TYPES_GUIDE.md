@@ -143,6 +143,8 @@ SENT can also be **Rejected**. Accepted quotes convert to a sales order.
 ### Vendor bill (AP)
 `DRAFT → APPROVED → PAID`
 
+- **Material (stock):** created from **Procurement** — GRN auto-draft or **Scan supplier invoice** on the procurement screen. Confirm on Vendor bills, then pay.
+- **Misc (Other):** manual entry on **Vendor bills → New misc bill** only (freight, services, non-stock). No stock movement; cash book posts on **payment** (category MISC).
 - GRN bills start as DRAFT. Confirm / Approve → APPROVED. Reject → REJECTED
 - Record payment on an approved bill → PAID (or remain APPROVED if partially paid)
 - PENDING appears for bills that still need approval in the construction-style flow
