@@ -206,6 +206,13 @@ export function BillDetailScreen({
         </View>
       </Card>
     ) : null;
+  const notesCard =
+    bill.notes?.trim() ? (
+      <Card>
+        <Text className="text-sm font-bold text-text mb-2">Notes</Text>
+        <Text className="text-sm text-text">{bill.notes}</Text>
+      </Card>
+    ) : null;
   const breakdownCard = <BillBreakdownCard bill={bill} balanceDue={balanceDue} />;
   const actionsBlock = (
     <BillActions
@@ -244,6 +251,7 @@ export function BillDetailScreen({
       {heroCard}
       {metaCard}
       {linesCard}
+      {notesCard}
       {breakdownCard}
     </View>
   );

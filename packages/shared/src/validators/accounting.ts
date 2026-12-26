@@ -98,6 +98,18 @@ export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
 /* Bill                                                                */
 /* ------------------------------------------------------------------ */
 
+export const createBillLineSchema = z.object({
+  resourceId: z.string().uuid().optional(),
+  description: z.string().min(1).max(500),
+  quantity: z.coerce.number().nonnegative().optional(),
+  unit: z.string().max(40).optional(),
+  rate: z.coerce.number().nonnegative().optional(),
+  amount: z.coerce.number().nonnegative(),
+  gstRate: z.coerce.number().nonnegative().default(0),
+  hsnSacCode: z.string().max(20).optional(),
+});
+export type CreateBillLineInput = z.infer<typeof createBillLineSchema>;
+
 export const createBillSchema = z.object({
   projectId: z.string().uuid(),
   billNumber: z.string().min(1).max(50).optional(),
@@ -119,6 +131,8 @@ export const createBillSchema = z.object({
   poNumberHint: z.string().max(100).optional(),
   // PROC-B5: Vendor invoice attachment (PDF/image URL from storage).
   attachmentUrl: z.string().max(2000).optional(),
+  /** Manual inventory bills: line breakdown stored on billSnapshot. */
+  lines: z.array(createBillLineSchema).min(1).max(200).optional(),
 });
 export type CreateBillInput = z.infer<typeof createBillSchema>;
 
