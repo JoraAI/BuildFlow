@@ -1,8 +1,7 @@
 /**
  * Inventory shell - Settings.
  *
- * Company profile, plan/limits, team invites (OWNER + INVENTORY_MANAGER only),
- * pending invites, and logout. Tally export entry point included.
+ * Company profile, plan/limits, team + pending invites, and logout. Tally export entry point included.
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, Modal, Pressable, Alert, Platform } from 'react-native';
@@ -650,6 +649,43 @@ export default function InventorySettingsScreen() {
           ) : (
             <LoadingSkeleton className="rounded-lg h-10" />
           )}
+          <View className="mt-4 pt-4 border-t border-border/60">
+            <Text className="text-sm font-bold text-text mb-2">Pending invites</Text>
+            {invites && invites.length > 0 ? (
+              invites.map((inv: { id: string; name?: string | null; email?: string | null; phone?: string | null; role: string }) => (
+                <View
+                  key={inv.id}
+                  className="flex-row items-center justify-between py-2 border-b border-border/60"
+                >
+                  <View className="flex-1 min-w-0 mr-2">
+                    <Text className="text-sm text-text" numberOfLines={1}>
+                      {inv.name || inv.phone || inv.email || 'Pending invite'}
+                    </Text>
+                    <Text className="text-xs text-muted">
+                      {[inv.role, inv.phone || inv.email].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="Revoke"
+                    onPress={() =>
+                      void run(async () => {
+                        try {
+                          await revokeInvite.mutateAsync(inv.id);
+                          toast.success('Invite revoked');
+                        } catch (e) {
+                          toast.error(e instanceof Error ? e.message : 'Could not revoke invite');
+                        }
+                      })
+                    }
+                  />
+                </View>
+              ))
+            ) : (
+              <Text className="text-sm text-muted">No pending invites.</Text>
+            )}
+          </View>
         </Card>
 
         {/* GST handoff packs for auditors */}
@@ -977,45 +1013,6 @@ export default function InventorySettingsScreen() {
             )}
           </Card>
         )}
-
-        {/* Pending invites */}
-        <Card className="p-5 mb-4">
-          <Text className="text-sm font-bold text-text mt-4 mb-2">Pending invites</Text>
-          {invites && invites.length > 0 ? (
-            invites.map((inv: { id: string; name?: string | null; email?: string | null; phone?: string | null; role: string }) => (
-              <View
-                key={inv.id}
-                className="flex-row items-center justify-between py-2 border-b border-border/60"
-              >
-                <View className="flex-1 min-w-0 mr-2">
-                  <Text className="text-sm text-text" numberOfLines={1}>
-                    {inv.name || inv.phone || inv.email || 'Pending invite'}
-                  </Text>
-                  <Text className="text-xs text-muted">
-                    {[inv.role, inv.phone || inv.email].filter(Boolean).join(' · ')}
-                  </Text>
-                </View>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Revoke"
-                  onPress={() =>
-                    void run(async () => {
-                      try {
-                        await revokeInvite.mutateAsync(inv.id);
-                        toast.success('Invite revoked');
-                      } catch (e) {
-                        toast.error(e instanceof Error ? e.message : 'Could not revoke invite');
-                      }
-                    })
-                  }
-                />
-              </View>
-            ))
-          ) : (
-            <Text className="text-sm text-muted">No pending invites.</Text>
-          )}
-        </Card>
 
         {/* Company + logo (shown top-right on Tax Invoice PDFs) */}
         <Card className="p-5 mb-4">
