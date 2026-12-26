@@ -20,14 +20,7 @@ import { ScanInvoiceModal } from '@/components/inventory/ScanInvoiceModal';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
-
-const BILL_CATEGORIES = [
-  { title: 'Material', value: 'MATERIAL' },
-  { title: 'Labour', value: 'LABOUR' },
-  { title: 'Equipment', value: 'EQUIPMENT' },
-  { title: 'Subcontractor', value: 'SUBCONTRACTOR' },
-  { title: 'Other', value: 'OTHER' },
-];
+import { INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS } from '@/constants/inventory-accounting';
 
 const BILL_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -264,7 +257,7 @@ function NewBillModal({
               label="Category"
               value={category}
               onChange={(v) => v && setCategory(v)}
-              options={BILL_CATEGORIES}
+              options={[...INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS]}
             />
             <View className="flex-row gap-3">
               <View className="flex-1">
