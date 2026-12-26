@@ -13,8 +13,10 @@ import {
   matchLineToCatalogTopK,
   aliasDescriptionKeysFuzzyEquivalent,
   aliasDescriptionLookupVariants,
+  appendDescriptionAliasVariant,
   type CatalogRow,
   type InboundAliasLookup,
+  type DescriptionAliasVariantHit,
 } from './inbound-catalog-match';
 import {
   parseProductSpecs,
@@ -86,10 +88,8 @@ function isAliasUniqueConflict(err: unknown): boolean {
 }
 
 function registerDescriptionAliasKey(
-  map: Map<string, string>,
-  aliasIdByKey: Map<string, string>,
+  map: Map<string, DescriptionAliasVariantHit[]>,
   aliasSpecById: Map<string, ProductSpecSnapshot | null>,
-  scope: 'customer' | 'company',
   storedKey: string,
   variantSource: string,
   resourceId: string,
@@ -97,11 +97,9 @@ function registerDescriptionAliasKey(
   spec: ProductSpecSnapshot | null,
 ): void {
   aliasSpecById.set(aliasId, spec);
+  const hit: DescriptionAliasVariantHit = { resourceId, aliasId };
   const registerVariant = (variant: string) => {
-    const existing = map.get(variant);
-    if (existing && existing !== resourceId) return;
-    if (!map.has(variant)) map.set(variant, resourceId);
-    aliasIdByKey.set(`${scope}:desc:${variant}`, aliasId);
+    appendDescriptionAliasVariant(map, variant, hit);
   };
   for (const variant of aliasDescriptionLookupVariants(variantSource)) {
     registerVariant(variant);
@@ -139,9 +137,7 @@ export async function loadInboundCatalogAliasMaps(
         if (isCompany) {
           registerDescriptionAliasKey(
             lookup.companyByDescription,
-            lookup.aliasIdByKey,
             lookup.aliasSpecById,
-            'company',
             row.normalizedKey,
             variantSource,
             row.resourceId,
@@ -152,9 +148,7 @@ export async function loadInboundCatalogAliasMaps(
         if (isForCustomer) {
           registerDescriptionAliasKey(
             lookup.customerByDescription,
-            lookup.aliasIdByKey,
             lookup.aliasSpecById,
-            'customer',
             row.normalizedKey,
             variantSource,
             row.resourceId,

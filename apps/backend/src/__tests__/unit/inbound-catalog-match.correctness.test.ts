@@ -14,6 +14,7 @@ import {
   scanCatalogScores,
   scoreMatch,
   scoreMatchNormalized,
+  setDescriptionAliasVariant,
   type CatalogCandidate,
   type CatalogRow,
 } from '../../services/inbound-catalog-match';
@@ -153,8 +154,8 @@ describe('inbound catalog match correctness', () => {
   it('customer alias beats company alias and exact SKU alias', () => {
     const cat = [bulbA, bulbB];
     const lookup = emptyInboundAliasLookup();
-    lookup.companyByDescription.set(normalizeKey('LED Bulb'), bulbB.id);
-    lookup.customerByDescription.set(normalizeKey('LED Bulb'), bulbA.id);
+    setDescriptionAliasVariant(lookup.companyByDescription, normalizeKey('LED Bulb'), bulbB.id, 'co-led');
+    setDescriptionAliasVariant(lookup.customerByDescription, normalizeKey('LED Bulb'), bulbA.id, 'cust-led');
     const m = matchLineToCatalogTopK(
       { description: 'LED Bulb', sku: null },
       cat,
@@ -318,8 +319,7 @@ describe('inbound catalog match correctness', () => {
     ];
     const lookup = emptyInboundAliasLookup();
     const key = normalizeKey('MS Pipe 40mm 3mm thick');
-    lookup.companyByDescription.set(key, cat[0]!.id);
-    lookup.aliasIdByKey.set(`company:desc:${key}`, 'alias-thick');
+    setDescriptionAliasVariant(lookup.companyByDescription, key, cat[0]!.id, 'alias-thick');
     lookup.aliasSpecById.set('alias-thick', { thicknessMm: 3 });
     const m = matchLineToCatalogTopK(
       { description: 'MS Pipe 40mm 3mm thick', sku: null },

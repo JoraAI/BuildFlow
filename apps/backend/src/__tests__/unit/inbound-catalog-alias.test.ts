@@ -4,6 +4,7 @@ import {
   normalizeKey,
   normalizeKeyLegacyAscii,
   resolveAliasResourceId,
+  setDescriptionAliasVariant,
 } from '../../services/inbound-catalog-match';
 
 describe('inbound catalog alias keys', () => {
@@ -31,7 +32,7 @@ describe('inbound catalog alias keys', () => {
 
   it('resolves aliases stored under legacy ASCII-only keys', () => {
     const lookup = emptyInboundAliasLookup();
-    lookup.companyByDescription.set('50mm', 'resource-legacy');
+    setDescriptionAliasVariant(lookup.companyByDescription, '50mm', 'resource-legacy', 'legacy-1');
     const hit = resolveAliasResourceId({ description: 'పైపు 50mm' }, lookup);
     expect(hit.resourceId).toBe('resource-legacy');
     expect(hit.method).toBe('COMPANY_ALIAS');
@@ -47,8 +48,7 @@ describe('inbound catalog alias keys', () => {
   it('resolves a learned alias via fuzzy-equivalent PO wording', () => {
     const lookup = emptyInboundAliasLookup();
     const stored = normalizeKey('MS Pipe Heavy 40mm');
-    lookup.companyByDescription.set(stored, 'pipe-id');
-    lookup.aliasIdByKey.set(`company:desc:${stored}`, 'alias-1');
+    setDescriptionAliasVariant(lookup.companyByDescription, stored, 'pipe-id', 'alias-1');
     const hit = resolveAliasResourceId({ description: 'MS PIPE 40 MM', sku: null }, lookup);
     expect(hit.resourceId).toBe('pipe-id');
     expect(hit.method).toBe('COMPANY_ALIAS');

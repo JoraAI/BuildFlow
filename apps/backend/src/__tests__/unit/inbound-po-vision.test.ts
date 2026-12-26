@@ -15,6 +15,7 @@ import {
   scoreMatch,
   normalizeKey,
   emptyInboundAliasLookup,
+  setDescriptionAliasVariant,
   type CatalogRow,
 } from '../../services/inbound-catalog-match';
 
@@ -141,8 +142,18 @@ describe('inbound-catalog-match', () => {
 
   it('prefers customer-specific alias over company alias', () => {
     const lookup = emptyInboundAliasLookup();
-    lookup.companyByDescription.set(normalizeKey('MS PIPE 40MM'), CATALOG[1]!.id);
-    lookup.customerByDescription.set(normalizeKey('MS PIPE 40MM'), CATALOG[0]!.id);
+    setDescriptionAliasVariant(
+      lookup.companyByDescription,
+      normalizeKey('MS PIPE 40MM'),
+      CATALOG[1]!.id,
+      'co',
+    );
+    setDescriptionAliasVariant(
+      lookup.customerByDescription,
+      normalizeKey('MS PIPE 40MM'),
+      CATALOG[0]!.id,
+      'cust',
+    );
     const match = matchLineToCatalogTopK(
       { description: 'MS PIPE 40MM', sku: null },
       CATALOG,

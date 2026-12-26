@@ -10,6 +10,7 @@ import {
   emptyInboundAliasLookup,
   matchLineToCatalogTopK,
   normalizeKey,
+  setDescriptionAliasVariant,
   type CatalogRow,
 } from '../../services/inbound-catalog-match';
 import type { InboundOrderLine } from '@buildflow/shared';
@@ -128,8 +129,7 @@ describe('alias matching precedence', () => {
     const cat = [pipe];
     const lookup = emptyInboundAliasLookup();
     const key = normalizeKey('MS Pipe Heavy 40mm');
-    lookup.customerByDescription.set(key, pipe.id);
-    lookup.aliasIdByKey.set(`customer:desc:${key}`, 'alias-row-1');
+    setDescriptionAliasVariant(lookup.customerByDescription, key, pipe.id, 'alias-row-1');
     const m = matchLineToCatalogTopK(
       { description: 'MS Pipe Heavy 40mm', sku: null },
       cat,
@@ -144,8 +144,8 @@ describe('alias matching precedence', () => {
     const cat = [pipe, other];
     const lookup = emptyInboundAliasLookup();
     const key = normalizeKey('MS Pipe Heavy 40mm');
-    lookup.companyByDescription.set(key, other.id);
-    lookup.customerByDescription.set(key, pipe.id);
+    setDescriptionAliasVariant(lookup.companyByDescription, key, other.id, 'co');
+    setDescriptionAliasVariant(lookup.customerByDescription, key, pipe.id, 'cust');
     const m = matchLineToCatalogTopK(
       { description: 'MS Pipe Heavy 40mm', sku: null },
       cat,
@@ -161,7 +161,12 @@ describe('alias matching precedence', () => {
     const telugu = materialRow({ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: 'పైప్ 40mm', sku: 'T40' });
     const cat = [telugu];
     const lookup = emptyInboundAliasLookup();
-    lookup.customerByDescription.set(normalizeKey('పైప్ 40mm'), telugu.id);
+    setDescriptionAliasVariant(
+      lookup.customerByDescription,
+      normalizeKey('పైప్ 40mm'),
+      telugu.id,
+      'tel-1',
+    );
     const m = matchLineToCatalogTopK(
       { description: 'పైప్ 40mm', sku: null },
       cat,

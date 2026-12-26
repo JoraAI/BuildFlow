@@ -222,6 +222,35 @@ function lookupAliasMap(
   return undefined;
 }
 
+/** One ACTIVE alias row indexed under a description lookup variant key. */
+export type DescriptionAliasVariantHit = {
+  resourceId: string;
+  aliasId: string;
+};
+
+export function appendDescriptionAliasVariant(
+  map: Map<string, DescriptionAliasVariantHit[]>,
+  variantKey: string,
+  hit: DescriptionAliasVariantHit,
+): void {
+  if (variantKey.length < 2) return;
+  const list = map.get(variantKey) ?? [];
+  if (list.some((e) => e.aliasId === hit.aliasId)) return;
+  list.push(hit);
+  map.set(variantKey, list);
+}
+
+/** Replace all hits for a variant (unit tests / single-hit setups). */
+export function setDescriptionAliasVariant(
+  map: Map<string, DescriptionAliasVariantHit[]>,
+  variantKey: string,
+  resourceId: string,
+  aliasId: string,
+): void {
+  if (variantKey.length < 2) return;
+  map.set(variantKey, [{ resourceId, aliasId }]);
+}
+
 export type DescriptionAliasCandidate = {
   resourceId: string;
   matchedKey: string;
@@ -233,39 +262,52 @@ function aliasSpecKeyForMatched(matchedKey: string): string {
   return `desc:${matchedKey}`;
 }
 
-/** Collect all description alias hits (variant + fuzzy); dedupe by alias id / resource+key. */
+/** Collect all description alias hits (variant + fuzzy); dedupe repeated references by alias id only. */
 export function collectDescriptionAliasCandidates(
-  map: Map<string, string>,
+  map: Map<string, DescriptionAliasVariantHit[]>,
   descKey: string,
   raw: string,
-  scope: 'customer' | 'company',
-  aliasIdByKey: Map<string, string>,
 ): DescriptionAliasCandidate[] {
   const bestByAliasId = new Map<string, DescriptionAliasCandidate>();
 
-  const consider = (matchedKey: string, resourceId: string, strength: number) => {
-    const aliasId = aliasIdByKey.get(`${scope}:desc:${matchedKey}`) ?? null;
-    const dedupeKey = aliasId ?? `${resourceId}:${matchedKey}`;
-    const prev = bestByAliasId.get(dedupeKey);
+  const consider = (
+    matchedKey: string,
+    resourceId: string,
+    aliasId: string,
+    strength: number,
+  ) => {
+    const prev = bestByAliasId.get(aliasId);
     if (!prev || strength > prev.matchStrength) {
-      bestByAliasId.set(dedupeKey, { resourceId, matchedKey, aliasId, matchStrength: strength });
+      bestByAliasId.set(aliasId, {
+        resourceId,
+        matchedKey,
+        aliasId,
+        matchStrength: strength,
+      });
+    }
+  };
+
+  const considerHits = (matchedKey: string, hits: DescriptionAliasVariantHit[], strength: number) => {
+    for (const hit of hits) {
+      consider(matchedKey, hit.resourceId, hit.aliasId, strength);
     }
   };
 
   for (const key of aliasDescriptionLookupVariants(raw)) {
     if (key.length < 2) continue;
-    const hit = map.get(key);
-    if (hit) consider(key, hit, 3);
+    const hits = map.get(key);
+    if (hits?.length) considerHits(key, hits, 3);
   }
   if (descKey.length >= 2) {
     const direct = map.get(descKey);
-    if (direct) consider(descKey, direct, 3);
+    if (direct?.length) considerHits(descKey, direct, 3);
   }
 
   if (descKey.length >= 2) {
-    for (const [storedKey, resourceId] of map) {
-      if (aliasDescriptionKeysFuzzyEquivalent(storedKey, descKey)) {
-        consider(storedKey, resourceId, 1);
+    for (const [mapKey, hits] of map) {
+      if (!hits.length) continue;
+      if (aliasDescriptionKeysFuzzyEquivalent(mapKey, descKey)) {
+        considerHits(mapKey, hits, 1);
       }
     }
   }
@@ -369,13 +411,13 @@ function pickDescriptionAliasCandidate(
 }
 
 export type InboundAliasLookup = {
-  companyByDescription: Map<string, string>;
+  companyByDescription: Map<string, DescriptionAliasVariantHit[]>;
   companyBySku: Map<string, string>;
-  customerByDescription: Map<string, string>;
+  customerByDescription: Map<string, DescriptionAliasVariantHit[]>;
   customerBySku: Map<string, string>;
   /** Specification snapshot keyed by inbound_catalog_aliases.id (scope-isolated). */
   aliasSpecById: Map<string, ProductSpecSnapshot | null>;
-  /** Keys: `customer:desc:*`, `customer:sku:*`, `company:desc:*`, `company:sku:*`. */
+  /** SKU keys: `customer:sku:*`, `company:sku:*` (description hits carry aliasId directly). */
   aliasIdByKey: Map<string, string>;
 };
 
@@ -399,7 +441,9 @@ export function emptyInboundAliasLookup(): InboundAliasLookup {
 export function aliasLookupFromLegacy(legacy?: InboundAliasMaps): InboundAliasLookup {
   const lookup = emptyInboundAliasLookup();
   if (!legacy) return lookup;
-  for (const [k, v] of legacy.byDescription) lookup.companyByDescription.set(k, v);
+  for (const [k, v] of legacy.byDescription) {
+    setDescriptionAliasVariant(lookup.companyByDescription, k, v, '');
+  }
   for (const [k, v] of legacy.bySku) lookup.companyBySku.set(k, v);
   return lookup;
 }
@@ -580,8 +624,6 @@ export function resolveAliasResourceId(
       lookup.customerByDescription,
       descKey,
       line.description,
-      'customer',
-      lookup.aliasIdByKey,
     );
     const customerCatalogName =
       customerDescCandidates.length > 0 && catalogNameForResource
@@ -617,8 +659,6 @@ export function resolveAliasResourceId(
     lookup.companyByDescription,
     descKey,
     line.description,
-    'company',
-    lookup.aliasIdByKey,
   );
   const companyCatalogName =
     companyDescCandidates.length > 0 && catalogNameForResource

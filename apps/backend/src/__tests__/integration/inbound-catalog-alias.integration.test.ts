@@ -570,6 +570,100 @@ describe('inbound catalog alias integration', () => {
     await prisma.resource.deleteMany({ where: { companyId } });
   });
 
+  it('treats colliding description variants from distinct company aliases as ambiguous', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Var ${randomUUID().slice(0, 6)}`,
+    });
+    const resA = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Pipe A',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 1,
+        gstRate: 18,
+      },
+    });
+    const resB = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Pipe B',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 2,
+        gstRate: 18,
+      },
+    });
+    const sharedDisplay = 'MS PIPE 40 MM';
+    await prisma.inboundCatalogAlias.create({
+      data: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        scope: 'COMPANY',
+        status: 'ACTIVE',
+        normalizedKey: normalizeKey('ms pipe variant collision row a'),
+        displayDescription: sharedDisplay,
+        resourceId: resA.id,
+        source: 'MANUAL',
+        createdByUserId: userId,
+        updatedByUserId: userId,
+      },
+    });
+    await prisma.inboundCatalogAlias.create({
+      data: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        scope: 'COMPANY',
+        status: 'ACTIVE',
+        normalizedKey: normalizeKey('ms pipe variant collision row b'),
+        displayDescription: sharedDisplay,
+        resourceId: resB.id,
+        source: 'MANUAL',
+        createdByUserId: userId,
+        updatedByUserId: userId,
+      },
+    });
+
+    const lookup = await loadInboundCatalogAliasMaps(companyId, null);
+    const catalog = [
+      {
+        id: resA.id,
+        name: resA.name,
+        sku: null,
+        itemCode: null,
+        barcode: null,
+        unit: resA.unit,
+        rate: resA.rate,
+        gstRate: resA.gstRate,
+      },
+      {
+        id: resB.id,
+        name: resB.name,
+        sku: null,
+        itemCode: null,
+        barcode: null,
+        unit: resB.unit,
+        rate: resB.rate,
+        gstRate: resB.gstRate,
+      },
+    ];
+    const m = matchLineToCatalogTopK(
+      { description: sharedDisplay, sku: null },
+      catalog,
+      lookup,
+      null,
+      { index: buildCatalogMatchIndex(catalog) },
+    );
+    expect(m.resourceId).toBeNull();
+    expect(m.unmatchedReason).toMatch(/Ambiguous alias/i);
+
+    await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
+
   it('loads isolated spec snapshots for customer vs company rows sharing description', async () => {
     if (!ready) return;
 
