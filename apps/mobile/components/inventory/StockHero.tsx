@@ -25,29 +25,46 @@ export function StockHero({
   attentionLabel?: string | null;
   onAttentionPress?: () => void;
 }) {
+  const secondaryInline = Boolean(supportLeft && !supportRight);
+
   return (
-    <Card className="p-4 mb-3 shadow-card border border-border/80">
+    <Card className="p-3 mb-2 shadow-card border border-border/80">
       {(companyName || warehouseLabel) ? (
-        <Text className="text-xs text-muted mb-1" numberOfLines={1}>
+        <Text className="text-xs text-muted mb-0.5" numberOfLines={1}>
           {[companyName, warehouseLabel].filter(Boolean).join(' · ')}
         </Text>
       ) : null}
       <Text className="text-[11px] font-semibold text-muted uppercase tracking-wide">{primaryLabel}</Text>
-      <Text className="text-3xl font-bold text-primary mt-0.5" numberOfLines={1}>
-        {primaryValue}
-      </Text>
-      {(supportLeft || supportRight) ? (
-        <View className="flex-row gap-6 mt-3">
+      <View
+        className={`mt-0.5 ${secondaryInline ? 'flex-row items-end justify-between gap-3' : ''}`}
+      >
+        <Text
+          className={`font-bold text-primary shrink min-w-0 ${secondaryInline ? 'text-2xl flex-1' : 'text-2xl'}`}
+          numberOfLines={1}
+        >
+          {primaryValue}
+        </Text>
+        {secondaryInline && supportLeft ? (
+          <View className="items-end shrink-0">
+            <Text className="text-[10px] text-muted" numberOfLines={1}>
+              {supportLeft.label}
+            </Text>
+            <Text className="text-sm font-bold text-text">{supportLeft.value}</Text>
+          </View>
+        ) : null}
+      </View>
+      {!secondaryInline && (supportLeft || supportRight) ? (
+        <View className="flex-row gap-6 mt-2">
           {supportLeft ? (
             <View className="min-w-0">
               <Text className="text-[10px] text-muted" numberOfLines={1}>{supportLeft.label}</Text>
-              <Text className="text-base font-bold text-text mt-0.5">{supportLeft.value}</Text>
+              <Text className="text-sm font-bold text-text mt-0.5">{supportLeft.value}</Text>
             </View>
           ) : null}
           {supportRight ? (
             <View className="min-w-0">
               <Text className="text-[10px] text-muted" numberOfLines={1}>{supportRight.label}</Text>
-              <Text className="text-base font-bold text-text mt-0.5">{supportRight.value}</Text>
+              <Text className="text-sm font-bold text-text mt-0.5">{supportRight.value}</Text>
             </View>
           ) : null}
         </View>

@@ -228,7 +228,6 @@ export default function InventoryStockScreen() {
   const { data: expiry, refetch: refetchExpiry } = useExpirySummary();
 
   const catalogTotal = stockSummaryInfinite?.pages[0]?.meta.total ?? 0;
-  const totalOnHandUnits = stockSummaryInfinite?.pages[0]?.meta.totalOnHandUnits;
   const hasLoadedPages = (stockSummaryInfinite?.pages.length ?? 0) > 0;
   const isLoading = !!projectId && stockListLoading && !hasLoadedPages;
 
@@ -271,14 +270,6 @@ export default function InventoryStockScreen() {
     }
     return map;
   }, [stockListRows, checkoutStockRows]);
-
-  const totals = useMemo(
-    () => ({
-      items: catalogTotal,
-      onHand: totalOnHandUnits ?? 0,
-    }),
-    [catalogTotal, totalOnHandUnits],
-  );
 
   /** Checkout stays available when the catalog has items (delivery-later may skip stock). */
   const hasIssuableStock = catalogTotal > 0;
@@ -517,17 +508,13 @@ export default function InventoryStockScreen() {
         {isPhone ? filtersBlock : null}
 
         <StockHero
-          companyName={user?.companyName}
-          warehouseLabel={warehouseName}
+          companyName={isPhone ? user?.companyName : undefined}
+          warehouseLabel={isPhone ? warehouseName : undefined}
           primaryLabel={heroPrimaryLabel}
           primaryValue={heroPrimaryValue}
           supportLeft={{
             label: localizedItemsLabel,
-            value: String(totals.items),
-          }}
-          supportRight={{
-            label: translate('inventory.stock.onHand', 'On hand'),
-            value: String(totals.onHand),
+            value: String(catalogTotal),
           }}
           attentionLabel={attentionLabel}
           onAttentionPress={attentionLabel ? () => setOverviewOpen(true) : undefined}
@@ -552,7 +539,7 @@ export default function InventoryStockScreen() {
           </View>
         ) : null}
 
-        <Text className="text-sm font-bold text-text mt-3 mb-2">
+        <Text className="text-sm font-bold text-text mt-2 mb-2">
           {translate('inventory.stock.summary', 'Stock summary')}
         </Text>
       </View>

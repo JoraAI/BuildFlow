@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable } from 'react-native';
+import { View, Text, TextInput, Pressable, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useViewport } from '@/hooks/useViewport';
 
@@ -59,6 +59,7 @@ export function Input({
 }: InputProps) {
   const { isDesktop } = useViewport();
   const [revealed, setRevealed] = useState(false);
+  const [focused, setFocused] = useState(false);
   const hideSecret = Boolean(secureTextEntry) && !(passwordToggle && revealed);
   const widthClass =
     fullWidth || !isDesktop
@@ -71,16 +72,24 @@ export function Input({
     <View className={`${compact ? 'mb-0' : 'mb-4'} ${widthClass}`}>
       {label ? <Text className="text-sm font-semibold text-text mb-1.5">{label}</Text> : null}
       <View
-        className={`flex-row items-center rounded-lg border bg-card ${
-          error ? 'border-danger' : 'border-border'
-        } px-3 ${multiline ? 'items-start py-2' : ''} ${editable ? '' : 'opacity-70'}`}
+        className={`flex-row items-center rounded-lg border bg-card min-w-0 ${
+          error ? 'border-danger' : focused ? 'border-primary' : 'border-border'
+        } px-3 ${multiline ? 'items-start py-2' : ''} ${editable ? '' : 'opacity-70'} ${
+          focused && Platform.OS === 'web' ? 'ring-2 ring-primary/25' : ''
+        }`}
       >
         {leftIcon}
         <TextInput
           value={value}
           onChangeText={onChangeText}
-          onFocus={onFocus}
-          onBlur={onBlur}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.();
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.();
+          }}
           onSubmitEditing={onSubmitEditing}
           placeholder={placeholder}
           secureTextEntry={hideSecret}
@@ -92,11 +101,17 @@ export function Input({
           editable={editable}
           maxLength={maxLength}
           accessibilityLabel={accessibilityLabel ?? label}
-          // LTR so RN-web does not reverse typed characters in RTL locales / autofill quirks.
-          style={{ direction: 'ltr', writingDirection: 'ltr', textAlign: 'left' } as object}
-          className={`flex-1 text-text ${multiline ? 'min-h-[88px] py-2 text-top' : 'py-3'} ${
-            leftIcon ? 'ml-2' : ''
-          }`}
+          className={`flex-1 min-w-0 text-text outline-none ${
+            multiline ? 'min-h-[88px] py-2 text-top' : compact ? 'py-2' : 'py-3'
+          } ${leftIcon ? 'ml-2' : ''}`}
+          style={
+            {
+              direction: 'ltr',
+              writingDirection: 'ltr',
+              textAlign: 'left',
+              ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
+            } as object
+          }
           placeholderTextColor="#94A3B8"
         />
         {passwordToggle ? (

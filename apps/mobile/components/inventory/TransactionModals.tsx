@@ -187,9 +187,10 @@ function resolveLineRate(
   rateOverrides?: Record<string, number>,
   buyerRole?: BuyerRole,
   unitName?: string | null,
+  resourceHint?: CatalogResource | null,
 ): string {
   const override = rateOverrides?.[resourceId];
-  const r = resources.find((x) => x.id === resourceId);
+  const r = resourceHint ?? resources.find((x) => x.id === resourceId);
   if (!r) return '';
   const n = resolveSellRate({
     resource: {
@@ -362,7 +363,7 @@ export function LineEditor({
     if (picked) remember(picked);
     const r = picked ?? pickCache.get(resourceId);
     const unit = unitName || r?.unit || 'nos';
-    const nextRate = resolveLineRate(resourceId, resources, rateOverrides, buyerRole, unit);
+    const nextRate = resolveLineRate(resourceId, resources, rateOverrides, buyerRole, unit, r);
     setLines((prev) =>
       prev.map((l) =>
         l.key === lineKey
@@ -383,10 +384,11 @@ export function LineEditor({
     setLines((prev) =>
       prev.map((l) => {
         if (l.key !== lineKey || !l.resourceId) return l;
+        const r = pickCache.get(l.resourceId);
         return {
           ...l,
           unit: unitName,
-          rate: resolveLineRate(l.resourceId, resources, rateOverrides, buyerRole, unitName),
+          rate: resolveLineRate(l.resourceId, resources, rateOverrides, buyerRole, unitName, r),
         };
       }),
     );
@@ -397,12 +399,15 @@ export function LineEditor({
     setLines((prev) =>
       prev.map((l) => {
         if (!l.resourceId) return l;
+        const r = pickCache.get(l.resourceId);
+        if (!r) return l;
         const next = resolveLineRate(
           l.resourceId,
           resources,
           rateOverrides,
           buyerRole,
           l.unit,
+          r,
         );
         if (!next || next === l.rate) return l;
         return { ...l, rate: next };
@@ -417,6 +422,20 @@ export function LineEditor({
       ...prev,
       { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' },
     ]);
+
+  const clearLineItem = (lineKey: string) =>
+    setLines((prev) =>
+      prev.map((l) =>
+        l.key === lineKey
+          ? { ...l, resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '' }
+          : l,
+      ),
+    );
+
+  const pickLineItem = (lineKey: string, picked: Resource) => {
+    remember(picked);
+    applyItem(lineKey, picked.id, undefined, picked);
+  };
 
   const kindRow = (l: DraftLine) =>
     showKind ? (
@@ -492,16 +511,18 @@ export function LineEditor({
                 : null;
             return (
               <View key={l.key} className="border-b border-border/60 last:border-b-0">
-                <View className="flex-row items-start px-3 py-2 gap-2">
-                  <View className="flex-[2.2] min-w-0">
+                <View className="flex-row items-start px-3 py-2 gap-2 overflow-hidden">
+                  <View className="flex-[2.2] min-w-0 shrink">
                     <ResourcePickerSelect
                       compact
                       value={l.resourceId || undefined}
                       allowedResourceIds={allowedResourceIds}
                       subtitleFor={subtitleFor}
                       metaFor={metaFor}
-                      onResourcePicked={(r) => remember(r)}
-                      onChange={(v) => v && applyItem(l.key, v)}
+                      onResourcePicked={(r) => pickLineItem(l.key, r)}
+                      onChange={(v) => {
+                        if (!v) clearLineItem(l.key);
+                      }}
                       placeholder={`Item ${idx + 1}`}
                     />
                   </View>
@@ -520,12 +541,16 @@ export function LineEditor({
                       )}
                     </View>
                   ) : null}
-                  <Text className={`w-[72px] text-xs text-right pt-3 ${isOver ? 'text-warning font-semibold' : 'text-muted'}`}>
+                  <Text
+                    className={`w-[72px] shrink-0 text-xs text-right pt-3 ${
+                      isOver ? 'text-warning font-semibold' : 'text-muted'
+                    }`}
+                  >
                     {l.resourceId
                       ? `${shownStock} ${returnMode ? l.unit : r?.unit || l.unit}`
                       : '—'}
                   </Text>
-                  <View className="w-[84px]">
+                  <View className="w-[84px] shrink-0 min-w-0 overflow-hidden">
                     <Input
                       compact
                       fullWidth
@@ -537,7 +562,7 @@ export function LineEditor({
                       placeholder="0"
                     />
                   </View>
-                  <View className="w-[100px]">
+                  <View className="w-[100px] shrink-0 min-w-0 overflow-hidden">
                     <Input
                       compact
                       fullWidth
@@ -549,7 +574,7 @@ export function LineEditor({
                       placeholder="0"
                     />
                   </View>
-                  <View className="w-[72px]">
+                  <View className="w-[72px] shrink-0 min-w-0 overflow-hidden">
                     <Input
                       compact
                       fullWidth
@@ -605,8 +630,10 @@ export function LineEditor({
                   allowedResourceIds={allowedResourceIds}
                   subtitleFor={subtitleFor}
                   metaFor={metaFor}
-                  onResourcePicked={(r) => remember(r)}
-                  onChange={(v) => v && applyItem(l.key, v)}
+                  onResourcePicked={(r) => pickLineItem(l.key, r)}
+                  onChange={(v) => {
+                    if (!v) clearLineItem(l.key);
+                  }}
                   placeholder="Select item"
                 />
                 {showUnitPicker ? (
