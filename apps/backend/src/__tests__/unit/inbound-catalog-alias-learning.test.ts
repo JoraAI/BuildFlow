@@ -38,9 +38,14 @@ describe('filterLinesForAliasLearning', () => {
   const msPipe = materialRow({ id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: 'MS Pipe 40mm', sku: 'MS40' });
   const catalog = [msPipe];
 
-  it('learns all mapped lines on ACCEPT', () => {
+  it('ACCEPT learns kept mapped lines with trusted match or human verification', () => {
     const lines = [
-      line({ description: 'MS Pipe Heavy 40mm', resourceId: msPipe.id }),
+      line({
+        description: 'MS Pipe Heavy 40mm',
+        resourceId: msPipe.id,
+        matchMethod: 'CUSTOMER_ALIAS',
+      }),
+      line({ description: 'fuzzy only', resourceId: msPipe.id, matchMethod: 'FUZZY' }),
       line({ description: 'noise', keep: false, resourceId: msPipe.id }),
     ];
     expect(filterLinesForAliasLearning(lines, 'ACCEPT')).toHaveLength(1);

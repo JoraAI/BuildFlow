@@ -217,17 +217,93 @@ function lookupAliasMap(
   return undefined;
 }
 
-function fuzzyFindInDescriptionAliasMap(
+export type DescriptionAliasCandidate = {
+  resourceId: string;
+  matchedKey: string;
+  aliasId: string | null;
+  matchStrength: number;
+};
+
+function aliasSpecKeyForMatched(matchedKey: string): string {
+  return `desc:${matchedKey}`;
+}
+
+/** Collect all description alias hits (variant + fuzzy); dedupe by alias id / resource+key. */
+export function collectDescriptionAliasCandidates(
   map: Map<string, string>,
   descKey: string,
-): { resourceId: string; matchedKey: string } | undefined {
-  if (descKey.length < 2) return undefined;
-  for (const [storedKey, resourceId] of map) {
-    if (aliasDescriptionKeysFuzzyEquivalent(storedKey, descKey)) {
-      return { resourceId, matchedKey: storedKey };
+  raw: string,
+  scope: 'customer' | 'company',
+  aliasIdByKey: Map<string, string>,
+): DescriptionAliasCandidate[] {
+  const bestByAliasId = new Map<string, DescriptionAliasCandidate>();
+
+  const consider = (matchedKey: string, resourceId: string, strength: number) => {
+    const aliasId = aliasIdByKey.get(`${scope}:desc:${matchedKey}`) ?? null;
+    const dedupeKey = aliasId ?? `${resourceId}:${matchedKey}`;
+    const prev = bestByAliasId.get(dedupeKey);
+    if (!prev || strength > prev.matchStrength) {
+      bestByAliasId.set(dedupeKey, { resourceId, matchedKey, aliasId, matchStrength: strength });
+    }
+  };
+
+  for (const key of aliasDescriptionLookupVariants(raw)) {
+    if (key.length < 2) continue;
+    const hit = map.get(key);
+    if (hit) consider(key, hit, 3);
+  }
+  if (descKey.length >= 2) {
+    const direct = map.get(descKey);
+    if (direct) consider(descKey, direct, 3);
+  }
+
+  if (descKey.length >= 2) {
+    for (const [storedKey, resourceId] of map) {
+      if (aliasDescriptionKeysFuzzyEquivalent(storedKey, descKey)) {
+        consider(storedKey, resourceId, 1);
+      }
     }
   }
-  return undefined;
+
+  return [...bestByAliasId.values()];
+}
+
+export type ResolveAliasOutcome = {
+  resourceId: string | null;
+  method: InboundMatchMethod | null;
+  aliasKey: string | null;
+  aliasId: string | null;
+  /** Multiple alias rows resolved to different master SKUs for this description. */
+  ambiguous?: boolean;
+  /** Customer-scope ambiguity — caller must not fall through to company aliases. */
+  customerScopeBlocked?: boolean;
+};
+
+function pickDescriptionAliasCandidate(
+  candidates: DescriptionAliasCandidate[],
+): ResolveAliasOutcome {
+  if (candidates.length === 0) {
+    return { resourceId: null, method: null, aliasKey: null, aliasId: null };
+  }
+
+  const resourceIds = new Set(candidates.map((c) => c.resourceId));
+  if (resourceIds.size > 1) {
+    return { resourceId: null, method: null, aliasKey: null, aliasId: null, ambiguous: true };
+  }
+
+  const sorted = [...candidates].sort(
+    (a, b) =>
+      b.matchStrength - a.matchStrength ||
+      a.matchedKey.localeCompare(b.matchedKey) ||
+      (a.aliasId ?? '').localeCompare(b.aliasId ?? ''),
+  );
+  const best = sorted[0]!;
+  return {
+    resourceId: best.resourceId,
+    method: null,
+    aliasKey: aliasSpecKeyForMatched(best.matchedKey),
+    aliasId: best.aliasId,
+  };
 }
 
 export type InboundAliasLookup = {
@@ -413,12 +489,7 @@ export function resolveAliasResourceId(
   lookup: InboundAliasLookup,
   customerId?: string | null,
   lineNorm?: NormalizedPoLine,
-): {
-  resourceId: string | null;
-  method: InboundMatchMethod | null;
-  aliasKey: string | null;
-  aliasId: string | null;
-} {
+): ResolveAliasOutcome {
   const norm = lineNorm ?? normalizeLineForScoring(line);
   const descKey = norm.descKey;
   const skuRaw = line.sku?.trim();
@@ -441,17 +512,20 @@ export function resolveAliasResourceId(
         };
       }
     }
-    const descHit =
-      lookupAliasMap(lookup.customerByDescription, descKey, line.description) ??
-      fuzzyFindInDescriptionAliasMap(lookup.customerByDescription, descKey);
-    if (descHit) {
-      const aliasKey = `desc:${descHit.matchedKey}`;
-      return {
-        resourceId: descHit.resourceId,
-        method: 'CUSTOMER_ALIAS',
-        aliasKey,
-        aliasId: aliasIdFor('customer', aliasKey),
-      };
+    const customerDesc = pickDescriptionAliasCandidate(
+      collectDescriptionAliasCandidates(
+        lookup.customerByDescription,
+        descKey,
+        line.description,
+        'customer',
+        lookup.aliasIdByKey,
+      ),
+    );
+    if (customerDesc.ambiguous) {
+      return { ...customerDesc, method: 'CUSTOMER_ALIAS', customerScopeBlocked: true };
+    }
+    if (customerDesc.resourceId) {
+      return { ...customerDesc, method: 'CUSTOMER_ALIAS' };
     }
   }
 
@@ -467,17 +541,20 @@ export function resolveAliasResourceId(
       };
     }
   }
-  const descHit =
-    lookupAliasMap(lookup.companyByDescription, descKey, line.description) ??
-    fuzzyFindInDescriptionAliasMap(lookup.companyByDescription, descKey);
-  if (descHit) {
-    const aliasKey = `desc:${descHit.matchedKey}`;
-    return {
-      resourceId: descHit.resourceId,
-      method: 'COMPANY_ALIAS',
-      aliasKey,
-      aliasId: aliasIdFor('company', aliasKey),
-    };
+  const companyDesc = pickDescriptionAliasCandidate(
+    collectDescriptionAliasCandidates(
+      lookup.companyByDescription,
+      descKey,
+      line.description,
+      'company',
+      lookup.aliasIdByKey,
+    ),
+  );
+  if (companyDesc.ambiguous) {
+    return { ...companyDesc, method: 'COMPANY_ALIAS' };
+  }
+  if (companyDesc.resourceId) {
+    return { ...companyDesc, method: 'COMPANY_ALIAS' };
   }
   return { resourceId: null, method: null, aliasKey: null, aliasId: null };
 }
@@ -550,6 +627,30 @@ export function matchLineToCatalogTopK(
       : aliasLookupFromLegacy(aliases as InboundAliasMaps | undefined);
 
   const aliasHit = resolveAliasResourceId(line, lookup, customerId, lineNorm);
+  if (aliasHit.customerScopeBlocked) {
+    return {
+      resourceId: null,
+      resourceName: null,
+      confidence: 0.5,
+      unmatchedReason: 'Ambiguous customer alias — pick master SKU manually',
+      catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, true, 8),
+      matchMethod: 'CUSTOMER_ALIAS',
+      matchBand: 'LOW',
+      matchedViaAlias: true,
+    };
+  }
+  if (aliasHit.ambiguous && aliasHit.method) {
+    return {
+      resourceId: null,
+      resourceName: null,
+      confidence: 0.5,
+      unmatchedReason: 'Ambiguous alias match — pick master SKU manually',
+      catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, true, 8),
+      matchMethod: aliasHit.method,
+      matchBand: 'LOW',
+      matchedViaAlias: true,
+    };
+  }
   if (aliasHit.resourceId && aliasHit.method) {
     const catalog = index.idToRow.get(aliasHit.resourceId);
     if (catalog) {
@@ -582,7 +683,6 @@ export function matchLineToCatalogTopK(
       };
     }
   }
-
   if (lineNorm.skuKey) {
     const exactId = index.codeToId.get(lineNorm.skuKey);
     const exact = exactId ? index.idToRow.get(exactId) : undefined;

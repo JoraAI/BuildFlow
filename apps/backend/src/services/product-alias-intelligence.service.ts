@@ -507,10 +507,24 @@ export async function promoteCustomerAliasToCompany(
         },
       },
     });
-    if (existingCompanyAlias && existingCompanyAlias.resourceId !== source.resourceId) {
-      throw ApiError.conflict(
-        'A company-wide alias with this description already points to a different catalog item. Review it manually before promotion.',
-      );
+    if (existingCompanyAlias) {
+      if (existingCompanyAlias.resourceId !== source.resourceId) {
+        throw ApiError.conflict(
+          'A company-wide alias with this description already points to a different catalog item. Review it manually before promotion.',
+        );
+      }
+      if (existingCompanyAlias.status === 'ACTIVE') {
+        return tx.inboundCatalogAlias.findUniqueOrThrow({
+          where: { id: existingCompanyAlias.id },
+          include: aliasInclude,
+        });
+      }
+      if (existingCompanyAlias.status === 'PENDING_REVIEW') {
+        return tx.inboundCatalogAlias.findUniqueOrThrow({
+          where: { id: existingCompanyAlias.id },
+          include: aliasInclude,
+        });
+      }
     }
 
     if (source.skuKey) {
@@ -530,13 +544,7 @@ export async function promoteCustomerAliasToCompany(
       }
     }
 
-    const pending = existingCompanyAlias
-      ? await tx.inboundCatalogAlias.update({
-          where: { id: existingCompanyAlias.id },
-          data: { status: 'PENDING_REVIEW', updatedByUserId: userId },
-          include: aliasInclude,
-        })
-      : await tx.inboundCatalogAlias.create({
+    const pending = await tx.inboundCatalogAlias.create({
           data: {
             companyId,
             customerScopeKey: 'COMPANY',

@@ -48,7 +48,10 @@ export const inboundOrderLineSchema = z.object({
     ])
     .nullable()
     .optional(),
-  /** True when the user explicitly picked or changed the catalogue mapping in review UI. */
+  /**
+   * True when the user explicitly picked or changed the catalogue mapping in review UI.
+   * ACCEPT learns fuzzy-only lines only when this is set; alias/exact/normalized matches can learn without it.
+   */
   mappingVerified: z.boolean().optional(),
   docQuantity: z.coerce.number().positive().nullable().optional(),
   quantityMismatch: z.boolean().optional(),

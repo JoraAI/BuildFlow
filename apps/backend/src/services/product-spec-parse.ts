@@ -42,25 +42,47 @@ function specNumConflict(a?: number, b?: number): boolean {
   return Math.abs(a - b) > 0.25;
 }
 
-/** True when both sides have the same attribute class but incompatible values. */
+function specStrConflict(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return a !== b;
+}
+
+/** True when both specs have the same attribute class but incompatible values. */
+export function productSpecsPairConflict(
+  left: ProductSpecSnapshot,
+  right: ProductSpecSnapshot,
+): boolean {
+  if (specNumConflict(left.diameterMm, right.diameterMm)) return true;
+  if (specNumConflict(left.thicknessMm, right.thicknessMm)) return true;
+  if (specNumConflict(left.lengthMm, right.lengthMm)) return true;
+  if (specStrConflict(left.schedule, right.schedule)) return true;
+  if (specStrConflict(left.grade, right.grade)) return true;
+  if (specStrConflict(left.unitToken, right.unitToken)) return true;
+  return false;
+}
+
+function coerceStoredSpec(stored?: ProductSpecSnapshot | null): ProductSpecSnapshot | null {
+  if (!stored || typeof stored !== 'object') return null;
+  return stored;
+}
+
+/**
+ * Conflict when independent parses of PO text, stored alias snapshot, and catalogue name
+ * disagree on any attribute present on both sides. Missing values never prove compatibility.
+ */
 export function productSpecsConflict(
   lineText: string,
   catalogName: string,
   stored?: ProductSpecSnapshot | null,
 ): boolean {
-  const lineSpec = stored ?? parseProductSpecs(lineText);
+  const lineSpec = parseProductSpecs(lineText);
   const catalogSpec = parseProductSpecs(catalogName);
-  if (specNumConflict(lineSpec.diameterMm, catalogSpec.diameterMm)) return true;
-  if (specNumConflict(lineSpec.thicknessMm, catalogSpec.thicknessMm)) return true;
-  if (
-    lineSpec.schedule &&
-    catalogSpec.schedule &&
-    lineSpec.schedule !== catalogSpec.schedule
-  ) {
-    return true;
-  }
-  if (lineSpec.grade && catalogSpec.grade && lineSpec.grade !== catalogSpec.grade) {
-    return true;
+  const storedSpec = coerceStoredSpec(stored);
+
+  if (productSpecsPairConflict(lineSpec, catalogSpec)) return true;
+  if (storedSpec) {
+    if (productSpecsPairConflict(lineSpec, storedSpec)) return true;
+    if (productSpecsPairConflict(storedSpec, catalogSpec)) return true;
   }
   return false;
 }

@@ -16,13 +16,30 @@ import {
   type CatalogRow,
   type InboundAliasLookup,
 } from './inbound-catalog-match';
-import { parseProductSpecs, productSpecsConflict } from './product-spec-parse';
+import {
+  parseProductSpecs,
+  productSpecsConflict,
+  type ProductSpecSnapshot,
+} from './product-spec-parse';
 import { randomUUID } from 'crypto';
 
 const EMPTY_LOOKUP = emptyInboundAliasLookup();
 
 /** Distinct customers that must independently verify the same mapping before auto-promotion. */
 export const DISTINCT_CUSTOMERS_FOR_AUTO_COMPANY_PROMOTION = 2;
+
+/**
+ * Alias learning policy:
+ * - PATCH: learn human-verified lines (`mappingVerified`) and lines whose mapping differs from current auto-match.
+ * - ACCEPT: learn kept mapped lines that are human-verified OR matched via trusted catalogue/alias methods
+ *   (customer/company alias, exact SKU, normalized name). Untouched fuzzy-only suggestions are not learned.
+ */
+const TRUSTED_LEARN_MATCH_METHODS = new Set([
+  'CUSTOMER_ALIAS',
+  'COMPANY_ALIAS',
+  'EXACT_SKU',
+  'NORMALIZED_NAME',
+]);
 
 export function filterLinesForAliasLearning(
   lines: InboundOrderLine[],
@@ -34,7 +51,13 @@ export function filterLinesForAliasLearning(
   },
 ): InboundOrderLine[] {
   const mapped = lines.filter((line) => line.keep !== false && !!line.resourceId);
-  if (learnMode === 'ACCEPT') return mapped;
+  if (learnMode === 'ACCEPT') {
+    return mapped.filter((line) => {
+      if (line.mappingVerified) return true;
+      const method = line.matchMethod ?? null;
+      return method != null && TRUSTED_LEARN_MATCH_METHODS.has(method);
+    });
+  }
   if (!ctx?.catalogResources.length) return mapped.filter((line) => line.mappingVerified === true);
   const index = buildCatalogMatchIndex(ctx.catalogResources);
   return mapped.filter((line) => {
@@ -65,20 +88,25 @@ function isAliasUniqueConflict(err: unknown): boolean {
 function registerDescriptionAliasKey(
   map: Map<string, string>,
   aliasIdByKey: Map<string, string>,
+  aliasSpecByKey: Map<string, ProductSpecSnapshot | null>,
   scope: 'customer' | 'company',
   storedKey: string,
   variantSource: string,
   resourceId: string,
   aliasId: string,
+  spec: ProductSpecSnapshot | null,
 ): void {
-  for (const variant of aliasDescriptionLookupVariants(variantSource)) {
+  const registerVariant = (variant: string) => {
     const existing = map.get(variant);
-    if (existing && existing !== resourceId) continue;
+    if (existing && existing !== resourceId) return;
     if (!map.has(variant)) map.set(variant, resourceId);
     aliasIdByKey.set(`${scope}:desc:${variant}`, aliasId);
+    aliasSpecByKey.set(`desc:${variant}`, spec);
+  };
+  for (const variant of aliasDescriptionLookupVariants(variantSource)) {
+    registerVariant(variant);
   }
-  if (!map.has(storedKey)) map.set(storedKey, resourceId);
-  aliasIdByKey.set(`${scope}:desc:${storedKey}`, aliasId);
+  registerVariant(storedKey);
 }
 
 export async function loadInboundCatalogAliasMaps(
@@ -112,25 +140,27 @@ export async function loadInboundCatalogAliasMaps(
           registerDescriptionAliasKey(
             lookup.companyByDescription,
             lookup.aliasIdByKey,
+            lookup.aliasSpecByKey,
             'company',
             row.normalizedKey,
             variantSource,
             row.resourceId,
             row.id,
+            spec,
           );
-          lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
         }
         if (isForCustomer) {
           registerDescriptionAliasKey(
             lookup.customerByDescription,
             lookup.aliasIdByKey,
+            lookup.aliasSpecByKey,
             'customer',
             row.normalizedKey,
             variantSource,
             row.resourceId,
             row.id,
+            spec,
           );
-          lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
         }
       }
       if (row.skuKey) {
@@ -272,13 +302,25 @@ function customerAliasesFuzzyConflict(
   return null;
 }
 
-async function activeCustomerAliasesForPromotionClass(
+export type PromotionAliasCache = {
+  customerActive: Array<{
+    id: string;
+    customerId: string | null;
+    normalizedKey: string;
+    displayDescription: string | null;
+    resourceId: string;
+    usageCount: number;
+    skuKey: string | null;
+    customerProductCode: string | null;
+    specSnapshot: Prisma.JsonValue | null;
+  }>;
+};
+
+export async function loadPromotionAliasCache(
   tx: Prisma.TransactionClient,
   companyId: string,
-  normalizedKey: string,
-  resourceId: string,
-) {
-  const customerAliases = await tx.inboundCatalogAlias.findMany({
+): Promise<PromotionAliasCache> {
+  const customerActive = await tx.inboundCatalogAlias.findMany({
     where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
     select: {
       id: true,
@@ -292,7 +334,15 @@ async function activeCustomerAliasesForPromotionClass(
       specSnapshot: true,
     },
   });
-  return customerAliases.filter((row) => {
+  return { customerActive };
+}
+
+function activeCustomerAliasesForPromotionClass(
+  cache: PromotionAliasCache,
+  normalizedKey: string,
+  resourceId: string,
+) {
+  return cache.customerActive.filter((row) => {
     if (row.resourceId !== resourceId) return false;
     return aliasDescriptionKeysFuzzyEquivalent(row.normalizedKey, normalizedKey);
   });
@@ -303,10 +353,10 @@ async function maybeAutoPromoteCompanyAliasFromCustomerConsensus(
   companyId: string,
   userId: string | null,
   keys: { normalizedKey: string; skuKey: string | null; resourceId: string },
+  cache: PromotionAliasCache,
 ): Promise<void> {
-  const linkedCustomerAliases = await activeCustomerAliasesForPromotionClass(
-    tx,
-    companyId,
+  const linkedCustomerAliases = activeCustomerAliasesForPromotionClass(
+    cache,
     keys.normalizedKey,
     keys.resourceId,
   );
@@ -316,10 +366,7 @@ async function maybeAutoPromoteCompanyAliasFromCustomerConsensus(
   if (distinctCustomerIds.length < DISTINCT_CUSTOMERS_FOR_AUTO_COMPANY_PROMOTION) return;
 
   const conflicting = customerAliasesFuzzyConflict(
-    await tx.inboundCatalogAlias.findMany({
-      where: { companyId, scope: 'CUSTOMER', status: 'ACTIVE' },
-      select: { id: true, resourceId: true, normalizedKey: true },
-    }),
+    cache.customerActive,
     keys.normalizedKey,
     keys.resourceId,
   );
@@ -457,6 +504,8 @@ export async function upsertInboundCatalogAliasesFromLines(
 
   try {
     await prisma.$transaction(async (tx) => {
+      const promotionKeys = new Set<string>();
+
       const resourceIds = [...new Set(accepted.map((line) => line.resourceId!))];
       const catalogRows = await tx.resource.findMany({
         where: { companyId, id: { in: resourceIds }, isDeleted: false },
@@ -468,27 +517,6 @@ export async function upsertInboundCatalogAliasesFromLines(
         const source = line.mappingVerified ? 'MANUAL' : defaultSource;
         const catalogName = catalogNameById.get(line.resourceId!);
         if (!catalogName) continue;
-        if (productSpecsConflict(line.description, catalogName)) {
-          await tx.inboundCatalogAliasEvent.create({
-            data: {
-              id: randomUUID(),
-              companyId,
-              aliasId: null,
-              eventType: 'SPEC_CONFLICT',
-              payload: {
-                description: line.description,
-                attemptedResourceId: line.resourceId,
-                catalogName,
-                customerId,
-                scopeKey,
-                source,
-                conflictKey: 'LEARN_BLOCKED_SPEC',
-              } as Prisma.InputJsonValue,
-              actorUserId: userId,
-            },
-          });
-          continue;
-        }
 
         const descKey = normalizeKey(line.description);
         const skuRaw = line.sku?.trim();
@@ -508,7 +536,7 @@ export async function upsertInboundCatalogAliasesFromLines(
                   normalizedKey: descKey,
                 },
               },
-              select: { id: true, resourceId: true },
+              select: { id: true, resourceId: true, source: true, specSnapshot: true },
             })
           : null;
         const existingBySku = skuKey
@@ -520,10 +548,41 @@ export async function upsertInboundCatalogAliasesFromLines(
                   skuKey,
                 },
               },
-              select: { id: true, resourceId: true },
+              select: { id: true, resourceId: true, source: true, specSnapshot: true },
             })
           : null;
         const existing = existingByDescription ?? existingBySku;
+
+        if (existing?.source === 'MANUAL' && !line.mappingVerified) {
+          continue;
+        }
+
+        const existingSpecRow = existingByDescription ?? existingBySku;
+        const storedSpec =
+          existingSpecRow?.specSnapshot && typeof existingSpecRow.specSnapshot === 'object'
+            ? (existingSpecRow.specSnapshot as ProductSpecSnapshot)
+            : undefined;
+        if (productSpecsConflict(line.description, catalogName, storedSpec)) {
+          await tx.inboundCatalogAliasEvent.create({
+            data: {
+              id: randomUUID(),
+              companyId,
+              aliasId: existing?.id ?? null,
+              eventType: 'SPEC_CONFLICT',
+              payload: {
+                description: line.description,
+                attemptedResourceId: line.resourceId,
+                catalogName,
+                customerId,
+                scopeKey,
+                source,
+                conflictKey: 'LEARN_BLOCKED_SPEC',
+              } as Prisma.InputJsonValue,
+              actorUserId: userId,
+            },
+          });
+          continue;
+        }
 
         // Description and SKU are independent unique keys. Check both before
         // writing so a matching description cannot hide a conflicting SKU.
@@ -665,11 +724,27 @@ export async function upsertInboundCatalogAliasesFromLines(
         });
 
         if (scope === 'CUSTOMER' && useDescriptionKey) {
-          await maybeAutoPromoteCompanyAliasFromCustomerConsensus(tx, companyId, userId, {
-            normalizedKey: descKey,
-            skuKey: skuKey.length >= 1 ? skuKey : null,
-            resourceId: line.resourceId!,
-          });
+          promotionKeys.add(
+            `${descKey}\0${line.resourceId!}\0${skuKey.length >= 1 ? skuKey : ''}`,
+          );
+        }
+      }
+
+      if (promotionKeys.size > 0) {
+        const promotionCacheAtEnd = await loadPromotionAliasCache(tx, companyId);
+        for (const key of promotionKeys) {
+          const [normalizedKey, resourceId, skuKeyRaw] = key.split('\0');
+          await maybeAutoPromoteCompanyAliasFromCustomerConsensus(
+            tx,
+            companyId,
+            userId,
+            {
+              normalizedKey: normalizedKey!,
+              skuKey: skuKeyRaw ? skuKeyRaw : null,
+              resourceId: resourceId!,
+            },
+            promotionCacheAtEnd,
+          );
         }
       }
     });

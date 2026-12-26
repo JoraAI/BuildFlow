@@ -5,13 +5,17 @@ import { randomUUID } from 'crypto';
 import { prisma } from '../../lib/prisma';
 import { registerInventoryAndLogin } from './test-helpers';
 import {
+  filterLinesForAliasLearning,
   loadInboundCatalogAliasMaps,
   recordInboundAliasReuseBatch,
   upsertInboundCatalogAliasesFromLines,
 } from '../../services/inbound-catalog-alias.service';
 import { matchLineToCatalogTopK, buildCatalogMatchIndex, normalizeKey } from '../../services/inbound-catalog-match';
 import type { InboundOrderLine } from '@buildflow/shared';
-import { approveCompanyAlias } from '../../services/product-alias-intelligence.service';
+import {
+  approveCompanyAlias,
+  promoteCustomerAliasToCompany,
+} from '../../services/product-alias-intelligence.service';
 
 async function aliasSchemaReady(): Promise<boolean> {
   try {
@@ -468,6 +472,97 @@ describe('inbound catalog alias integration', () => {
       where: { companyId, eventType: 'PROMOTED_COMPANY' },
     });
     expect(promotionsAfter).toBe(promotions);
+
+    await prisma.inboundCatalogAliasEvent.deleteMany({ where: { companyId } });
+    await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });
+    await prisma.customer.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
+
+  it('ACCEPT skips untouched fuzzy-only lines for learning', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Fuzzy Learn ${randomUUID().slice(0, 6)}`,
+    });
+    const resource = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Suggest Me',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 1,
+        gstRate: 18,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: { companyId, name: 'FL', phone: `87${String(Date.now()).slice(-9)}` },
+    });
+    const fuzzyLine: InboundOrderLine = {
+      description: 'Only fuzzy suggestion',
+      quantity: 1,
+      resourceId: resource.id,
+      keep: true,
+      mappingVerified: false,
+      matchMethod: 'FUZZY',
+    };
+    const accepted = filterLinesForAliasLearning([fuzzyLine], 'ACCEPT');
+    expect(accepted).toHaveLength(0);
+    await upsertInboundCatalogAliasesFromLines(companyId, [fuzzyLine], {
+      customerId: customer.id,
+      userId,
+      learnMode: 'ACCEPT',
+    });
+    const n = await prisma.inboundCatalogAlias.count({ where: { companyId } });
+    expect(n).toBe(0);
+
+    await prisma.customer.deleteMany({ where: { companyId } });
+    await prisma.resource.deleteMany({ where: { companyId } });
+  });
+
+  it('re-promoting does not downgrade an active company alias', async () => {
+    if (!ready) return;
+
+    const { companyId, userId } = await registerInventoryAndLogin({
+      suffix: String(Date.now()).slice(-8),
+      companyName: `Alias Promote ${randomUUID().slice(0, 6)}`,
+    });
+    const resource = await prisma.resource.create({
+      data: {
+        companyId,
+        name: 'Promoted SKU',
+        sku: 'P1',
+        type: 'MATERIAL',
+        unit: 'nos',
+        rate: 10,
+        gstRate: 18,
+      },
+    });
+    const customer = await prisma.customer.create({
+      data: { companyId, name: 'P', phone: `86${String(Date.now()).slice(-9)}` },
+    });
+    const desc = 'Company promoted phrase';
+    const lines = [poLine(desc, resource.id)];
+    await upsertInboundCatalogAliasesFromLines(companyId, lines, {
+      customerId: customer.id,
+      userId,
+      learnMode: 'ACCEPT',
+    });
+    const customerAlias = await prisma.inboundCatalogAlias.findFirstOrThrow({
+      where: { companyId, scope: 'CUSTOMER' },
+    });
+    const pending = await promoteCustomerAliasToCompany(companyId, userId, customerAlias.id);
+    await approveCompanyAlias(companyId, userId, pending.id);
+    const promoEventsBefore = await prisma.inboundCatalogAliasEvent.count({
+      where: { companyId, eventType: 'PROMOTED_COMPANY' },
+    });
+    const again = await promoteCustomerAliasToCompany(companyId, userId, customerAlias.id);
+    expect(again.status).toBe('ACTIVE');
+    const promoEventsAfter = await prisma.inboundCatalogAliasEvent.count({
+      where: { companyId, eventType: 'PROMOTED_COMPANY' },
+    });
+    expect(promoEventsAfter).toBe(promoEventsBefore);
 
     await prisma.inboundCatalogAliasEvent.deleteMany({ where: { companyId } });
     await prisma.inboundCatalogAlias.deleteMany({ where: { companyId } });

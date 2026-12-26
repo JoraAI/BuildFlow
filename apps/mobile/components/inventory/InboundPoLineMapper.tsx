@@ -43,6 +43,12 @@ function lineBadges(line: InboundOrderLine): { label: string; color: 'warning' |
   if (line.quantityMismatch) {
     badges.push({ label: 'Qty mismatch', color: 'danger' });
   }
+  if (line.unmatchedReason?.includes('Specification conflict')) {
+    badges.push({ label: 'Spec conflict', color: 'danger' });
+  }
+  if (line.unmatchedReason?.includes('Ambiguous alias')) {
+    badges.push({ label: 'Ambiguous alias', color: 'warning' });
+  }
   return badges;
 }
 
