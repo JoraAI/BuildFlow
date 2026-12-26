@@ -25,6 +25,7 @@ import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenLis
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import {
   LineEditor,
+  ModalLineAddFab,
   emptyDraftLine,
   lineMrpIssue,
   type InvoiceDraftLine,
@@ -334,7 +335,7 @@ function NewInvoiceModal({
       >
         <Pressable
           onPress={(e) => e.stopPropagation()}
-          className={`bg-card w-full overflow-hidden ${
+          className={`bg-card w-full overflow-hidden flex-1 ${
             isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-2xl max-h-[85%]'
           }`}
         >
@@ -344,7 +345,12 @@ function NewInvoiceModal({
               <Text className="text-muted text-xl">×</Text>
             </Pressable>
           </View>
-          <ScrollView className="flex-1 p-5" keyboardShouldPersistTaps="handled">
+          <View className="flex-1 min-h-0 relative">
+          <ScrollView
+            className="flex-1 p-5"
+            keyboardShouldPersistTaps="handled"
+            contentContainerClassName="pb-24"
+          >
             <Select
               label="Customer (optional - from Parties)"
               value={customerId || undefined}
@@ -428,6 +434,7 @@ function NewInvoiceModal({
             <LineEditor
               lines={lines}
               setLines={setLines}
+              addLinePlacement="none"
               rateOverrides={effectiveRates}
               buyerRole={buyerRole}
               pickCache={pickCache}
@@ -463,6 +470,12 @@ function NewInvoiceModal({
             <Button label="Create invoice" onPress={submit} loading={saving} fullWidth />
             {isPhone ? <View className="h-6" /> : null}
           </ScrollView>
+          <ModalLineAddFab
+            onPress={() => setLines((prev) => [...prev, emptyDraftLine()])}
+            accessibilityLabel="Add item line"
+            bottom={16}
+          />
+          </View>
         </Pressable>
       </Pressable>
     </Modal>

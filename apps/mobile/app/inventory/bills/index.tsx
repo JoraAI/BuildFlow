@@ -31,6 +31,7 @@ import { resolveBuyCost } from '@buildflow/shared';
 import { useResources, type Resource } from '@/services/estimate.queries';
 import {
   LineEditor,
+  ModalLineAddFab,
   emptyDraftLine,
   type InvoiceDraftLine,
 } from '@/components/inventory/TransactionModals';
@@ -190,8 +191,13 @@ function MiscLineEditor({
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
 
   return (
-    <View className="gap-3">
-      <Text className="text-xs font-semibold text-muted">Miscellaneous lines</Text>
+    <View className="gap-2 mt-3">
+      <View className="min-w-0">
+        <Text className="text-sm font-bold text-text">Lines</Text>
+        <Text className="text-[11px] text-muted mt-0.5">
+          Add misc charges (freight, labour, etc.). Use notes below for context not tied to a line.
+        </Text>
+      </View>
       {lines.map((line, idx) => (
         <View key={line.key} className="rounded-lg border border-border p-3 gap-2">
           <Input
@@ -230,12 +236,6 @@ function MiscLineEditor({
           ) : null}
         </View>
       ))}
-      <Button
-        label="Add line"
-        variant="secondary"
-        size="sm"
-        onPress={() => setLines((prev) => [...prev, emptyMiscLine(defaultGst)])}
-      />
     </View>
   );
 }
@@ -426,6 +426,14 @@ function NewBillModal({
       ? materialTotals
       : miscTotals;
 
+  const addLineFromFab = () => {
+    if (category === 'MATERIAL') {
+      setMaterialLines((prev) => [...prev, emptyDraftLine()]);
+    } else {
+      setMiscLines((prev) => [...prev, emptyMiscLine(defaultGst)]);
+    }
+  };
+
   return (
     <Modal
       visible={open}
@@ -439,8 +447,8 @@ function NewBillModal({
       >
         <Pressable
           onPress={(e) => e.stopPropagation()}
-          className={`bg-card w-full overflow-hidden ${
-            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-2xl max-h-[90%]'
+          className={`bg-card w-full overflow-hidden flex-1 ${
+            isPhone ? 'rounded-t-2xl h-[96%]' : 'rounded-2xl max-w-2xl max-h-[85%]'
           }`}
         >
           <View className="px-5 pt-4 pb-3 border-b border-border flex-row items-center justify-between shrink-0">
@@ -449,7 +457,12 @@ function NewBillModal({
               <Text className="text-muted text-xl">×</Text>
             </Pressable>
           </View>
-          <ScrollView className="flex-1 p-5" keyboardShouldPersistTaps="handled">
+          <View className="flex-1 min-h-0 relative">
+          <ScrollView
+            className="flex-1 p-5"
+            keyboardShouldPersistTaps="handled"
+            contentContainerClassName="pb-24"
+          >
             <Select
               label="Vendor (optional - from Parties)"
               value={vendorId || undefined}
@@ -497,12 +510,10 @@ function NewBillModal({
               <LineEditor
                 lines={materialLines}
                 setLines={setMaterialLines}
-                layoutMode="stacked"
+                addLinePlacement="none"
                 rateLabel="Buy ₹"
                 rateOverrides={buyRateOverrides}
-                pickCache={pickCache}
-                onResourcePicked={onResourcePicked}
-                priceHint="Pick items from your catalog. Rates default to buy cost; edit to match the supplier invoice."
+                priceHint="Add catalog items — HSN/SAC and GST come from the item master. Buy ₹ defaults to cost; edit to match the supplier invoice."
               />
             ) : (
               <>
@@ -535,7 +546,14 @@ function NewBillModal({
             {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
             <View className="h-4" />
             <Button label="Create bill" onPress={submit} loading={saving} fullWidth />
+            {isPhone ? <View className="h-6" /> : null}
           </ScrollView>
+          <ModalLineAddFab
+            onPress={addLineFromFab}
+            accessibilityLabel={category === 'MATERIAL' ? 'Add item line' : 'Add misc line'}
+            bottom={16}
+          />
+          </View>
         </Pressable>
       </Pressable>
     </Modal>
