@@ -49,6 +49,7 @@ import {
   InventoryScrollChrome,
   inventoryPageListPadding,
 } from '@/components/inventory/InventoryScreenList';
+import { ScanInvoiceModal } from '@/components/inventory/ScanInvoiceModal';
 
 const APPROVAL_COLOR: Record<string, 'warning' | 'success' | 'danger' | 'neutral'> = {
   DRAFT: 'neutral',
@@ -103,6 +104,7 @@ export default function InventoryProcurementScreen() {
   const [prefillPurchaseOrderId, setPrefillPurchaseOrderId] = useState<string | null>(null);
   /** True while waiting for list refetch to show the new/updated row. */
   const [buffering, setBuffering] = useState(false);
+  const [scanInvoiceOpen, setScanInvoiceOpen] = useState(false);
 
   const { data: requisitions, isLoading: reqLoading, refetch } = useRequisitions(projectId);
   const createRequisition = useCreateRequisition(projectId);
@@ -173,6 +175,10 @@ export default function InventoryProcurementScreen() {
           {translate('inventory.page.procurement', 'Procurement')}
         </Text>
         <Text className="text-sm text-muted mt-0.5">{indentLabel} → Create PO → Record GRN</Text>
+        <Text className="text-xs text-muted mt-1">
+          Scan a supplier invoice to draft a material bill (match PO/GRN), then confirm and pay under Vendor
+          bills.
+        </Text>
       </View>
 
       <View
@@ -187,6 +193,13 @@ export default function InventoryProcurementScreen() {
         />
       </View>
       <View className="flex-row flex-wrap px-4 pb-2 gap-2 items-center justify-end">
+        <Button
+          label="Scan supplier invoice"
+          variant="secondary"
+          size="sm"
+          disabled={buffering}
+          onPress={() => setScanInvoiceOpen(true)}
+        />
         {section === 'indents' && (
           <Button
             label={`New ${indentLabel}`}
@@ -411,6 +424,7 @@ export default function InventoryProcurementScreen() {
           }
         }}
       />
+      <ScanInvoiceModal open={scanInvoiceOpen} onClose={() => setScanInvoiceOpen(false)} />
     </View>
   );
 }

@@ -296,8 +296,27 @@ export async function createBill(
 
   const company = await prisma.company.findFirst({
     where: { id: companyId },
-    select: { gstin: true },
+    select: { gstin: true, subscriptionPlan: true },
   });
+
+  if (company?.subscriptionPlan === 'INVENTORY') {
+    if (input.category !== 'OTHER') {
+      throw ApiError.badRequest(
+        'Material vendor bills are created from a GRN or scan invoice in Procurement.',
+      );
+    }
+    if (input.lines?.some((line) => line.resourceId)) {
+      throw ApiError.badRequest(
+        'Stock item lines belong on procurement bills, not manual vendor bills.',
+      );
+    }
+    const poHint = (input as CreateBillInput & { poNumberHint?: string }).poNumberHint?.trim();
+    if (input.purchaseOrderId || poHint) {
+      throw ApiError.badRequest(
+        'Link purchase orders via GRN or scan invoice in Procurement, not manual vendor bills.',
+      );
+    }
+  }
 
   let subtotal = input.subtotal;
   let gstAmount = input.gstAmount ?? 0;
