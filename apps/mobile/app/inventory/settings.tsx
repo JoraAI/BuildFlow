@@ -1,11 +1,10 @@
 /**
  * Inventory shell - Settings.
  *
- * Company profile, plan/limits, team invites (OWNER + INVENTORY_MANAGER only),
- * pending invites, and logout. Tally export entry point included.
+ * Company profile, plan/limits, team + pending invites, and logout. Tally export entry point included.
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, Modal, Pressable, Linking, Alert, Platform } from 'react-native';
+import { View, Text, ScrollView, Modal, Pressable, Alert, Platform } from 'react-native';
 import {
   Card,
   Badge,
@@ -27,8 +26,6 @@ import {
   useCompany,
   useUpdateCompany,
   useCompanyLogoUpload,
-  useCreateSubscriptionCheckout,
-  useScheduleSubscriptionInterval,
   useSubscription,
   useUsers,
   usePendingInvites,
@@ -45,8 +42,6 @@ import {
 import { downloadTallyXml } from '@/services/report-download';
 import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/constants/i18n';
 import {
-  PLAN_ANNUAL_INR,
-  PLAN_PRICES_INR,
   INVENTORY_VERTICAL_LABELS,
   gstinSchema,
   hasInventoryFeature,
@@ -76,8 +71,6 @@ export default function InventorySettingsScreen() {
   const { data: company } = useCompany();
   const { data: reportSettings } = useReportSettings();
   const { data: subscription, refetch: refetchSubscription } = useSubscription();
-  const checkout = useCreateSubscriptionCheckout();
-  const scheduleInterval = useScheduleSubscriptionInterval();
   const { data: users } = useUsers();
   const { data: invites } = usePendingInvites();
   const createInvite = useCreateInvite();
@@ -241,53 +234,6 @@ export default function InventorySettingsScreen() {
       : 'Enter a valid 10-character PAN'
     : undefined;
 
-  const payInventory = async (interval: 'MONTHLY' | 'YEARLY') => {
-    const quote = subscription?.quotes?.[interval];
-    if (quote && !quote.requiresPayment) {
-      await run(async () => {
-        try {
-          await scheduleInterval.mutateAsync(interval);
-          toast.success(quote.message);
-        } catch (e) {
-          toast.error(e instanceof Error ? e.message : 'Could not schedule billing change');
-        }
-      });
-      return;
-    }
-    if (subscription?.billing && !subscription.billing.razorpay) {
-      toast.error('Razorpay checkout is not configured yet.');
-      return;
-    }
-    await run(async () => {
-      try {
-        const result = await checkout.mutateAsync({
-          plan: 'INVENTORY',
-          gateway: 'razorpay',
-          interval,
-        });
-        if (result.scheduled) {
-          toast.success(result.quote?.message ?? 'Monthly billing will start after this period.');
-          await refetchSubscription();
-          return;
-        }
-        if (!result.paymentUrl) {
-          toast.success(result.quote?.message ?? 'Plan updated');
-          await refetchSubscription();
-          return;
-        }
-        if (typeof window !== 'undefined') {
-          window.open(result.paymentUrl, '_blank');
-        } else {
-          const ok = await Linking.canOpenURL(result.paymentUrl);
-          if (ok) await Linking.openURL(result.paymentUrl);
-          else toast.error('Could not open Razorpay');
-        }
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : 'Could not start Razorpay checkout');
-      }
-    });
-  };
-
   const saveTaxIds = async () => {
     if (gstLiveError || panLiveError) {
       toast.error('Fix GSTIN / PAN before saving');
@@ -409,20 +355,11 @@ export default function InventorySettingsScreen() {
             />
           </View>
           <Text className="text-xs text-muted mt-1">
-            Inventory · ₹{PLAN_PRICES_INR.INVENTORY}/mo or ₹{PLAN_ANNUAL_INR.INVENTORY.toLocaleString('en-IN')}/yr
-            (+18% GST)
+            BuildFlow Inventory
             {subscription?.status === 'TRIAL' && subscription.daysRemaining != null
               ? ` · ${subscription.daysRemaining} day${subscription.daysRemaining === 1 ? '' : 's'} left in trial`
               : subscription?.status === 'ACTIVE'
-                ? ` · ${subscription.billingInterval === 'YEARLY' ? 'yearly' : 'monthly'} until ${
-                    subscription.trialEndsAt
-                      ? new Date(subscription.trialEndsAt).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })
-                      : 'renewal'
-                  }`
+                ? ` · ${subscription.billingInterval === 'YEARLY' ? 'yearly' : 'monthly'} billing`
                 : ' · 14-day trial'}
           </Text>
           {subscription?.pendingBillingInterval === 'MONTHLY' ? (
@@ -444,56 +381,7 @@ export default function InventorySettingsScreen() {
               </Text>
             </View>
           </View>
-          {user?.role === 'OWNER' ? (
-            <View className="mt-4 gap-3">
-              {(['MONTHLY', 'YEARLY'] as const).map((interval) => {
-                const quote = subscription?.quotes?.[interval];
-                const price =
-                  interval === 'YEARLY' ? PLAN_ANNUAL_INR.INVENTORY : PLAN_PRICES_INR.INVENTORY;
-                const label = !quote
-                  ? interval === 'YEARLY'
-                    ? `Pay ₹${price.toLocaleString('en-IN')}/year`
-                    : `Pay ₹${price}/month`
-                  : quote.mode === 'schedule'
-                    ? 'Switch to monthly after this period'
-                    : quote.mode === 'extend'
-                      ? `Extend ${interval === 'YEARLY' ? 'yearly' : 'monthly'} · ₹${quote.amountInr.toLocaleString('en-IN')}`
-                      : `Pay ₹${quote.amountInr.toLocaleString('en-IN')} ${interval === 'YEARLY' ? '/year' : '/month'}`;
-                return (
-                  <View key={interval}>
-                    <Button
-                      label={label}
-                      variant={interval === 'YEARLY' ? 'accent' : 'secondary'}
-                      size="sm"
-                      loading={checkout.isPending || scheduleInterval.isPending}
-                      onPress={() => void payInventory(interval)}
-                    />
-                    {quote?.message ? (
-                      <Text className="text-[11px] text-muted mt-1">{quote.message}</Text>
-                    ) : null}
-                  </View>
-                );
-              })}
-              {subscription?.pendingBillingInterval ? (
-                <Button
-                  label="Keep yearly billing"
-                  variant="ghost"
-                  size="sm"
-                  loading={scheduleInterval.isPending}
-                  onPress={() => {
-                    void run(async () => {
-                      await scheduleInterval.mutateAsync(null);
-                      toast.success('Yearly billing kept');
-                    });
-                  }}
-                />
-              ) : null}
-              <Text className="text-[11px] text-muted">
-                Pay BuildFlow on Razorpay. Switching monthly → yearly mid-cycle credits unused days.
-                Switching yearly → monthly waits until this period ends.
-              </Text>
-            </View>
-          ) : null}
+          {/* Plan amounts / Razorpay checkout hidden until public pricing is enabled. */}
         </Card>
         <Card className="p-5 mb-4">
           <Text className="text-base font-bold text-text mb-1">
@@ -761,6 +649,43 @@ export default function InventorySettingsScreen() {
           ) : (
             <LoadingSkeleton className="rounded-lg h-10" />
           )}
+          <View className="mt-4 pt-4 border-t border-border/60">
+            <Text className="text-sm font-bold text-text mb-2">Pending invites</Text>
+            {invites && invites.length > 0 ? (
+              invites.map((inv: { id: string; name?: string | null; email?: string | null; phone?: string | null; role: string }) => (
+                <View
+                  key={inv.id}
+                  className="flex-row items-center justify-between py-2 border-b border-border/60"
+                >
+                  <View className="flex-1 min-w-0 mr-2">
+                    <Text className="text-sm text-text" numberOfLines={1}>
+                      {inv.name || inv.phone || inv.email || 'Pending invite'}
+                    </Text>
+                    <Text className="text-xs text-muted">
+                      {[inv.role, inv.phone || inv.email].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="Revoke"
+                    onPress={() =>
+                      void run(async () => {
+                        try {
+                          await revokeInvite.mutateAsync(inv.id);
+                          toast.success('Invite revoked');
+                        } catch (e) {
+                          toast.error(e instanceof Error ? e.message : 'Could not revoke invite');
+                        }
+                      })
+                    }
+                  />
+                </View>
+              ))
+            ) : (
+              <Text className="text-sm text-muted">No pending invites.</Text>
+            )}
+          </View>
         </Card>
 
         {/* GST handoff packs for auditors */}
@@ -1088,45 +1013,6 @@ export default function InventorySettingsScreen() {
             )}
           </Card>
         )}
-
-        {/* Pending invites */}
-        <Card className="p-5 mb-4">
-          <Text className="text-sm font-bold text-text mt-4 mb-2">Pending invites</Text>
-          {invites && invites.length > 0 ? (
-            invites.map((inv: { id: string; name?: string | null; email?: string | null; phone?: string | null; role: string }) => (
-              <View
-                key={inv.id}
-                className="flex-row items-center justify-between py-2 border-b border-border/60"
-              >
-                <View className="flex-1 min-w-0 mr-2">
-                  <Text className="text-sm text-text" numberOfLines={1}>
-                    {inv.name || inv.phone || inv.email || 'Pending invite'}
-                  </Text>
-                  <Text className="text-xs text-muted">
-                    {[inv.role, inv.phone || inv.email].filter(Boolean).join(' · ')}
-                  </Text>
-                </View>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  label="Revoke"
-                  onPress={() =>
-                    void run(async () => {
-                      try {
-                        await revokeInvite.mutateAsync(inv.id);
-                        toast.success('Invite revoked');
-                      } catch (e) {
-                        toast.error(e instanceof Error ? e.message : 'Could not revoke invite');
-                      }
-                    })
-                  }
-                />
-              </View>
-            ))
-          ) : (
-            <Text className="text-sm text-muted">No pending invites.</Text>
-          )}
-        </Card>
 
         {/* Company + logo (shown top-right on Tax Invoice PDFs) */}
         <Card className="p-5 mb-4">

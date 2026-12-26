@@ -23,6 +23,11 @@ export function showsInventoryMarketing(): boolean {
   return getAppVariant() !== 'construction';
 }
 
+/** Public /pricing product cards and plan comparison — off until checkout is live. */
+export function showsPublicPricingSection(): boolean {
+  return false;
+}
+
 export function marketingBrandName(): string {
   return appDisplayName();
 }
