@@ -170,6 +170,7 @@ export async function ensureMailroomDraftInvoiceForSalesOrder(
       notes: so.notes,
       lines: lines.map((l) => ({
         resourceId: l.resourceId!,
+        salesOrderLineId: l.id,
         quantity: Number(l.quantity),
         unit: l.unit,
         unitPrice: Number(l.rate),

@@ -122,19 +122,23 @@ export async function confirmCheckoutMailroomSale(
         createdBy: userId,
         lines: { create: soLines },
       },
-      select: { id: true, soNumber: true },
+      include: { lines: { select: { id: true, resourceId: true } } },
     });
 
     const draftInvoiceId = await createDraftInvoiceForCheckoutMailroom(tx, {
       companyId,
       projectId,
       salesOrderId: so.id,
-      lines: rawLines.map((l) => ({
-        resourceId: l.resourceId,
-        quantity: l.quantity,
-        unit: l.unit ?? resourceById.get(l.resourceId)?.unit,
-        unitPrice: l.unitPrice,
-      })),
+      lines: rawLines.map((l) => {
+        const sol = so.lines.find((row) => row.resourceId === l.resourceId);
+        return {
+          resourceId: l.resourceId,
+          salesOrderLineId: sol?.id,
+          quantity: l.quantity,
+          unit: l.unit ?? resourceById.get(l.resourceId)?.unit,
+          unitPrice: l.unitPrice,
+        };
+      }),
       customerId: input.customerId,
       customerName: input.customerName,
       customerPhone: input.customerPhone,

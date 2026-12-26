@@ -28,7 +28,7 @@ Lane moves, packing price checks, partial dispatch, and vehicle dispatch reuse e
 
 ## Dispatch → billing
 
-On delivery-run dispatch, `attachCheckoutMailroomInvoiceMovements` sets `invoice.stockMovementId` from the first OUT movement on the delivery challan for that SO. Send / record payment on the invoice stays manual (or after dispatch per ops).
+On delivery-run dispatch, `attachCheckoutMailroomInvoiceMovements` sets `invoice.stockMovementId` from the first OUT movement on the delivery challan for that SO, then `syncMailroomQueueInvoiceToDispatch` shrinks each invoice line to cumulative **shipped** qty, recomputes tax/total, and sets **`paidAmount` = total** (partial dispatch → partial paid; full ship → **PAID**). Same marker applies to checkout, quote, and manual mailroom-queue draft invoices.
 
 ## Mobile
 

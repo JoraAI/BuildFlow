@@ -249,7 +249,7 @@ export async function recalculateDraftInvoiceTotals(
   invoiceId: string,
 ) {
   const inv = await tx.invoice.findFirst({
-    where: { id: invoiceId, companyId, status: 'DRAFT' },
+    where: { id: invoiceId, companyId, status: { in: ['DRAFT', 'SENT', 'OVERDUE'] } },
     include: { lineItems: true },
   });
   if (!inv) return null;
@@ -1375,10 +1375,13 @@ export async function createDraftInvoiceFromStockIssue(opts: {
 
 export type CheckoutMailroomInvoiceLine = {
   resourceId: string;
+  salesOrderLineId?: string | null;
   quantity: number;
   unit?: string | null;
   unitPrice?: number | null;
 };
+
+const MAILROOM_INVOICE_QTY_EPS = 0.0001;
 
 /**
  * Enterprise checkout confirm: draft sales invoice linked to a CONFIRMED SO,
@@ -1452,6 +1455,7 @@ export async function createDraftInvoiceForCheckoutMailroom(
     gstRate: number;
     hsnSacCode: string | null;
     resourceId: string;
+    salesOrderLineId?: string;
   }> = [];
 
   for (const line of opts.lines) {
@@ -1489,6 +1493,7 @@ export async function createDraftInvoiceForCheckoutMailroom(
       gstRate: lineGstRate,
       hsnSacCode: resource.hsnSacCode ?? null,
       resourceId: line.resourceId,
+      ...(line.salesOrderLineId ? { salesOrderLineId: line.salesOrderLineId } : {}),
     });
   }
 
@@ -1544,11 +1549,97 @@ export async function createDraftInvoiceForCheckoutMailroom(
       paidAmount: 0,
       notes: noteParts.join(' · '),
       stockMovementId: null,
-      lineItems: { create: lineItemsData },
+      lineItems: {
+        create: lineItemsData.map((li) => ({
+          description: li.description,
+          quantity: li.quantity,
+          unit: li.unit,
+          rate: li.rate,
+          amount: li.amount,
+          gstRate: li.gstRate,
+          hsnSacCode: li.hsnSacCode,
+          resourceId: li.resourceId,
+          ...(li.salesOrderLineId ? { salesOrderLineId: li.salesOrderLineId } : {}),
+        })),
+      },
     },
     select: { id: true },
   });
   return inv.id;
+}
+
+/**
+ * After mailroom / checkout dispatch: bill only cumulative shipped qty on the SO-linked
+ * draft invoice and mark that amount as collected (paidAmount = invoice total).
+ */
+export async function syncMailroomQueueInvoiceToDispatch(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  salesOrderId: string,
+): Promise<void> {
+  const inv = await tx.invoice.findFirst({
+    where: {
+      companyId,
+      salesOrderId,
+      notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER },
+      status: { in: ['DRAFT', 'SENT', 'OVERDUE'] },
+    },
+    include: { lineItems: true },
+  });
+  if (!inv) return;
+
+  const so = await tx.salesOrder.findFirst({
+    where: { id: salesOrderId, companyId },
+    include: { lines: true },
+  });
+  if (!so) return;
+
+  const lineByResource = new Map(
+    so.lines.filter((l) => l.resourceId).map((l) => [l.resourceId!, l] as const),
+  );
+
+  for (const li of inv.lineItems) {
+    const sol = li.salesOrderLineId
+      ? so.lines.find((l) => l.id === li.salesOrderLineId)
+      : li.resourceId
+        ? lineByResource.get(li.resourceId)
+        : undefined;
+    if (!sol) continue;
+    const ordered = Number(sol.quantity);
+    const delivered = Math.min(ordered, Math.max(0, Number(sol.deliveredQty)));
+    const rate = Number(li.rate);
+    await tx.invoiceLineItem.update({
+      where: { id: li.id },
+      data: {
+        quantity: delivered,
+        amount: round2(delivered * rate),
+        ...(li.salesOrderLineId ? {} : sol.id ? { salesOrderLineId: sol.id } : {}),
+      },
+    });
+  }
+
+  await recalculateDraftInvoiceTotals(tx, companyId, inv.id);
+  const refreshed = await tx.invoice.findFirst({ where: { id: inv.id, companyId } });
+  if (!refreshed) return;
+
+  const total = Number(refreshed.total);
+  const allLinesShipped = so.lines.every(
+    (l) => Number(l.deliveredQty) >= Number(l.quantity) - MAILROOM_INVOICE_QTY_EPS,
+  );
+  const paidAmount = round2(total);
+
+  await tx.invoice.update({
+    where: { id: inv.id },
+    data: {
+      paidAmount,
+      status:
+        allLinesShipped && paidAmount > 0
+          ? 'PAID'
+          : paidAmount > 0 && refreshed.status === 'DRAFT'
+            ? 'SENT'
+            : refreshed.status,
+    },
+  });
 }
 
 /** After mailroom dispatch, tie checkout draft invoices to the first challan OUT movement. */
@@ -1585,6 +1676,7 @@ export async function attachCheckoutMailroomInvoiceMovements(
     where: { id: inv.id },
     data: { stockMovementId: movement.id },
   });
+  await syncMailroomQueueInvoiceToDispatch(tx, companyId, salesOrderId);
 }
 
 type StockIssueInvoiceLine = {

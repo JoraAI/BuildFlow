@@ -129,8 +129,51 @@ describe('Checkout mailroom (integration)', () => {
     });
     expect(Number(balDispatched?.quantity)).toBe(locationBalanceBefore - 3);
 
-    const invAfter = await prisma.invoice.findFirst({ where: { id: draftInvoiceId } });
+    const invAfter = await prisma.invoice.findFirst({
+      where: { id: draftInvoiceId },
+      include: { lineItems: true },
+    });
     expect(invAfter?.stockMovementId).toBeTruthy();
+    expect(Number(invAfter?.paidAmount)).toBe(Number(invAfter?.total));
+    expect(Number(invAfter?.lineItems[0]?.quantity)).toBe(3);
+    expect(invAfter?.status).toBe('PAID');
+  });
+
+  it('partial dispatch updates invoice lines and paidAmount to shipped value only', async () => {
+    const res = await authPost(token, `/api/projects/${projectId}/procurement/stock/checkout-mailroom`, {
+      lines: [{ resourceId, quantity: 5, unitPrice: 120 }],
+      customerName: 'Partial buyer',
+    });
+    expect(res.status).toBe(201);
+    const { salesOrderId, draftInvoiceId } = res.body.data;
+    const lines = await prisma.salesOrderLine.findMany({ where: { salesOrderId } });
+    const lineId = lines[0]!.id;
+
+    const pack = await authPatch(token, `${INBOUND}/mailroom-board/lane`, {
+      salesOrderLineIds: [lineId],
+      lane: 'PACKAGING',
+    });
+    expect(pack.status).toBe(200);
+
+    const dispatch = await authPost(token, `${INBOUND}/mailroom-board/direct-dispatch`, {
+      salesOrderId,
+      fleetVehicleId,
+      matches: [{ salesOrderLineId: lineId, quantity: 2 }],
+      partialReason: {
+        reasonCategory: 'STOCK_UNAVAILABLE',
+        explanation: 'Checkout mailroom partial ship — remainder outstanding',
+      },
+    });
+    expect(dispatch.status).toBe(200);
+
+    const inv = await prisma.invoice.findFirst({
+      where: { id: draftInvoiceId },
+      include: { lineItems: true },
+    });
+    expect(Number(inv?.lineItems[0]?.quantity)).toBe(2);
+    expect(Number(inv?.paidAmount)).toBe(Number(inv?.total));
+    expect(Number(inv?.paidAmount)).toBeLessThan(5 * 120 * 1.18 + 0.01);
+    expect(inv?.status).toBe('SENT');
   });
 
   it('allows confirm when requested qty exceeds on-hand (no stock check at confirm)', async () => {

@@ -471,6 +471,8 @@ export async function dispatchDeliveryChallan(
     });
     if (dc.salesOrderId) {
       await markSalesOrdersDeliveredIfComplete(tx, [dc.salesOrderId]);
+      const { attachCheckoutMailroomInvoiceMovements } = await import('./invoice.service');
+      await attachCheckoutMailroomInvoiceMovements(tx, companyId, dc.salesOrderId, dc.id);
     }
     return dispatched;
   });
