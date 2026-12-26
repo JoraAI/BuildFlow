@@ -8,7 +8,13 @@ import { ApiError } from '../utils/errors';
 import { invalidateCache, cacheKeys } from '../utils/cache';
 import { round2, netTotal } from './gst.service';
 import { nextSequentialNumber } from '../lib/id-generator';
-import type { CreateBillInput, UpdateBillInput, RecordPaymentInput, Role } from '@buildflow/shared';
+import type {
+  CreateBillInput,
+  CreateBillLineInput,
+  UpdateBillInput,
+  RecordPaymentInput,
+  Role,
+} from '@buildflow/shared';
 import {
   assertCanViewProject,
   getAccessibleProjectIds,
@@ -71,6 +77,7 @@ function serializeBill(b: {
   project?: { id: string; name: string };
 }) {
   const snapshotLines = extractBillSnapshotLines(b.billSnapshot);
+  const snapshotNotes = extractBillSnapshotNotes(b.billSnapshot);
   return {
     id: b.id,
     projectId: b.projectId,
@@ -97,8 +104,15 @@ function serializeBill(b: {
     goodsReceiptId: b.goodsReceiptId ?? null,
     isRetentionRelease: b.isRetentionRelease,
     ...(snapshotLines.length > 0 ? { lines: snapshotLines } : {}),
+    ...(snapshotNotes ? { notes: snapshotNotes } : {}),
     ...(b.project ? { project: b.project } : {}),
   };
+}
+
+function extractBillSnapshotNotes(snapshot: Prisma.JsonValue | null | undefined): string | null {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null;
+  const notes = (snapshot as Prisma.JsonObject).notes;
+  return typeof notes === 'string' && notes.trim() ? notes : null;
 }
 
 export type BillSnapshotLine = {
@@ -128,8 +142,12 @@ function extractBillSnapshotLines(snapshot: Prisma.JsonValue | null | undefined)
       (typeof r.hsnSacCode === 'string' && r.hsnSacCode) ||
       (typeof r.hsn === 'string' && r.hsn) ||
       null;
+    const resourceId =
+      (typeof r.resourceId === 'string' && r.resourceId) ||
+      (typeof r.matchedResourceId === 'string' && r.matchedResourceId) ||
+      undefined;
     out.push({
-      ...(typeof r.resourceId === 'string' ? { resourceId: r.resourceId } : {}),
+      ...(resourceId ? { resourceId } : {}),
       description,
       hsnSacCode: hsn,
       gstRate: Number(r.gstRate) || 0,
@@ -249,6 +267,48 @@ async function buildBillSnapshot(opts: {
   return Object.keys(snapshot).length > 1 ? snapshot : null;
 }
 
+function normalizeManualBillLine(line: CreateBillLineInput): BillSnapshotLine {
+  const qty = line.quantity != null ? Number(line.quantity) : 1;
+  const rate = line.rate != null ? Number(line.rate) : Number(line.amount);
+  const amount =
+    line.amount != null && line.amount > 0
+      ? round2(line.amount)
+      : round2(qty * rate);
+  return {
+    ...(line.resourceId ? { resourceId: line.resourceId } : {}),
+    description: line.description.trim(),
+    hsnSacCode: line.hsnSacCode?.trim() || null,
+    gstRate: Number(line.gstRate) || 0,
+    quantity: qty,
+    unit: line.unit?.trim() || '',
+    rate: round2(rate),
+    amount,
+  };
+}
+
+function totalsFromBillLines(
+  lines: BillSnapshotLine[],
+  companyHasGstin: boolean,
+): { subtotal: number; gstAmount: number } {
+  const subtotal = round2(lines.reduce((s, l) => s + l.amount, 0));
+  const gstAmount = companyHasGstin
+    ? round2(lines.reduce((s, l) => s + l.amount * (l.gstRate / 100), 0))
+    : 0;
+  return { subtotal, gstAmount };
+}
+
+function mergeManualBillSnapshot(
+  base: Prisma.JsonObject | null,
+  opts: { lines?: BillSnapshotLine[]; notes?: string },
+): Prisma.JsonObject {
+  const snapshot: Prisma.JsonObject = base ? { ...base } : {};
+  snapshot.capturedAt = new Date().toISOString();
+  snapshot.source = 'MANUAL';
+  if (opts.lines?.length) snapshot.lines = opts.lines;
+  if (opts.notes?.trim()) snapshot.notes = opts.notes.trim();
+  return snapshot;
+}
+
 export async function createBill(
   companyId: string,
   userId: string,
@@ -270,15 +330,38 @@ export async function createBill(
     if (!vendor) throw ApiError.notFound('Vendor not found');
   }
 
-  const total = netTotal(input.subtotal, input.gstAmount, input.tdsAmount);
+  const company = await prisma.company.findFirst({
+    where: { id: companyId },
+    select: { gstin: true },
+  });
+
+  let subtotal = input.subtotal;
+  let gstAmount = input.gstAmount ?? 0;
+  let manualLines: BillSnapshotLine[] | undefined;
+
+  if (input.lines?.length) {
+    manualLines = input.lines.map(normalizeManualBillLine);
+    const totals = totalsFromBillLines(manualLines, Boolean(company?.gstin));
+    subtotal = totals.subtotal;
+    gstAmount = totals.gstAmount;
+  }
+
+  const total = netTotal(subtotal, gstAmount, input.tdsAmount);
 
   // Capture a snapshot of any linked entities at creation time (audit trail).
   // Manual bills usually don't have PO/WO links, but if they do we preserve them.
-  const snapshot = await buildBillSnapshot({
+  let snapshot = await buildBillSnapshot({
     purchaseOrderId: input.purchaseOrderId,
     workOrderId: (input as CreateBillInput & { workOrderId?: string }).workOrderId,
     measurementId: (input as CreateBillInput & { measurementId?: string }).measurementId,
   });
+
+  if (manualLines?.length || input.notes?.trim()) {
+    snapshot = mergeManualBillSnapshot(snapshot, {
+      lines: manualLines,
+      notes: input.notes,
+    });
+  }
 
   // PROC-B3: Validate that the PO belongs to the same company + project.
   if (input.purchaseOrderId) {
@@ -314,8 +397,8 @@ export async function createBill(
       billDate: input.billDate,
       dueDate: input.dueDate,
       status: 'PENDING',
-      subtotal: input.subtotal,
-      gstAmount: input.gstAmount,
+      subtotal,
+      gstAmount,
       tdsAmount: input.tdsAmount,
       total,
       category: input.category,
