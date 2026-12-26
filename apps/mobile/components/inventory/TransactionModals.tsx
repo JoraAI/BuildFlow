@@ -244,26 +244,27 @@ export function emptyDraftLine(): DraftLine {
   return { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' };
 }
 
-/** Compact “+” for modals — pins to the bottom-right of a `relative` parent (e.g. invoice / bill sheet). */
-export function ModalLineAddFab({
+/** Inline add control — sits directly under the line table or card list (not floating). */
+export function LineAddRowButton({
   onPress,
-  accessibilityLabel = 'Add line',
-  bottom = 20,
+  label = 'Add line',
+  accessibilityLabel,
 }: {
   onPress: () => void;
+  label?: string;
   accessibilityLabel?: string;
-  /** Distance from parent bottom edge (px). */
-  bottom?: number;
 }) {
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      className="absolute z-30 w-12 h-12 rounded-full bg-accent items-center justify-center shadow-lg active:opacity-90 border border-accent-dark/20"
-      style={{ bottom, right: 20, elevation: 6 }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      className="mt-2 flex-row items-center justify-center gap-2 self-stretch rounded-xl border border-dashed border-border bg-surface py-2.5 active:opacity-90"
     >
-      <Ionicons name="add" size={26} color="#fff" />
+      <View className="h-7 w-7 items-center justify-center rounded-full bg-accent">
+        <Ionicons name="add" size={18} color="#fff" />
+      </View>
+      <Text className="text-sm font-semibold text-accent">{label}</Text>
     </Pressable>
   );
 }
@@ -302,8 +303,8 @@ export function LineEditor({
   rateLabel?: string;
   pickCache?: Map<string, Resource>;
   onResourcePicked?: (resource: Resource) => void;
-  /** Hide header “Add item” when the parent shows ModalLineAddFab. */
-  addLinePlacement?: 'header' | 'none';
+  /** Header button, footer row under lines, or neither. */
+  addLinePlacement?: 'header' | 'footer' | 'none';
 }) {
   const { isPhone } = useViewport();
   const tableMode =
@@ -665,6 +666,9 @@ export function LineEditor({
           })}
         </View>
       )}
+      {addLinePlacement === 'footer' ? (
+        <LineAddRowButton onPress={addLine} label="Add line" accessibilityLabel="Add item line" />
+      ) : null}
     </View>
   );
 }
