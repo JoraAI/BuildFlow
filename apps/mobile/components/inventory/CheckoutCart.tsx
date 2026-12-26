@@ -48,6 +48,7 @@ import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 import { apiFetch } from '@/lib/api-client';
 import type { BarcodeItem } from '@/services/warehouse.queries';
 import type { StockSummaryRow } from '@/services/expansion.queries';
+import { stockSummaryRowFromResource } from '@/utils/stock-summary-row';
 
 type CartLine = { key: string; resourceId: string; quantity: string; unit: string; unitPrice: string };
 
@@ -104,23 +105,7 @@ function round2(n: number): number {
 }
 
 function syntheticStockRow(r: Resource, balance = 0): StockSummaryRow {
-  return {
-    resourceId: r.id,
-    name: r.name,
-    unit: r.unit,
-    catalogRate: Number(r.rate) || 0,
-    mrp: r.mrp == null ? null : Number(r.mrp),
-    costPrice: r.costPrice == null ? null : Number(r.costPrice),
-    sku: r.sku ?? null,
-    itemCode: r.itemCode ?? null,
-    barcode: r.barcode ?? null,
-    reorderPoint: r.reorderPoint == null ? 0 : Number(r.reorderPoint),
-    received: 0,
-    issued: 0,
-    balance,
-    gstRate: Number(r.gstRate) || 0,
-    trackingMode: r.trackingMode ?? 'NONE',
-  };
+  return stockSummaryRowFromResource(r, { balance, reorderPoint: Number(r.reorderPoint) || 0, nextExpiryAt: null });
 }
 
 function syntheticFromBarcode(item: BarcodeItem, balance = 0): StockSummaryRow {

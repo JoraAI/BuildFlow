@@ -3,7 +3,7 @@
  */
 import type { Request, Response } from 'express';
 import * as procurementService from '../services/procurement.service';
-import { ok, created } from '../utils/response';
+import { ok, created, okList, buildMeta } from '../utils/response';
 import { recordAudit } from '../utils/audit';
 import {
   canViewAmounts,
@@ -187,13 +187,38 @@ export async function getStockBalancesLite(req: Request, res: Response) {
 export async function getStockSummary(req: Request, res: Response) {
   const { companyId, id: userId, role } = req.user!;
   const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : undefined;
-  const data = await procurementService.getStockSummary(companyId, userId, role, req.params.id, { locationId });
+  const pageRaw = req.query.page;
+  const limitRaw = req.query.limit;
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
   const canRates =
     (await canViewProcurementRates(companyId, role)) || (await canViewAmounts(companyId, role));
-  const masked = canRates
-    ? data
-    : data.map((row) => maskStockMoneyFields(row as unknown as Record<string, unknown>, false));
-  return ok(res, masked);
+
+  const maskRows = (rows: procurementService.StockSummaryRow[]): procurementService.StockSummaryRow[] =>
+    canRates
+      ? rows
+      : (rows.map((row) =>
+          maskStockMoneyFields(row as unknown as Record<string, unknown>, false),
+        ) as unknown as procurementService.StockSummaryRow[]);
+
+  if (pageRaw != null && limitRaw != null) {
+    const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+    const result = await procurementService.listStockSummaryPaginated(
+      companyId,
+      userId,
+      role,
+      req.params.id,
+      { locationId, page, limit, search: search || undefined },
+    );
+    const meta = {
+      ...buildMeta(result.page, result.limit, result.total),
+      ...(result.totalOnHandUnits != null ? { totalOnHandUnits: result.totalOnHandUnits } : {}),
+    };
+    return okList(res, maskRows(result.rows), meta);
+  }
+
+  const data = await procurementService.getStockSummary(companyId, userId, role, req.params.id, { locationId });
+  return ok(res, maskRows(data));
 }
 
 export async function listStockMovements(req: Request, res: Response) {

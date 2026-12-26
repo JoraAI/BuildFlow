@@ -4,7 +4,7 @@
  * Stock summary for the tenant's default STORE project. Tap an item for history.
  * Supports manual stock issue (OUT) with selling price → draft sales invoice.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -46,12 +46,15 @@ import { InventoryScreenList } from '@/components/inventory/InventoryScreenList'
 import { useInventoryDashboard } from '@/services/inventory-analytics.queries';
 import { useExpirySummary } from '@/services/expansion.queries';
 import {
-  useStockSummary,
+  useStockBalancesLite,
+  useStockSummaryInfinite,
+  STOCK_SUMMARY_PAGE_SIZE,
   useIssueStock,
   useConfirmCheckoutMailroomSale,
   useAdjustStock,
   useImportOpeningStock,
   expansionKeys,
+  type StockBalanceLiteRow,
   type StockSummaryRow,
 } from '@/services/expansion.queries';
 import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
@@ -150,7 +153,18 @@ export default function InventoryStockScreen() {
     }
   }, [warehouses, selectedLocationId]);
 
-  const { data: summary, isLoading, refetch, isError, error } = useStockSummary(projectId, selectedLocationId);
+  const [stockSearch, setStockSearch] = useState('');
+  const {
+    apiSearchQuery,
+    isSearchBelowMin,
+    isSearchReloading,
+  } = useInventoryServerSearch(stockSearch);
+  const stockSearchHint = inventorySearchHint(stockSearch, isSearchBelowMin, isSearchReloading);
+  const { query: paramQuery } = useInventoryListFilters();
+  useEffect(() => {
+    if (paramQuery) setStockSearch(paramQuery);
+  }, [paramQuery]);
+
   const [issueOpen, setIssueOpen] = useState(false);
   /** When opened from a row CTA, prefill the multi sheet with this one material. */
   const [issueInitialResourceId, setIssueInitialResourceId] = useState<string | null>(null);
@@ -160,42 +174,6 @@ export default function InventoryStockScreen() {
   const [preColsHeight, setPreColsHeight] = useState(0);
   const [colsHeight, setColsHeight] = useState(44);
   const [colsPinned, setColsPinned] = useState(false);
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.4): searchable stock rows.
-  // INVENTORY_UX_POLISH (M4): 150ms debounce + match name/sku/itemCode/barcode/unit.
-  const [stockSearch, setStockSearch] = useState('');
-  const {
-    apiSearchQuery,
-    isSearchBelowMin,
-    isSearchReloading,
-  } = useInventoryServerSearch(stockSearch);
-  const stockSearchHint = inventorySearchHint(stockSearch, isSearchBelowMin, isSearchReloading);
-  // Cross-nav (?q=…) seeds the search box; typing here stays local to the screen.
-  const { query: paramQuery } = useInventoryListFilters();
-  useEffect(() => {
-    if (paramQuery) setStockSearch(paramQuery);
-  }, [paramQuery]);
-  const filteredSummary = useMemo(() => {
-    if (isSearchReloading) return [];
-    const rows = summary ?? [];
-    const q = apiSearchQuery.toLowerCase();
-    const matched = !q
-      ? rows
-      : rows.filter((r: StockSummaryRow) => {
-          const haystack = [
-            r.name,
-            r.unit,
-            r.sku ?? '',
-            r.itemCode ?? '',
-            r.barcode ?? '',
-          ]
-            .join(' ')
-            .toLowerCase();
-          return haystack.includes(q);
-        });
-    return [...matched].sort((a, b) =>
-      (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' }),
-    );
-  }, [summary, apiSearchQuery, isSearchReloading]);
   const isSearchActive = apiSearchQuery.length > 0;
 
   // Camera Scan (or paste of a full barcode into search after scan) → API lookup → item detail.
@@ -232,22 +210,79 @@ export default function InventoryStockScreen() {
     'stock_adjustments',
   );
 
-  const totals = useMemo(() => {
-    const rows: StockSummaryRow[] = summary ?? [];
-    return {
-      items: rows.length,
-      onHand: rows.reduce((acc: number, r: StockSummaryRow) => acc + (Number(r.balance) || 0), 0),
-      received: rows.reduce((acc: number, r: StockSummaryRow) => acc + (Number(r.received) || 0), 0),
-      issued: rows.reduce((acc: number, r: StockSummaryRow) => acc + (Number(r.issued) || 0), 0),
-    };
-  }, [summary]);
+  const {
+    data: stockSummaryInfinite,
+    isLoading: stockListLoading,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch: refetchStockList,
+    isError,
+    error,
+  } = useStockSummaryInfinite(projectId, {
+    locationId: selectedLocationId,
+    search: apiSearchQuery,
+    limit: STOCK_SUMMARY_PAGE_SIZE,
+    enabled: !!projectId && !isSearchReloading,
+  });
+  const { data: expiry, refetch: refetchExpiry } = useExpirySummary();
 
-  /**
-   * Checkout stays available when any item is known, even at zero stock:
-   * "Delivery will be later" orders can be scheduled without current stock
-   * (immediate sales still only offer in-stock items inside the cart).
-   */
-  const hasIssuableStock = useMemo(() => (summary ?? []).length > 0, [summary]);
+  const catalogTotal = stockSummaryInfinite?.pages[0]?.meta.total ?? 0;
+  const totalOnHandUnits = stockSummaryInfinite?.pages[0]?.meta.totalOnHandUnits;
+  const hasLoadedPages = (stockSummaryInfinite?.pages.length ?? 0) > 0;
+  const isLoading = !!projectId && stockListLoading && !hasLoadedPages;
+
+  const stockListRows = useMemo(() => {
+    if (isSearchReloading) return [];
+    return stockSummaryInfinite?.pages.flatMap((p) => p.data) ?? [];
+  }, [stockSummaryInfinite, isSearchReloading]);
+
+  const checkoutBalancesNeeded = issueOpen || !!adjustRow || buffering || openingOpen;
+  const { data: balancesLite, refetch: refetchBalances } = useStockBalancesLite(
+    projectId,
+    selectedLocationId,
+    checkoutBalancesNeeded,
+  );
+
+  const checkoutStockRows = useMemo((): StockSummaryRow[] => {
+    const byId = new Map(stockListRows.map((r) => [r.resourceId, r]));
+    if (!balancesLite?.length) return stockListRows;
+    return balancesLite.map((lite: StockBalanceLiteRow) => {
+      const row = byId.get(lite.resourceId);
+      if (row) return row;
+      return {
+        resourceId: lite.resourceId,
+        name: 'Item',
+        unit: '—',
+        catalogRate: 0,
+        received: 0,
+        issued: 0,
+        balance: Number(lite.balance) || 0,
+        reorderPoint: Number(lite.reorderPoint) || 0,
+        nextExpiryAt: lite.nextExpiryAt,
+      };
+    });
+  }, [balancesLite, stockListRows]);
+
+  const rowByResourceId = useMemo(() => {
+    const map = new Map<string, StockSummaryRow>();
+    for (const r of stockListRows) map.set(r.resourceId, r);
+    for (const r of checkoutStockRows) {
+      if (!map.has(r.resourceId)) map.set(r.resourceId, r);
+    }
+    return map;
+  }, [stockListRows, checkoutStockRows]);
+
+  const totals = useMemo(
+    () => ({
+      items: catalogTotal,
+      onHand: totalOnHandUnits ?? 0,
+    }),
+    [catalogTotal, totalOnHandUnits],
+  );
+
+  /** Checkout stays available when the catalog has items (delivery-later may skip stock). */
+  const hasIssuableStock = catalogTotal > 0;
 
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 0): profile-based wording.
   const labelMode = getInventoryLabelMode(user?.inventoryProfile ?? null);
@@ -295,7 +330,7 @@ export default function InventoryStockScreen() {
         });
         const names = input.lines
           .map((l) => {
-            const row = (summary ?? []).find((r: StockSummaryRow) => r.resourceId === l.resourceId);
+            const row = rowByResourceId.get(l.resourceId);
             return `${row?.name ?? 'Item'} ${l.quantity} ${l.unit ?? row?.unit ?? ''}`;
           })
           .join(', ');
@@ -313,7 +348,7 @@ export default function InventoryStockScreen() {
     }
     const prevBalances = new Map<string, number>();
     for (const l of input.lines) {
-      const row = (summary ?? []).find((r: StockSummaryRow) => r.resourceId === l.resourceId);
+      const row = rowByResourceId.get(l.resourceId);
       prevBalances.set(l.resourceId, row ? Number(row.balance) : 0);
     }
     setBuffering(true);
@@ -328,24 +363,27 @@ export default function InventoryStockScreen() {
       );
       await bufferUntil(
         async () => {
-          await refetch();
+          await refetchStockList();
+          await refetchBalances();
           await qc.refetchQueries({ queryKey: ['invoices', 'list', projectId] });
           await qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
         },
         () => {
           const rows =
-            (qc.getQueryData([...expansionKeys.stockSummary(projectId), selectedLocationId ?? 'all']) as
-              | StockSummaryRow[]
-              | undefined) ?? [];
+            (qc.getQueryData([
+              ...expansionKeys.stockBalancesLite(projectId),
+              selectedLocationId ?? 'all',
+            ]) as StockBalanceLiteRow[] | undefined) ?? [];
+          const balanceById = new Map(rows.map((r) => [r.resourceId, Number(r.balance) || 0]));
           return input.lines.every((l) => {
-            const row = rows.find((r) => r.resourceId === l.resourceId);
-            if (!row) return false;
+            const onHand = balanceById.get(l.resourceId);
+            if (onHand == null) return false;
             const expected = expectedOnHand.get(l.resourceId);
             if (expected != null) {
-              return Number(row.balance) <= expected + 0.001;
+              return onHand <= expected + 0.001;
             }
             const prev = prevBalances.get(l.resourceId) ?? 0;
-            return Number(row.balance) <= prev - l.quantity + 0.001;
+            return onHand <= prev - l.quantity + 0.001;
           });
         },
       );
@@ -428,7 +466,6 @@ export default function InventoryStockScreen() {
         : itemPluralLabel;
 
   const { data: dashboard } = useInventoryDashboard();
-  const { data: expiry } = useExpirySummary();
   const [overviewOpen, setOverviewOpen] = useState(false);
 
   const warehouseName =
@@ -455,7 +492,7 @@ export default function InventoryStockScreen() {
 
   const onRefresh = () => {
     setPullRefreshing(true);
-    void refetch().finally(() => setPullRefreshing(false));
+    void Promise.all([refetchStockList(), refetchExpiry()]).finally(() => setPullRefreshing(false));
   };
 
   const checkoutLabel = posCheckoutEnabled
@@ -521,7 +558,7 @@ export default function InventoryStockScreen() {
         </Text>
       </View>
 
-      {isDesktop && filteredSummary.length > 0 ? (
+      {isDesktop && stockListRows.length > 0 ? (
         colsPinned ? (
           <View style={{ height: colsHeight }} />
         ) : (
@@ -534,7 +571,7 @@ export default function InventoryStockScreen() {
   );
 
   const onStockScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (!isDesktop || filteredSummary.length === 0) return;
+    if (!isDesktop || stockListRows.length === 0) return;
     const y = e.nativeEvent.contentOffset.y;
     const next = y >= Math.max(0, preColsHeight - 1);
     setColsPinned((prev) => (prev === next ? prev : next));
@@ -659,19 +696,23 @@ export default function InventoryStockScreen() {
         style={{ flex: 1, minHeight: 0 }}
         chrome={pageChrome}
         stickySubheader={
-          isDesktop && colsPinned && filteredSummary.length > 0 ? (
+          isDesktop && colsPinned && stockListRows.length > 0 ? (
             <View style={{ paddingHorizontal: 24 }}>
               <StockColumnLabels />
             </View>
           ) : null
         }
-        data={isLoading ? [] : filteredSummary}
+        data={isLoading ? [] : stockListRows}
         keyExtractor={(item) => item.resourceId}
         onScroll={onStockScroll}
         scrollEventThrottle={16}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage && !isSearchReloading) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.35}
         refreshControl={
           <RefreshControl
-            // User pull only — background stock poll runs every 3 minutes.
+            // User pull-to-refresh; no background stock polling.
             refreshing={pullRefreshing}
             onRefresh={onRefresh}
             tintColor="#1E3A5F"
@@ -831,7 +872,7 @@ export default function InventoryStockScreen() {
             buffering ||
             createScheduledSale.isPending
           }
-          rows={summary ?? []}
+          rows={checkoutStockRows}
           itemLabel={itemLabel}
           initialResourceId={issueInitialResourceId}
           submitMode={enterpriseImCheckout ? 'mailroom' : 'issue'}
@@ -847,7 +888,7 @@ export default function InventoryStockScreen() {
         <MultiIssueStockModal
           open={issueOpen}
           submitting={issueStock.isPending || buffering}
-          rows={summary ?? []}
+          rows={checkoutStockRows}
           initialResourceId={issueInitialResourceId}
           itemLabel={itemLabel}
           onClose={() => {
@@ -873,7 +914,7 @@ export default function InventoryStockScreen() {
               ...input,
               ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
             });
-            await refetch();
+            await refetchStockList();
             toast.success(
               `Adjusted ${result.resourceName} by ${result.delta > 0 ? '+' : ''}${result.delta} ${result.unit} ` +
                 `(${result.reason.replace(/_/g, ' ').toLowerCase()}) · on hand ${result.quantityOnHand}`,
@@ -900,7 +941,7 @@ export default function InventoryStockScreen() {
               lines,
               ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
             });
-            await refetch();
+            await refetchStockList();
             toast.success(
               result.applied > 0
                 ? `Opening stock applied to ${result.applied} item(s)` +

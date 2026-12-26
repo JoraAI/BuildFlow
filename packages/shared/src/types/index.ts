@@ -31,6 +31,8 @@ export interface ApiMeta {
   limit: number;
   total: number;
   totalPages: number;
+  /** Paginated stock summary (page 1): total on-hand units in scope. */
+  totalOnHandUnits?: number;
 }
 
 export interface ApiSuccess<T> {

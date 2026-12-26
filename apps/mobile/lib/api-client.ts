@@ -204,6 +204,7 @@ export interface ApiListMeta {
   limit: number;
   total: number;
   totalPages: number;
+  totalOnHandUnits?: number;
 }
 
 /**

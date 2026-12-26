@@ -1704,6 +1704,206 @@ export async function getStockBalancesLite(
   }));
 }
 
+const stockSummaryResourceSelect = {
+  id: true,
+  name: true,
+  unit: true,
+  rate: true,
+  mrp: true,
+  costPrice: true,
+  sku: true,
+  itemCode: true,
+  barcode: true,
+  reorderPoint: true,
+  avgCost: true,
+  gstRate: true,
+  trackingMode: true,
+} as const;
+
+function resourceSearchWhere(companyId: string, search?: string): Prisma.ResourceWhereInput {
+  const where: Prisma.ResourceWhereInput = {
+    companyId,
+    isDeleted: false,
+    type: 'MATERIAL',
+  };
+  const term = search?.trim();
+  if (!term) return where;
+  const or: Prisma.ResourceWhereInput[] = [
+    { name: { contains: term, mode: 'insensitive' } },
+    { genericName: { contains: term, mode: 'insensitive' } },
+    { sku: { contains: term, mode: 'insensitive' } },
+    { itemCode: { contains: term, mode: 'insensitive' } },
+    { barcode: { contains: term, mode: 'insensitive' } },
+  ];
+  if (term.length >= 5) {
+    or.push(
+      { category: { contains: term, mode: 'insensitive' } },
+      { brandOrSpec: { contains: term, mode: 'insensitive' } },
+    );
+  }
+  where.OR = or;
+  return where;
+}
+
+function finalizeStockSummaryRow(r: StockSummaryRow): StockSummaryRow {
+  return {
+    ...r,
+    received: round3(r.received),
+    issued: round3(r.issued),
+    balance: round3(r.balance),
+    unitCost: round4(r.unitCost),
+    inventoryValue: round2(r.unitCost * r.balance),
+    nextExpiryAt: r.nextExpiryAt ?? null,
+  };
+}
+
+/** Item master page + stock metrics for that page only (infinite scroll on Stock home). */
+export async function listStockSummaryPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  projectId: string,
+  opts: { locationId?: string; page: number; limit: number; search?: string },
+): Promise<{
+  rows: StockSummaryRow[];
+  total: number;
+  page: number;
+  limit: number;
+  totalOnHandUnits?: number;
+}> {
+  await assertProjectAccess(companyId, userId, role as never, projectId);
+
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(100, Math.max(1, opts.limit));
+
+  const locations = await prisma.stockLocation.findMany({
+    where: { companyId, projectId, ...(opts.locationId ? { id: opts.locationId } : {}) },
+    select: { id: true },
+  });
+  const locationIds = locations.map((l) => l.id);
+  if (locationIds.length === 0) {
+    return { rows: [], total: 0, page, limit };
+  }
+
+  const where = resourceSearchWhere(companyId, opts.search);
+  const [resources, total, onHandAgg] = await Promise.all([
+    prisma.resource.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      select: stockSummaryResourceSelect,
+    }),
+    prisma.resource.count({ where }),
+    page === 1
+      ? prisma.stockBalance.aggregate({
+          where: { locationId: { in: locationIds } },
+          _sum: { quantity: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (resources.length === 0) {
+    return {
+      rows: [],
+      total,
+      page,
+      limit,
+      ...(page === 1 && onHandAgg
+        ? { totalOnHandUnits: round3(Number(onHandAgg._sum.quantity) || 0) }
+        : {}),
+    };
+  }
+
+  const resourceIds = resources.map((r) => r.id);
+
+  const [movementAgg, balances, batches] = await Promise.all([
+    prisma.stockMovement.groupBy({
+      by: ['resourceId', 'type'],
+      where: { locationId: { in: locationIds }, resourceId: { in: resourceIds } },
+      _sum: { quantity: true },
+    }),
+    prisma.stockBalance.findMany({
+      where: { locationId: { in: locationIds }, resourceId: { in: resourceIds } },
+      select: { resourceId: true, quantity: true },
+    }),
+    prisma.stockBatchBalance.findMany({
+      where: {
+        locationId: { in: locationIds },
+        resourceId: { in: resourceIds },
+        quantity: { gt: 0 },
+      },
+      select: { resourceId: true, expiresAt: true },
+    }),
+  ]);
+
+  const balanceByResource = new Map<string, number>();
+  for (const b of balances) {
+    balanceByResource.set(
+      b.resourceId,
+      (balanceByResource.get(b.resourceId) ?? 0) + Number(b.quantity),
+    );
+  }
+
+  const receivedByResource = new Map<string, number>();
+  const issuedByResource = new Map<string, number>();
+  for (const m of movementAgg) {
+    const qty = Number(m._sum.quantity) || 0;
+    if (m.type === 'IN') receivedByResource.set(m.resourceId, (receivedByResource.get(m.resourceId) ?? 0) + qty);
+    else if (m.type === 'OUT') issuedByResource.set(m.resourceId, (issuedByResource.get(m.resourceId) ?? 0) + qty);
+  }
+
+  const batchMeta = new Map<string, { count: number; nextExpiryAt: Date | null }>();
+  for (const batch of batches) {
+    const cur = batchMeta.get(batch.resourceId) ?? { count: 0, nextExpiryAt: null };
+    cur.count += 1;
+    if (
+      batch.expiresAt &&
+      (!cur.nextExpiryAt || batch.expiresAt.getTime() < cur.nextExpiryAt.getTime())
+    ) {
+      cur.nextExpiryAt = batch.expiresAt;
+    }
+    batchMeta.set(batch.resourceId, cur);
+  }
+
+  const rows = resources.map((resource) => {
+    const balance = balanceByResource.get(resource.id) ?? 0;
+    const avgCost = Number(resource.avgCost) || 0;
+    const batch = batchMeta.get(resource.id);
+    return finalizeStockSummaryRow({
+      resourceId: resource.id,
+      name: resource.name,
+      unit: resource.unit,
+      catalogRate: Number(resource.rate) || 0,
+      mrp: resource.mrp == null ? null : Number(resource.mrp),
+      costPrice: resource.costPrice == null ? null : Number(resource.costPrice),
+      sku: resource.sku ?? null,
+      itemCode: resource.itemCode ?? null,
+      barcode: resource.barcode ?? null,
+      reorderPoint: Number(resource.reorderPoint) || 0,
+      received: receivedByResource.get(resource.id) ?? 0,
+      issued: issuedByResource.get(resource.id) ?? 0,
+      balance,
+      unitCost: avgCost,
+      inventoryValue: 0,
+      gstRate: Number(resource.gstRate) || 0,
+      trackingMode: resource.trackingMode,
+      nextExpiryAt: batch?.nextExpiryAt ?? null,
+      activeBatchCount: batch?.count ?? 0,
+    });
+  });
+
+  return {
+    rows,
+    total,
+    page,
+    limit,
+    ...(page === 1 && onHandAgg
+      ? { totalOnHandUnits: round3(Number(onHandAgg._sum.quantity) || 0) }
+      : {}),
+  };
+}
+
 export async function getStockSummary(
   companyId: string,
   userId: string,
@@ -1719,22 +1919,6 @@ export async function getStockSummary(
   });
   const locationIds = locations.map((l) => l.id);
   if (locationIds.length === 0) return [];
-
-  const stockSummaryResourceSelect = {
-    id: true,
-    name: true,
-    unit: true,
-    rate: true,
-    mrp: true,
-    costPrice: true,
-    sku: true,
-    itemCode: true,
-    barcode: true,
-    reorderPoint: true,
-    avgCost: true,
-    gstRate: true,
-    trackingMode: true,
-  } as const;
 
   const [movementAgg, balances, batches] = await Promise.all([
     prisma.stockMovement.groupBy({
@@ -1894,14 +2078,7 @@ export async function getStockSummary(
   return Array.from(map.values())
     .filter((r) => r.received > 0 || r.issued > 0 || r.balance > 0)
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((r) => ({
-      ...r,
-      received: round3(r.received),
-      issued: round3(r.issued),
-      balance: round3(r.balance),
-      unitCost: round4(r.unitCost),
-      inventoryValue: round2(r.unitCost * r.balance),
-    }));
+    .map(finalizeStockSummaryRow);
 }
 
 export interface StockMovementRow {

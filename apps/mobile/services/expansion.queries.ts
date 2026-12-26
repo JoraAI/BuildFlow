@@ -2,8 +2,14 @@
  * BuildFlow - React Query hooks for platform expansion features:
  * change orders, procurement, subcontract, portal, report schedules.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { apiFetch, apiFetchList, type ApiListMeta } from '@/lib/api-client';
 import { API_BASE_URL } from '@/constants';
 import {
   invalidateProcurementLists,
@@ -15,7 +21,7 @@ import type {
   CreateGrnInput,
 } from '@buildflow/shared';
 import type { Role } from '@buildflow/shared';
-import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
+import { inventoryStockQueryOptions } from '@/lib/inventory-live';
 
 /* ------------------------------------------------------------------ */
 /* Keys                                                                */
@@ -26,6 +32,10 @@ export const expansionKeys = {
   nextNumbers: (projectId: string) => ['procurement', 'next-numbers', projectId] as const,
   stock: (projectId: string) => ['procurement', 'stock', projectId] as const,
   stockSummary: (projectId: string) => ['procurement', 'stock', 'summary', projectId] as const,
+  stockSummaryInfinite: (
+    projectId: string,
+    params: { search?: string; limit?: number; locationId?: string },
+  ) => ['procurement', 'stock', 'summary', 'infinite', projectId, params] as const,
   stockBalancesLite: (projectId: string) => ['procurement', 'stock', 'balances', projectId] as const,
   stockMovements: (projectId: string, resourceId: string) =>
     ['procurement', 'stock', 'movements', projectId, resourceId] as const,
@@ -336,7 +346,7 @@ export function useStock(projectId: string) {
     queryKey: expansionKeys.stock(projectId),
     queryFn: () => apiFetch<StockLocation[]>(`/projects/${projectId}/procurement/stock`),
     enabled: !!projectId,
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryStockQueryOptions(),
   });
 }
 
@@ -347,15 +357,19 @@ export interface StockBalanceLiteRow {
   nextExpiryAt: string | null;
 }
 
-export function useStockBalancesLite(projectId: string, locationId?: string) {
+export function useStockBalancesLite(
+  projectId: string,
+  locationId?: string,
+  enabled = true,
+) {
   return useQuery({
     queryKey: [...expansionKeys.stockBalancesLite(projectId), locationId ?? 'all'],
     queryFn: () =>
       apiFetch<StockBalanceLiteRow[]>(
         `/projects/${projectId}/procurement/stock/balances${locationId ? `?locationId=${locationId}` : ''}`,
       ),
-    enabled: !!projectId,
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    enabled: !!projectId && enabled,
+    ...inventoryStockQueryOptions(),
   });
 }
 
@@ -367,7 +381,61 @@ export function useStockSummary(projectId: string, locationId?: string) {
         `/projects/${projectId}/procurement/stock/summary${locationId ? `?locationId=${locationId}` : ''}`,
       ),
     enabled: !!projectId,
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryStockQueryOptions(),
+  });
+}
+
+export const STOCK_SUMMARY_PAGE_SIZE = 50;
+
+export type StockSummaryPage = { data: StockSummaryRow[]; meta: ApiListMeta };
+
+/** Stock home list: one `stock/summary` request per 50 rows when the user scrolls. */
+export function useStockSummaryInfinite(
+  projectId: string,
+  opts?: {
+    locationId?: string;
+    search?: string;
+    limit?: number;
+    enabled?: boolean;
+  },
+) {
+  const pageSize = Math.min(opts?.limit ?? STOCK_SUMMARY_PAGE_SIZE, 100);
+  const search = opts?.search?.trim() ?? '';
+  const locationId = opts?.locationId;
+
+  return useInfiniteQuery<
+    StockSummaryPage,
+    Error,
+    InfiniteData<StockSummaryPage>,
+    ReturnType<typeof expansionKeys.stockSummaryInfinite>,
+    number
+  >({
+    queryKey: expansionKeys.stockSummaryInfinite(projectId, {
+      search,
+      limit: pageSize,
+      locationId: locationId ?? 'all',
+    }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: String(pageSize),
+      });
+      if (locationId) qs.set('locationId', locationId);
+      if (search) qs.set('search', search);
+      const { data, meta } = await apiFetchList<StockSummaryRow>(
+        `/projects/${projectId}/procurement/stock/summary?${qs}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      const { page, totalPages } = lastPage.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: opts?.enabled !== false && !!projectId,
   });
 }
 
@@ -379,7 +447,7 @@ export function useStockMovements(projectId: string, resourceId: string | undefi
         `/projects/${projectId}/procurement/stock/movements?resourceId=${resourceId}&locationId=${locationId ?? ''}&limit=50`,
       ),
     enabled: !!projectId && !!resourceId,
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryStockQueryOptions(),
   });
 }
 
@@ -540,7 +608,7 @@ export function useExpirySummary() {
   return useQuery({
     queryKey: expansionKeys.expirySummary,
     queryFn: () => apiFetch<ExpiryBucketSummary>('/inventory/stock/expiry-summary'),
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryStockQueryOptions(),
   });
 }
 
