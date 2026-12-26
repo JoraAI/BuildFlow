@@ -176,13 +176,17 @@ export function useCreateSalesOrder() {
       orderDate: string;
       expectedDelivery?: string;
       notes?: string;
+      linkPoInbox?: boolean;
       lines: Array<{ resourceId: string; quantity: number; unit: string; rate: number; gstRate?: number }>;
     }) =>
       apiFetch<SalesOrder>('/inventory/transactions/sales-orders', {
         method: 'POST',
         body: JSON.stringify(input),
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: transactionKeys.salesOrders }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: transactionKeys.salesOrders });
+      void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
+    },
   });
 }
 
@@ -212,6 +216,7 @@ export function useSalesOrderAction() {
     onSuccess: () => {
       invalidateTransactions(qc);
       void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
+      void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
       // Cancelling an order that held an advance changes the cash book.
       void qc.invalidateQueries({ queryKey: ['b2b', 'cash-book'] });
     },

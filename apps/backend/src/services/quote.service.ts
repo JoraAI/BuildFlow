@@ -6,11 +6,13 @@
  * `createSalesOrder` - the Issue → Invoice and SO → DC → Invoice paths are kept.
  */
 import { prisma } from '../lib/prisma';
+import { logger } from '../config/logger';
 import { ApiError } from '../utils/errors';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
 import { nextSequentialNumber } from '../lib/id-generator';
 import { createSalesOrder } from './sales-order.service';
+import { linkDraftSalesOrderToPoInbox } from './internal-po-mailroom.service';
 import type { CreateQuoteInput, QuoteStatusActionInput } from '@buildflow/shared';
 
 function round2(n: number) {
@@ -231,6 +233,19 @@ export async function createSalesOrderFromQuote(
   await prisma.quote.update({
     where: { id: quote.id },
     data: { salesOrderId: salesOrder.id },
+  });
+
+  await linkDraftSalesOrderToPoInbox(companyId, userId, role, {
+    channel: 'QUOTE',
+    salesOrderId: salesOrder.id,
+    quoteId: quote.id,
+    quoteNumber: quote.quoteNumber,
+  }).catch((err) => {
+    logger.warn('linkDraftSalesOrderToPoInbox failed on quote convert', {
+      error: String(err),
+      quoteId: quote.id,
+      salesOrderId: salesOrder.id,
+    });
   });
 
   return {

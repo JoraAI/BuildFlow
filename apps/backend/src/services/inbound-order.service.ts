@@ -38,6 +38,10 @@ import {
   SPARSE_TEXT_CHARS,
 } from './inbound-po-routing';
 import { createSalesOrder, updateSalesOrderStatus } from './sales-order.service';
+import {
+  ensureMailroomDraftInvoiceForSalesOrder,
+  isInternalPoInboxChannel,
+} from './internal-po-mailroom.service';
 import { resolveEffectiveRates } from './price-list.service';
 import { nextSequentialNumberTx } from '../lib/id-generator';
 import { isMaskedSecret } from './integration.service';
@@ -1253,6 +1257,9 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   if (!txResult.linkedAlreadyConfirmed) {
     await ensureSalesOrderDefaultShipBy(companyId, txResult.salesOrderId, txResult.receivedAt);
     await ensureMailroomLinesOnAccept(companyId, txResult.salesOrderId, txResult.receivedAt);
+  }
+  if (isInternalPoInboxChannel(txResult.accepted.channel)) {
+    await ensureMailroomDraftInvoiceForSalesOrder(companyId, txResult.salesOrderId);
   }
   await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
     customerId: extract.customerId,

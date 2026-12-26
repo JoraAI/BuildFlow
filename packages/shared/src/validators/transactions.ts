@@ -26,6 +26,8 @@ export const createSalesOrderSchema = z.object({
   locationId: z.string().uuid().optional(),
   notes: z.string().max(2000).optional(),
   lines: z.array(salesOrderLineSchema).min(1),
+  /** Enterprise IM: link DRAFT SO to PO inbox (QUOTE/MANUAL channel) until Sales confirm. */
+  linkPoInbox: z.boolean().optional(),
 });
 export type CreateSalesOrderInput = z.infer<typeof createSalesOrderSchema>;
 

@@ -40,7 +40,17 @@ When `isEnterpriseImSurface()`:
 
 Otherwise: unchanged `useIssueStock` flow.
 
+## Quotes and manual sales orders
+
+Enterprise IM also queues **accepted quotes** and **new sales orders** (with `linkPoInbox: true` from mobile) through PO inbox while the SO stays **DRAFT**:
+
+1. `InboundOrderMessage` channel **`QUOTE`** or **`MANUAL`**, status **`NEEDS_REVIEW`**, lines pre-mapped from the SO.
+2. **Confirm order** (Sales) or **accept** in PO inbox → **`ACCEPTED`** inbound, **CONFIRMED** SO, **OPEN** mailroom lanes, **draft invoice** (same `CHECKOUT_MAILROOM` invoice marker for dispatch billing), **no stock OUT**.
+
+Mailroom cards appear via accepted inbound rows (not the checkout notes merge).
+
 ## Tests
 
 - `checkout-mailroom.integration.test.ts` — confirm, board card, pack, direct dispatch, stock OUT once, invoice movement link.
+- `quote-manual-po-mailroom.integration.test.ts` — quote convert + manual SO inbox link, Sales confirm → board + draft invoice.
 - SaaS regression: `inventory-product.test.ts`, `kirana-batch-expiry.test.ts` (issue path unchanged).

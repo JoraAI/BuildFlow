@@ -3,7 +3,7 @@
  */
 import { z } from 'zod';
 
-export const inboundOrderChannelSchema = z.enum(['WHATSAPP', 'EMAIL', 'UPLOAD']);
+export const inboundOrderChannelSchema = z.enum(['WHATSAPP', 'EMAIL', 'UPLOAD', 'QUOTE', 'MANUAL']);
 export type InboundOrderChannel = z.infer<typeof inboundOrderChannelSchema>;
 
 export const inboundOrderStatusSchema = z.enum([

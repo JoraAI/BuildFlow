@@ -195,7 +195,7 @@ export default function InventoryQuotesScreen() {
         onPress: () =>
           void run(async () => {
             const r = await quoteToSO.mutateAsync(item.id);
-            toast.success('Sales order created from quote!');
+            toast.success('Sales order created — confirm in Sales or PO inbox');
             const soId =
               r.quote?.salesOrderId ??
               (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder

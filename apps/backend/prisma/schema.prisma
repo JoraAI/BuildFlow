@@ -313,6 +313,8 @@ enum InboundOrderChannel {
   WHATSAPP
   EMAIL
   UPLOAD
+  QUOTE
+  MANUAL
 }
 
 enum InboundOrderStatus {

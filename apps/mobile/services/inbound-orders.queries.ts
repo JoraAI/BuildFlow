@@ -36,7 +36,7 @@ function invalidateInboundAndSalesOrders(qc: ReturnType<typeof useQueryClient>) 
   void qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
 }
 
-export type InboundOrderChannel = 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
+export type InboundOrderChannel = 'WHATSAPP' | 'EMAIL' | 'UPLOAD' | 'QUOTE' | 'MANUAL';
 export type InboundOrderStatus =
   | 'RECEIVED'
   | 'EXTRACTING'
@@ -264,7 +264,7 @@ export type MailroomBoardFilters = {
   shipByFrom?: string;
   shipByTo?: string;
   customers?: string[];
-  channel?: 'EMAIL' | 'WHATSAPP' | 'ALL';
+  channel?: 'EMAIL' | 'WHATSAPP' | 'QUOTE' | 'MANUAL' | 'ALL';
   reasonCategory?: string;
   delayedOnly?: boolean;
   partialAgingOnly?: boolean;

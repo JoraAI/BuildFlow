@@ -139,6 +139,7 @@ export function useQuoteToSalesOrder() {
       void qc.invalidateQueries({ queryKey: ['inventory', 'quotes'] });
       // Phase 9.2: keep the Sales Orders tab in sync (transactionKeys.salesOrders).
       void qc.invalidateQueries({ queryKey: ['transactions', 'sales-orders'] });
+      void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
     },
   });
 }

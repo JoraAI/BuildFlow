@@ -19,6 +19,9 @@ Catalog check (PO inbox)
         ↓
 Confirm → Sales Order CONFIRMED
    or Discard → REJECTED
+
+Quote / manual (Enterprise IM): DRAFT SO + inbox `NEEDS_REVIEW` (catalog already mapped).
+Confirm in **Sales** or **accept** in inbox → CONFIRMED + mailroom OPEN + draft invoice (no stock OUT until dispatch).
 ```
 
 | Channel | Mechanism |
@@ -26,6 +29,8 @@ Confirm → Sales Order CONFIRMED
 | **Upload** | **More → PO inbox** → **Upload file** (PDF, image, Excel, CSV, text) |
 | **Gmail / email** | IMAP poll every ~60s |
 | **WhatsApp** | Linked-device bridge (Baileys) on a **normal** WhatsApp account — **not** Twilio / Meta Cloud API |
+| **Quote** | Accepted quote → **Create sales order** → inbox row channel `QUOTE` (lines pre-mapped) |
+| **Manual order** | Sales → **New sales order** (Enterprise IM) → inbox row channel `MANUAL` |
 
 UI entry points:
 

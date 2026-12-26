@@ -28,6 +28,12 @@ import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.servic
 import { applyDispatchStockOut, markSalesOrdersDeliveredIfComplete } from './dispatch-stock.helper';
 import { attachDispatchedChallanToTrip } from './delivery-run.service';
 import { syncSalesOrderStatusAfterInvoicing } from './sales-order-invoice.sync';
+import { acceptInboundOrder } from './inbound-order.service';
+import {
+  ensureMailroomDraftInvoiceForSalesOrder,
+  isInternalPoInboxChannel,
+  linkDraftSalesOrderToPoInbox,
+} from './internal-po-mailroom.service';
 import type {
   CreateSalesOrderInput,
   CreateScheduledSaleInput,
@@ -109,7 +115,7 @@ export async function createSalesOrder(
   companyId: string,
   userId: string,
   role: string,
-  input: CreateSalesOrderInput,
+  input: CreateSalesOrderInput & { linkPoInbox?: boolean },
   opts?: {
     source?: 'MANUAL' | 'B2B_APP' | 'WHATSAPP' | 'EMAIL' | 'UPLOAD';
     buyerUserId?: string;
@@ -169,8 +175,9 @@ export async function createSalesOrder(
     };
   });
   const total = round2(subtotal + gstAmount);
+  const { linkPoInbox: _linkPoInbox, ...orderInput } = input;
 
-  return prisma.salesOrder.create({
+  const so = await prisma.salesOrder.create({
     data: {
       companyId,
       projectId,
@@ -180,9 +187,9 @@ export async function createSalesOrder(
       status: opts?.initialStatus ?? 'DRAFT',
       source: opts?.source ?? 'MANUAL',
       buyerUserId: opts?.buyerUserId ?? null,
-      orderDate: input.orderDate,
-      expectedDelivery: input.expectedDelivery ?? null,
-      notes: input.notes?.trim() || null,
+      orderDate: orderInput.orderDate,
+      expectedDelivery: orderInput.expectedDelivery ?? null,
+      notes: orderInput.notes?.trim() || null,
       subtotal,
       gstAmount,
       total,
@@ -191,6 +198,17 @@ export async function createSalesOrder(
     },
     include: withLinesInclude(),
   });
+
+  if (input.linkPoInbox) {
+    await linkDraftSalesOrderToPoInbox(companyId, userId, role, {
+      channel: 'MANUAL',
+      salesOrderId: so.id,
+    }).catch((err) => {
+      logger.warn('linkDraftSalesOrderToPoInbox failed', { error: String(err), salesOrderId: so.id });
+    });
+  }
+
+  return so;
 }
 
 /** Sales dashboard aggregates for manufacturer (all sources + B2B split). */
@@ -241,6 +259,30 @@ export async function updateSalesOrderStatus(
   const so = await getSalesOrder(companyId, userId, role, id);
   if (action === 'confirm') {
     if (so.status !== 'DRAFT') throw ApiError.badRequest('Only draft sales orders can be confirmed');
+
+    const linkedInbound = await prisma.inboundOrderMessage.findFirst({
+      where: {
+        companyId,
+        salesOrderId: id,
+        channel: { in: ['QUOTE', 'MANUAL'] },
+        status: { notIn: ['REJECTED'] },
+      },
+      select: { id: true, channel: true, status: true },
+    });
+
+    if (linkedInbound && isInternalPoInboxChannel(linkedInbound.channel)) {
+      if (linkedInbound.status !== 'ACCEPTED') {
+        await acceptInboundOrder(companyId, userId, role, linkedInbound.id);
+      } else {
+        await prisma.salesOrder.updateMany({
+          where: { id, companyId, status: 'DRAFT' },
+          data: { status: 'CONFIRMED' },
+        });
+      }
+      await ensureMailroomDraftInvoiceForSalesOrder(companyId, id);
+      return getSalesOrder(companyId, userId, role, id);
+    }
+
     return prisma.salesOrder.update({ where: { id }, data: { status: 'CONFIRMED' }, include: withLinesInclude() });
   }
   if (so.status === 'INVOICED' || so.status === 'CANCELLED') {

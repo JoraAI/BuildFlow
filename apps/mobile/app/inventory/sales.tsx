@@ -238,9 +238,11 @@ export default function InventorySalesScreen() {
   const orders = useSalesOrders();
   const inboundOrders = useInboundOrders();
   const inboundBySalesOrderId = useMemo(() => {
-    const map = new Map<string, { id: string; status: string }>();
+    const map = new Map<string, { id: string; status: string; channel: string }>();
     for (const row of inboundOrders.data ?? []) {
-      if (row.salesOrderId) map.set(row.salesOrderId, { id: row.id, status: row.status });
+      if (row.salesOrderId) {
+        map.set(row.salesOrderId, { id: row.id, status: row.status, channel: row.channel });
+      }
     }
     return map;
   }, [inboundOrders.data]);
@@ -360,11 +362,19 @@ export default function InventorySalesScreen() {
   const customerPoUi = (item: SalesOrder) => {
     const poLabel = salesOrderSourceLabel(item.source);
     const inbox = inboundBySalesOrderId.get(item.id);
-    const needsInbox =
+    const internalPoInbox =
+      inbox?.channel === 'QUOTE' || inbox?.channel === 'MANUAL';
+    const needsCatalogInbox =
       item.status === 'DRAFT' &&
       Boolean(inbox) &&
+      !internalPoInbox &&
       (inbox!.status === 'NEEDS_REVIEW' || inbox!.status === 'FAILED');
-    return { poLabel, needsInbox, inboxId: inbox?.id };
+    const needsInbox = needsCatalogInbox;
+    const readyPoConfirm =
+      item.status === 'DRAFT' &&
+      internalPoInbox &&
+      (inbox!.status === 'NEEDS_REVIEW' || inbox!.status === 'RECEIVED');
+    return { poLabel, needsInbox, needsCatalogInbox, readyPoConfirm, inboxId: inbox?.id };
   };
 
   const deleteDraftSalesOrder = async (item: SalesOrder) => {
@@ -385,7 +395,7 @@ export default function InventorySalesScreen() {
   };
 
   const salesOrderMenuItems = (item: SalesOrder): OverflowMenuItem[] => {
-    const { needsInbox, inboxId } = customerPoUi(item);
+    const { needsInbox, readyPoConfirm, inboxId } = customerPoUi(item);
     const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
     const partialInvoiced = orderIsPartiallyInvoiced(item);
     const canShip =
@@ -402,15 +412,29 @@ export default function InventorySalesScreen() {
         onPress: () => router.push(`/inventory/inbound-orders?review=${inboxId}` as never),
       });
     }
-    if (item.status === 'DRAFT' && !needsInbox) {
+    if (readyPoConfirm && inboxId) {
+      items.push({
+        key: 'inbox-view',
+        label: 'View in PO inbox',
+        icon: 'mail-open-outline',
+        onPress: () => router.push(`/inventory/inbound-orders?review=${inboxId}` as never),
+      });
+    }
+    if (item.status === 'DRAFT' && (!needsInbox || readyPoConfirm)) {
       items.push({
         key: 'confirm',
-        label: 'Confirm order',
+        label: enterpriseIm ? 'Confirm for dispatch' : 'Confirm order',
         icon: 'checkmark-circle-outline',
+        tone: enterpriseIm && readyPoConfirm ? 'accent' : undefined,
         onPress: () =>
           void run(async () => {
             await soAction.mutateAsync({ id: item.id, action: 'confirm' });
-            toast.success('Order confirmed');
+            if (enterpriseIm && readyPoConfirm) {
+              toast.success('Order queued for dispatch');
+              router.push('/inventory/mailroom?stage=to_be_dispatched' as never);
+            } else {
+              toast.success('Order confirmed');
+            }
           }),
       });
     }
@@ -642,7 +666,7 @@ export default function InventorySalesScreen() {
   };
 
   const renderOrder = ({ item }: { item: SalesOrder }) => {
-    const { poLabel, needsInbox } = customerPoUi(item);
+    const { poLabel, needsInbox, needsCatalogInbox, readyPoConfirm } = customerPoUi(item);
     const partialShipped = orderIsPartiallyShipped(item);
     const partialInvoiced = orderIsPartiallyInvoiced(item);
     const expanded = expandedId === item.id;
@@ -692,8 +716,11 @@ export default function InventorySalesScreen() {
               {poLabel ? <Badge color="neutral" label={poLabel} /> : null}
             </View>
             <Text className="text-[11px] text-muted mt-0.5">Total ₹{Number(item.total).toFixed(2)}</Text>
-            {needsInbox ? (
+            {needsCatalogInbox ? (
               <Text className="text-[11px] text-warning mt-0.5">Map items in PO inbox before confirming</Text>
+            ) : null}
+            {readyPoConfirm ? (
+              <Text className="text-[11px] text-muted mt-0.5">In PO inbox — confirm to dispatch</Text>
             ) : null}
           </View>
         </View>
@@ -1402,8 +1429,13 @@ export default function InventorySalesScreen() {
           onClose={() => setSoOpen(false)}
           onSubmit={async (input) => {
             await run(async () => {
-              await createSO.mutateAsync(input);
-              toast.success('Sales order created');
+              await createSO.mutateAsync({
+                ...input,
+                ...(enterpriseIm ? { linkPoInbox: true } : {}),
+              });
+              toast.success(
+                enterpriseIm ? 'Sales order created — confirm in Sales or PO inbox' : 'Sales order created',
+              );
               setSoOpen(false);
             });
           }}

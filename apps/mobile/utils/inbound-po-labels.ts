@@ -15,6 +15,10 @@ export function inboundChannelLabel(channel: InboundOrderChannel | string): stri
       return 'Email';
     case 'UPLOAD':
       return 'Upload';
+    case 'QUOTE':
+      return 'Quote';
+    case 'MANUAL':
+      return 'Manual order';
     case 'CHECKOUT':
       return 'Counter sale';
     default:
