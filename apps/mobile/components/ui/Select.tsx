@@ -62,6 +62,14 @@ interface SelectProps {
   compact?: boolean;
   /** Helper text under the trigger. */
   helper?: string;
+  /** When true, options are already filtered server-side (do not filter locally). */
+  serverSideSearch?: boolean;
+  /** Fired when the sheet opens or closes. */
+  onOpenChange?: (open: boolean) => void;
+  /** Fired when the user edits the search field (for server-backed lists). */
+  onSearchChange?: (query: string) => void;
+  /** Show a spinner in the list while options load. */
+  loading?: boolean;
 }
 
 const TONE_BG: Record<NonNullable<SelectOption['tone']>, string> = {
@@ -85,15 +93,28 @@ export function Select({
   disabled = false,
   compact = false,
   helper,
+  serverSideSearch = false,
+  onOpenChange,
+  onSearchChange,
+  loading = false,
 }: SelectProps) {
   const { isTablet } = useViewport();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
 
+  const setOpenState = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+
   // Reset search each time the sheet opens.
   useEffect(() => {
     if (open) setSearch('');
   }, [open]);
+
+  useEffect(() => {
+    if (open && onSearchChange) onSearchChange(search);
+  }, [open, search, onSearchChange]);
 
   const selected = useMemo(
     () => options.find((o) => o.value === value),
@@ -103,15 +124,16 @@ export function Select({
   // Filter + group
   const grouped = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const filtered = q
-      ? options.filter(
-          (o) =>
-            o.title.toLowerCase().includes(q) ||
-            (o.subtitle?.toLowerCase().includes(q) ?? false) ||
-            (o.meta?.toLowerCase().includes(q) ?? false) ||
-            (o.groupKey?.toLowerCase().includes(q) ?? false),
-        )
-      : options;
+    const filtered =
+      serverSideSearch || !q
+        ? options
+        : options.filter(
+            (o) =>
+              o.title.toLowerCase().includes(q) ||
+              (o.subtitle?.toLowerCase().includes(q) ?? false) ||
+              (o.meta?.toLowerCase().includes(q) ?? false) ||
+              (o.groupKey?.toLowerCase().includes(q) ?? false),
+          );
 
     const hasGroups = filtered.some((o) => !!o.groupKey);
     if (!hasGroups) return [{ group: '', items: filtered }];
@@ -122,11 +144,11 @@ export function Select({
       map.get(g)!.push(o);
     }
     return Array.from(map.entries()).map(([group, items]) => ({ group, items }));
-  }, [options, search]);
+  }, [options, search, serverSideSearch]);
 
   const handleSelect = (v: string | undefined) => {
     onChange(v);
-    setOpen(false);
+    setOpenState(false);
   };
 
   return (
@@ -136,7 +158,7 @@ export function Select({
       ) : null}
 
       <Pressable
-        onPress={() => !disabled && setOpen(true)}
+        onPress={() => !disabled && setOpenState(true)}
         disabled={disabled}
         className={`flex-row items-center justify-between rounded-lg border bg-card ${
           disabled ? 'opacity-50 border-border' : 'border-border active:opacity-90'
@@ -172,9 +194,9 @@ export function Select({
         visible={open}
         transparent
         animationType={isTablet ? 'fade' : 'slide'}
-        onRequestClose={() => setOpen(false)}
+        onRequestClose={() => setOpenState(false)}
       >
-        <Pressable className="flex-1 bg-black/40" onPress={() => setOpen(false)}>
+        <Pressable className="flex-1 bg-black/40" onPress={() => setOpenState(false)}>
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             className="flex-1 justify-end md:justify-center"
@@ -191,7 +213,7 @@ export function Select({
                 <View className="flex-row items-center justify-between mb-2">
                   <Text className="text-base font-semibold text-text">{title}</Text>
                   <Pressable
-                    onPress={() => setOpen(false)}
+                    onPress={() => setOpenState(false)}
                     hitSlop={8}
                     className="w-7 h-7 items-center justify-center rounded-full active:bg-border"
                   >
@@ -211,7 +233,12 @@ export function Select({
                 keyboardShouldPersistTaps="handled"
                 contentContainerClassName="p-2"
               >
-                {options.length === 0 ? (
+                {loading ? (
+                  <View className="py-8 items-center">
+                    <ActivityIndicator />
+                    <Text className="text-sm text-muted mt-2">Loading…</Text>
+                  </View>
+                ) : options.length === 0 ? (
                   <Text className="text-sm text-muted text-center py-6">
                     No options available.
                   </Text>

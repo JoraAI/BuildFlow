@@ -1,11 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, TextInput, Platform, KeyboardAvoidingView } from 'react-native';
 import { Button, Input, Select, Badge, FormRow, DateField } from '@/components/ui';
 import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useCustomers, type PartyRow } from '@/services/party.queries';
-import { useResources } from '@/services/estimate.queries';
+import { useResources, type Resource } from '@/services/estimate.queries';
+import {
+  ResourcePickerSelect,
+  useResourcePickCache,
+} from '@/components/inventory/ResourcePickerSelect';
 import {
   useInvoices,
   useInvoice,
@@ -253,6 +257,10 @@ export function LineEditor({
   warehouseName,
   buyerRole,
   priceHint,
+  layoutMode = 'auto',
+  rateLabel = 'Selling ₹',
+  pickCache: externalPickCache,
+  onResourcePicked: externalRemember,
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;
@@ -264,40 +272,60 @@ export function LineEditor({
   warehouseName?: string;
   buyerRole?: BuyerRole;
   priceHint?: string;
+  /** Use stacked cards inside narrow modals; table on wide desktop when auto. */
+  layoutMode?: 'auto' | 'stacked' | 'table';
+  rateLabel?: string;
+  pickCache?: Map<string, Resource>;
+  onResourcePicked?: (resource: Resource) => void;
 }) {
   const { isPhone } = useViewport();
-  const tableMode = !isPhone;
-  const { data } = useResources();
+  const tableMode =
+    layoutMode === 'stacked' ? false : layoutMode === 'table' ? true : !isPhone;
+  const internalPick = useResourcePickCache();
+  const pickCache = externalPickCache ?? internalPick.cache;
+  const remember = useCallback(
+    (resource: Resource) => {
+      if (!externalPickCache) internalPick.remember(resource);
+      externalRemember?.(resource);
+    },
+    [externalPickCache, externalRemember, internalPick],
+  );
   const { data: company } = useCompany();
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
-  const resources: CatalogResource[] = Array.isArray(data) ? data : (data?.data ?? []);
   const balances = useProjectStockBalances(locationId);
-  // Returns pass qtyCapByResourceId — show document qty only, not warehouse on-hand.
   const returnMode = qtyCapByResourceId != null;
-  // undefined = full catalog; [] = intentionally empty (e.g. invoice has no linked SKUs).
-  const filteredResources =
-    allowedResourceIds === undefined
-      ? resources
-      : resources.filter((r) => allowedResourceIds.includes(r.id));
-  const options = filteredResources.map((r) => {
-    const bal = balances.get(r.id) ?? 0;
+  const resources: CatalogResource[] = useMemo(() => {
+    const list: CatalogResource[] = [];
+    for (const l of lines) {
+      if (!l.resourceId) continue;
+      const r = pickCache.get(l.resourceId);
+      if (r) list.push(r);
+    }
+    return list;
+  }, [lines, pickCache]);
+  const subtitleFor = (r: Resource) => {
+    if (returnMode) {
+      const cap = qtyCapByResourceId?.[r.id];
+      return `On doc ${cap ?? 0} ${r.unit || ''}`.trim();
+    }
+    const bal = balances.get(r.id);
+    return bal != null ? `On hand ${bal} ${r.unit || ''}`.trim() : r.sku ?? undefined;
+  };
+  const metaFor = (r: Resource) => {
     const shown = resolveLineRate(r.id, resources, rateOverrides, buyerRole);
-    const cap = qtyCapByResourceId?.[r.id];
-    const subtitle = returnMode
-      ? `On doc ${cap ?? 0} ${r.unit || ''}`.trim()
-      : `On hand ${bal} ${r.unit || ''}`.trim();
-    return {
-      title: r.name,
-      value: r.id,
-      subtitle,
-      meta: shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined,
-    };
-  });
+    return shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined;
+  };
   const patch = (key: string, field: keyof DraftLine, value: string) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
 
-  const applyItem = (lineKey: string, resourceId: string, unitName?: string) => {
-    const r = resources.find((x) => x.id === resourceId);
+  const applyItem = (
+    lineKey: string,
+    resourceId: string,
+    unitName?: string,
+    picked?: Resource,
+  ) => {
+    if (picked) remember(picked);
+    const r = picked ?? pickCache.get(resourceId);
     const unit = unitName || r?.unit || 'nos';
     const nextRate = resolveLineRate(resourceId, resources, rateOverrides, buyerRole, unit);
     setLines((prev) =>
@@ -403,12 +431,12 @@ export function LineEditor({
               {returnMode ? 'On doc' : 'Stock'}
             </Text>
             <Text className="w-[84px] text-[11px] font-bold text-muted uppercase">Qty</Text>
-            <Text className="w-[100px] text-[11px] font-bold text-muted uppercase">Selling ₹</Text>
+            <Text className="w-[100px] text-[11px] font-bold text-muted uppercase">{rateLabel}</Text>
             <Text className="w-[72px] text-[11px] font-bold text-muted uppercase">GST %</Text>
             <View className="w-8" />
           </View>
           {lines.map((l, idx) => {
-            const r = resources.find((x) => x.id === l.resourceId);
+            const r = l.resourceId ? pickCache.get(l.resourceId) : undefined;
             const unitOpts = resourceUnitOptions(r, multiUnitOn);
             const showUnitPicker = multiUnitOn && !returnMode && unitOpts.length > 1;
             const factor =
@@ -430,14 +458,16 @@ export function LineEditor({
             return (
               <View key={l.key} className="border-b border-border/60 last:border-b-0">
                 <View className="flex-row items-start px-3 py-2 gap-2">
-                  <View className="flex-[2.2] min-w-0">
-                    <Select
+                  <View className="flex-[2.2] min-w-[120px]">
+                    <ResourcePickerSelect
                       compact
                       value={l.resourceId || undefined}
-                      options={options}
+                      allowedResourceIds={allowedResourceIds}
+                      subtitleFor={subtitleFor}
+                      metaFor={metaFor}
+                      onResourcePicked={(picked) => remember(picked)}
                       onChange={(v) => v && applyItem(l.key, v)}
                       placeholder={`Item ${idx + 1}`}
-                      searchPlaceholder="Search items"
                     />
                   </View>
                   {multiUnitOn && !returnMode ? (
@@ -477,7 +507,7 @@ export function LineEditor({
                       compact
                       fullWidth
                       label=""
-                      accessibilityLabel="Selling rate"
+                      accessibilityLabel={rateLabel}
                       value={l.rate}
                       onChangeText={(v) => patch(l.key, 'rate', v)}
                       keyboardType="numeric"
@@ -521,7 +551,7 @@ export function LineEditor({
       ) : (
         <View className="gap-2">
           {lines.map((l, idx) => {
-            const r = resources.find((x) => x.id === l.resourceId);
+            const r = l.resourceId ? pickCache.get(l.resourceId) : undefined;
             const unitOpts = resourceUnitOptions(r, multiUnitOn);
             const showUnitPicker = multiUnitOn && !returnMode && unitOpts.length > 1;
             const factor =
@@ -537,13 +567,14 @@ export function LineEditor({
               stockNeed > shownStock + 1e-9;
             return (
               <View key={l.key} className="bg-surface rounded-xl border border-border p-3">
-                <Select
-                  label={`Item ${idx + 1}`}
+                <ResourcePickerSelect
                   value={l.resourceId || undefined}
-                  options={options}
+                  allowedResourceIds={allowedResourceIds}
+                  subtitleFor={subtitleFor}
+                  metaFor={metaFor}
+                  onResourcePicked={(picked) => remember(picked)}
                   onChange={(v) => v && applyItem(l.key, v)}
-                  placeholder="Select item"
-                  searchPlaceholder="Search items"
+                  placeholder={`Item ${idx + 1}`}
                 />
                 {showUnitPicker ? (
                   <View className="mt-2">
@@ -561,7 +592,7 @@ export function LineEditor({
                     <Input label="Qty" value={l.quantity} onChangeText={(v) => patch(l.key, 'quantity', v)} keyboardType="numeric" />
                   </View>
                   <View className="flex-1">
-                    <Input label="Selling ₹" value={l.rate} onChangeText={(v) => patch(l.key, 'rate', v)} keyboardType="numeric" />
+                    <Input label={rateLabel} value={l.rate} onChangeText={(v) => patch(l.key, 'rate', v)} keyboardType="numeric" />
                   </View>
                   <View className="w-[80px]">
                     <Input label="GST %" value={l.gstRate} onChangeText={(v) => patch(l.key, 'gstRate', v)} keyboardType="numeric" />
