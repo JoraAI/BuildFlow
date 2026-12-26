@@ -4,14 +4,15 @@ import { MarketingSection } from '@/components/marketing/MarketingSection';
 import { PricingPreview } from '@/components/marketing/PricingPreview';
 import { TrustStrip } from '@/components/marketing/PricingComparisonTable';
 import { FullBleedCta } from '@/components/marketing/FullBleedCta';
-import { pricingPageSubtitle } from '@/utils/marketing-variant';
+import { pricingPageSubtitle, showsPublicPricingSection } from '@/utils/marketing-variant';
 
 export default function PricingPage() {
+  const showPricing = showsPublicPricingSection();
   return (
     <MarketingPageShell>
       <MarketingSection title="Talk to our team" subtitle={pricingPageSubtitle()}>
-        <PricingPreview />
-        <TrustStrip />
+        {showPricing ? <PricingPreview /> : null}
+        {showPricing ? <TrustStrip /> : null}
       </MarketingSection>
       <FullBleedCta />
     </MarketingPageShell>
