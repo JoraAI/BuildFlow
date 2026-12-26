@@ -260,7 +260,7 @@ export async function updateSalesOrderStatus(
   if (action === 'confirm') {
     if (so.status !== 'DRAFT') throw ApiError.badRequest('Only draft sales orders can be confirmed');
 
-    const linkedInbound = await prisma.inboundOrderMessage.findFirst({
+    let linkedInbound = await prisma.inboundOrderMessage.findFirst({
       where: {
         companyId,
         salesOrderId: id,
@@ -269,6 +269,32 @@ export async function updateSalesOrderStatus(
       },
       select: { id: true, channel: true, status: true },
     });
+
+    if (!linkedInbound) {
+      const quote = await prisma.quote.findFirst({
+        where: { companyId, salesOrderId: id },
+        select: { id: true, quoteNumber: true },
+      });
+      if (quote) {
+        await linkDraftSalesOrderToPoInbox(companyId, userId, role, {
+          channel: 'QUOTE',
+          salesOrderId: id,
+          quoteId: quote.id,
+          quoteNumber: quote.quoteNumber,
+        }).catch((err) => {
+          logger.warn('linkDraftSalesOrderToPoInbox on confirm failed', { error: String(err), salesOrderId: id });
+        });
+        linkedInbound = await prisma.inboundOrderMessage.findFirst({
+          where: {
+            companyId,
+            salesOrderId: id,
+            channel: { in: ['QUOTE', 'MANUAL'] },
+            status: { notIn: ['REJECTED'] },
+          },
+          select: { id: true, channel: true, status: true },
+        });
+      }
+    }
 
     if (linkedInbound && isInternalPoInboxChannel(linkedInbound.channel)) {
       if (linkedInbound.status !== 'ACCEPTED') {

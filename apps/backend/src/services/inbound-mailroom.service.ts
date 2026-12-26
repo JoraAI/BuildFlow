@@ -861,6 +861,8 @@ export async function getMailroomBoard(
   query?: MailroomBoardQueryInput,
 ) {
   const projectId = await resolveProject(companyId, userId, role);
+  const { repairInternalPoMailroomQueue } = await import('./internal-po-mailroom.service');
+  await repairInternalPoMailroomQueue(companyId, projectId).catch(() => undefined);
   const today = todayDateOnly();
   const defaultDays = await defaultShipByDays(companyId);
 

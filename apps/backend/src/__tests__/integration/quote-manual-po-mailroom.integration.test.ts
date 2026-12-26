@@ -123,6 +123,37 @@ describe('Quote and manual SO PO mailroom (integration)', () => {
     expect(openCard).toBeTruthy();
   });
 
+  it('repairs CONFIRMED quote SO missing accepted inbound when mailroom board loads', async () => {
+    const quote = await authPost(token, '/api/inventory/quotes', {
+      customerName: 'Repair customer',
+      quoteDate: today,
+      lines: [{ resourceId, quantity: 1, unit: 'NOS', rate: 90 }],
+    });
+    expect(quote.status).toBe(201);
+    const quoteId = quote.body.data.id as string;
+    await authPost(token, `/api/inventory/quotes/${quoteId}/action`, { action: 'send' });
+    await authPost(token, `/api/inventory/quotes/${quoteId}/action`, { action: 'accept' });
+    const convert = await authPost(token, `/api/inventory/quotes/${quoteId}/sales-order`);
+    const salesOrderId = convert.body.data.salesOrder.id as string;
+    await prisma.inboundOrderMessage.deleteMany({ where: { companyId, salesOrderId } });
+    await prisma.salesOrder.update({
+      where: { id: salesOrderId },
+      data: { status: 'CONFIRMED' },
+    });
+
+    const board = await authGet(token, `${INBOUND}/mailroom-board?singlePage=true`);
+    expect(board.status).toBe(200);
+    const openCard = (board.body.data.openPos as Array<{ salesOrderId: string }>).find(
+      (c) => c.salesOrderId === salesOrderId,
+    );
+    expect(openCard).toBeTruthy();
+
+    const inbound = await prisma.inboundOrderMessage.findFirst({
+      where: { companyId, salesOrderId, channel: 'QUOTE' },
+    });
+    expect(inbound?.status).toBe('ACCEPTED');
+  });
+
   it('manual SO with linkPoInbox follows same confirm path', async () => {
     const create = await authPost(token, `${TX}/sales-orders`, {
       customerName: 'Manual PO customer',

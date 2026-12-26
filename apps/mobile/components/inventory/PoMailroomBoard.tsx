@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type { DropResult } from '@hello-pangea/dnd';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Button, LoadingSkeleton, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import {
@@ -154,6 +154,8 @@ function DashboardSummary({ summary }: { summary: MailroomBoard['summary'] | und
   );
 }
 
+const MAILROOM_STAGE_PARAMS = ['po', 'to_be_dispatched', 'packing', 'partial_dispatched', 'dispatched'] as const;
+
 export function PoMailroomBoard() {
   const router = useRouter();
   const safeAreaInsets = useSafeAreaInsets();
@@ -164,11 +166,13 @@ export function PoMailroomBoard() {
   const showMobileWorkflowUi = mailroomCompactStages;
   const phoneSectionWidth = Math.max(280, viewportWidth - 32);
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
+  const { stage: stageParam } = useLocalSearchParams<{ stage?: string }>();
   const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
     ...DEFAULT_MAILROOM_BOARD_FILTERS,
     // Compact/mobile mailroom starts on the PO inbox; the Stage dropdown controls the visible lane.
     stage: mailroomCompactStages ? 'po' : 'all',
   }));
+
   const {
     apiSearchQuery,
     isSearchBelowMin,
@@ -272,6 +276,16 @@ export function PoMailroomBoard() {
   }, [boardLayout.orderedColumnIds]);
 
   const [mobileStage, setMobileStage] = useState<MailroomColumnId>('po');
+
+  useEffect(() => {
+    const raw = typeof stageParam === 'string' ? stageParam : null;
+    if (!raw) return;
+    if (!(MAILROOM_STAGE_PARAMS as readonly string[]).includes(raw)) return;
+    const stage = raw as MailroomColumnId;
+    setBoardFilters((prev) => (prev.stage === stage ? prev : { ...prev, stage }));
+    setMobileStage(stage);
+  }, [stageParam]);
+
   useEffect(() => {
     if (boardFilters.stage !== 'all') {
       setMobileStage(boardFilters.stage);
@@ -1209,7 +1223,7 @@ export function PoMailroomBoard() {
           ) : null}
           {rows.length === 0 ? (
             <Text className="text-[11px] text-muted text-center py-4 px-2">
-              New customer POs appear here from WhatsApp, email, and uploads
+              New customer POs appear here from WhatsApp, email, uploads, quotes, and manual sales orders
             </Text>
           ) : (
             rows.map((row: MailroomIncomingRow) => (

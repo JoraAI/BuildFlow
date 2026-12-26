@@ -10,6 +10,10 @@ import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
+import {
+  ensureMailroomLinesOnAccept,
+  ensureSalesOrderDefaultShipBy,
+} from './inbound-mailroom.service';
 import { createDraftInvoiceForCheckoutMailroom } from './invoice.service';
 
 export const INTERNAL_PO_INBOX_CHANNELS: InboundOrderChannel[] = ['QUOTE', 'MANUAL'];
@@ -172,4 +176,138 @@ export async function ensureMailroomDraftInvoiceForSalesOrder(
       })),
     });
   });
+}
+
+type SoWithLines = Prisma.SalesOrderGetPayload<{
+  include: { lines: true; quote: { select: { id: true; quoteNumber: true } } };
+}>;
+
+async function upsertInternalInboundForSalesOrder(
+  companyId: string,
+  channel: 'QUOTE' | 'MANUAL',
+  so: SoWithLines,
+  opts: { quoteId?: string; quoteNumber?: string; targetStatus: 'NEEDS_REVIEW' | 'ACCEPTED' },
+) {
+  const externalId = opts.quoteId ? `quote:${opts.quoteId}` : `sales-order:${so.id}`;
+  const extract = buildExtractFromSalesOrder(so);
+  const subject =
+    opts.quoteNumber != null
+      ? `Quote ${opts.quoteNumber}`
+      : `Sales order ${so.soNumber}`;
+
+  const existing = await prisma.inboundOrderMessage.findFirst({
+    where: {
+      companyId,
+      OR: [{ salesOrderId: so.id }, { channel, externalId }],
+    },
+  });
+
+  if (existing) {
+    if (existing.status !== opts.targetStatus && opts.targetStatus === 'ACCEPTED') {
+      return prisma.inboundOrderMessage.update({
+        where: { id: existing.id },
+        data: {
+          status: 'ACCEPTED',
+          salesOrderId: so.id,
+          extractJson: extract as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+    return existing;
+  }
+
+  return prisma.inboundOrderMessage.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      channel,
+      externalId,
+      subject,
+      status: opts.targetStatus,
+      salesOrderId: so.id,
+      receivedAt: so.orderDate ?? so.createdAt,
+      rawText: `Internal ${channel.toLowerCase()} order — confirm in Sales or PO inbox.`,
+      attachments: [],
+      extractJson: extract as unknown as Prisma.InputJsonValue,
+    },
+  });
+}
+
+/** CONFIRMED quote/manual SO on mailroom lanes + draft invoice (idempotent). */
+export async function ensureInternalPoMailroomFulfillment(
+  companyId: string,
+  salesOrderId: string,
+): Promise<void> {
+  const so = await prisma.salesOrder.findFirst({
+    where: { id: salesOrderId, companyId },
+    include: { lines: true, quote: { select: { id: true, quoteNumber: true } } },
+  });
+  if (!so || (so.status !== 'CONFIRMED' && so.status !== 'DELIVERED')) return;
+
+  const channel: 'QUOTE' | 'MANUAL' | null = so.quote
+    ? 'QUOTE'
+    : (await prisma.inboundOrderMessage.findFirst({
+          where: { companyId, salesOrderId, channel: 'MANUAL' },
+        }))
+      ? 'MANUAL'
+      : null;
+
+  if (!channel) return;
+
+  const inbound = await upsertInternalInboundForSalesOrder(companyId, channel, so, {
+    quoteId: so.quote?.id,
+    quoteNumber: so.quote?.quoteNumber ?? undefined,
+    targetStatus: 'ACCEPTED',
+  });
+
+  const receivedAt = inbound.receivedAt;
+  await ensureSalesOrderDefaultShipBy(companyId, salesOrderId, receivedAt);
+  await ensureMailroomLinesOnAccept(companyId, salesOrderId, receivedAt);
+  await ensureMailroomDraftInvoiceForSalesOrder(companyId, salesOrderId);
+}
+
+/**
+ * Heal quote/manual orders that were confirmed without a mailroom queue row
+ * (e.g. deploy before migration, or confirm before inbox link).
+ */
+export async function repairInternalPoMailroomQueue(
+  companyId: string,
+  projectId: string,
+  limit = 25,
+): Promise<void> {
+  const quoteLinked = await prisma.quote.findMany({
+    where: {
+      companyId,
+      salesOrderId: { not: null },
+      salesOrder: { projectId, status: { in: ['CONFIRMED', 'DELIVERED'] } },
+    },
+    take: limit,
+    select: { salesOrderId: true },
+  });
+
+  for (const row of quoteLinked) {
+    if (!row.salesOrderId) continue;
+    const accepted = await prisma.inboundOrderMessage.findFirst({
+      where: { companyId, salesOrderId: row.salesOrderId, status: 'ACCEPTED' },
+    });
+    if (!accepted) {
+      await ensureInternalPoMailroomFulfillment(companyId, row.salesOrderId);
+    }
+  }
+
+  const stuckInbound = await prisma.inboundOrderMessage.findMany({
+    where: {
+      companyId,
+      channel: { in: INTERNAL_PO_INBOX_CHANNELS },
+      status: { in: ['NEEDS_REVIEW', 'RECEIVED'] },
+      salesOrder: { projectId, status: { in: ['CONFIRMED', 'DELIVERED'] } },
+    },
+    take: limit,
+    select: { salesOrderId: true },
+  });
+
+  for (const row of stuckInbound) {
+    if (!row.salesOrderId) continue;
+    await ensureInternalPoMailroomFulfillment(companyId, row.salesOrderId);
+  }
 }
