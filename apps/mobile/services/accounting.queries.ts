@@ -81,6 +81,17 @@ export interface BillLineItem {
   amount: number;
 }
 
+export interface BillLineInput {
+  resourceId?: string;
+  description: string;
+  quantity?: number;
+  unit?: string;
+  rate?: number;
+  amount: number;
+  gstRate?: number;
+  hsnSacCode?: string;
+}
+
 export interface Bill {
   id: string;
   projectId: string;
@@ -107,6 +118,8 @@ export interface Bill {
   approvedBy?: string | null;
   /** Snapshot lines from GRN/AI capture (when present). */
   lines?: BillLineItem[];
+  /** Manual / snapshot notes (when present). */
+  notes?: string | null;
 }
 
 export interface InvoiceInput {
@@ -149,6 +162,7 @@ export interface InvoiceInput {
 export interface BillInput {
   billNumber?: string;
   vendorName: string;
+  vendorId?: string;
   vendorGstin?: string;
   billDate: string;
   dueDate?: string;
@@ -163,8 +177,8 @@ export interface BillInput {
   attachmentUrl?: string;
   // R10-B4: PO number hint from AI extract (service resolves to purchaseOrderId FK).
   poNumberHint?: string;
-  // R10-B4: Optional notes; set to 'source:AI_EXTRACT' when last action was extract.
   notes?: string;
+  lines?: BillLineInput[];
 }
 
 // ---------------------------------------------------------------------------

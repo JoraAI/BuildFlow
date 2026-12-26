@@ -4,14 +4,19 @@
  * Lists vendor bills for the default STORE project, creates new bills,
  * records payments, and exports the ledger to Tally.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Modal, Pressable } from 'react-native';
 import { Button, Input, Select, FormRow, DateField } from '@/components/ui';
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { ProjectBillsList } from '@/components/accounting/InvoiceBillLists';
 import { downloadOutstandingPdf, downloadTallyXml } from '@/services/report-download';
-import { useCreateBill, type Bill } from '@/services/accounting.queries';
+import {
+  useCreateBill,
+  type Bill,
+  type BillInput,
+  type BillLineInput,
+} from '@/services/accounting.queries';
 import { useVendors, type PartyRow } from '@/services/party.queries';
 import { toast, BusyOverlay, useBusy } from '@/components/ui';
 import { inventoryBillDetailHref } from '@/utils/navigation';
@@ -21,6 +26,19 @@ import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS } from '@/constants/inventory-accounting';
+import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
+import { useCompany } from '@/services/settings.queries';
+import { resolveBuyCost } from '@buildflow/shared';
+import {
+  LineEditor,
+  emptyDraftLine,
+  type InvoiceDraftLine,
+} from '@/components/inventory/TransactionModals';
+import type { Resource } from '@/services/estimate.queries';
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
 const BILL_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -30,6 +48,21 @@ const BILL_STATUS_TABS = [
   { value: 'PAID' as const, label: 'Paid' },
   { value: 'REJECTED' as const, label: 'Rejected' },
 ];
+
+type MiscDraftLine = {
+  key: string;
+  description: string;
+  amount: string;
+  gstRate: string;
+};
+
+function newMiscKey(): string {
+  return `misc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function emptyMiscLine(defaultGst: string): MiscDraftLine {
+  return { key: newMiscKey(), description: '', amount: '', gstRate: defaultGst };
+}
 
 export default function InventoryBillsScreen() {
   const { translate } = useInventoryLanguage();
@@ -143,6 +176,71 @@ export default function InventoryBillsScreen() {
   );
 }
 
+function MiscLineEditor({
+  lines,
+  setLines,
+  defaultGst,
+  hasGstin,
+}: {
+  lines: MiscDraftLine[];
+  setLines: React.Dispatch<React.SetStateAction<MiscDraftLine[]>>;
+  defaultGst: string;
+  hasGstin: boolean;
+}) {
+  const patch = (key: string, field: keyof MiscDraftLine, value: string) =>
+    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
+
+  return (
+    <View className="gap-3">
+      <Text className="text-xs font-semibold text-muted">Miscellaneous lines</Text>
+      {lines.map((line, idx) => (
+        <View key={line.key} className="rounded-lg border border-border p-3 gap-2">
+          <Input
+            label={idx === 0 ? 'Description' : undefined}
+            value={line.description}
+            onChangeText={(v) => patch(line.key, 'description', v)}
+            placeholder="e.g. Freight, loading"
+          />
+          <View className="flex-row gap-2">
+            <View className="flex-1">
+              <Input
+                label="Amount (₹)"
+                value={line.amount}
+                onChangeText={(v) => patch(line.key, 'amount', v)}
+                keyboardType="decimal-pad"
+              />
+            </View>
+            {hasGstin ? (
+              <View className="w-24">
+                <Input
+                  label="GST %"
+                  value={line.gstRate}
+                  onChangeText={(v) => patch(line.key, 'gstRate', v)}
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            ) : null}
+          </View>
+          {lines.length > 1 ? (
+            <Button
+              label="Remove line"
+              variant="ghost"
+              size="sm"
+              onPress={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
+            />
+          ) : null}
+        </View>
+      ))}
+      <Button
+        label="Add line"
+        variant="secondary"
+        size="sm"
+        onPress={() => setLines((prev) => [...prev, emptyMiscLine(defaultGst)])}
+      />
+    </View>
+  );
+}
+
 function NewBillModal({
   open,
   onClose,
@@ -150,60 +248,181 @@ function NewBillModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: {
-    vendorId?: string;
-    vendorName: string;
-    billNumber: string;
-    billDate: string;
-    dueDate?: string;
-    category: string;
-    subtotal: number;
-    gstAmount?: number;
-  }) => Promise<void>;
+  onSubmit: (input: Omit<BillInput, 'projectId'>) => Promise<void>;
 }) {
   const { isPhone } = useViewport();
+  const { data: company } = useCompany();
+  const hasGstin = Boolean(company?.gstin?.trim());
+  const defaultGst = hasGstin ? '18' : '0';
   const { data: vendors } = useVendors();
+  const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [billNumber, setBillNumber] = useState('');
   const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
-  const [category, setCategory] = useState('MATERIAL');
-  const [subtotal, setSubtotal] = useState('');
-  const [gstRate, setGstRate] = useState('18');
+  const [category, setCategory] = useState<'MATERIAL' | 'OTHER'>('MATERIAL');
+  const [materialLines, setMaterialLines] = useState<InvoiceDraftLine[]>([emptyDraftLine()]);
+  const [miscLines, setMiscLines] = useState<MiscDraftLine[]>([emptyMiscLine(defaultGst)]);
+  const [notes, setNotes] = useState('');
+  const [rateOverrides, setRateOverrides] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    setVendorId('');
+    setVendorName('');
+    setBillNumber('');
+    setBillDate(new Date().toISOString().slice(0, 10));
+    setDueDate(new Date().toISOString().slice(0, 10));
+    setCategory('MATERIAL');
+    setMaterialLines([emptyDraftLine()]);
+    setMiscLines([emptyMiscLine(defaultGst)]);
+    setNotes('');
+    setRateOverrides({});
+    setError('');
+  }, [open, defaultGst]);
+
+  const onResourcePicked = (resource: Resource) => {
+    rememberResource(resource);
+    const unit = resource.unit || 'nos';
+    const baseCost = Number(resource.costPrice ?? 0);
+    const wac = Number(resource.avgCost ?? 0);
+    const buy = resolveBuyCost({
+      resource: {
+        unit,
+        costPrice: baseCost > 0 ? baseCost : wac > 0 ? wac : null,
+      },
+      unitName: unit,
+    });
+    if (buy > 0) {
+      setRateOverrides((prev) => ({ ...prev, [resource.id]: buy }));
+    }
+  };
+
+  const materialTotals = useMemo(() => {
+    const good = materialLines.filter(
+      (l) => l.resourceId && Number(l.quantity) > 0 && Number(l.rate) >= 0,
+    );
+    let subtotal = 0;
+    let gstAmount = 0;
+    for (const l of good) {
+      const amount = round2((Number(l.quantity) || 0) * (Number(l.rate) || 0));
+      subtotal = round2(subtotal + amount);
+      const gstRate = hasGstin ? Number(l.gstRate) || 0 : 0;
+      gstAmount = round2(gstAmount + amount * (gstRate / 100));
+    }
+    return { subtotal, gstAmount, grand: round2(subtotal + gstAmount) };
+  }, [materialLines, hasGstin]);
+
+  const miscTotals = useMemo(() => {
+    const good = miscLines.filter((l) => l.description.trim() && Number(l.amount) > 0);
+    let subtotal = 0;
+    let gstAmount = 0;
+    for (const l of good) {
+      const amount = round2(Number(l.amount) || 0);
+      subtotal = round2(subtotal + amount);
+      const gstRate = hasGstin ? Number(l.gstRate) || 0 : 0;
+      gstAmount = round2(gstAmount + amount * (gstRate / 100));
+    }
+    return { subtotal, gstAmount, grand: round2(subtotal + gstAmount) };
+  }, [miscLines, hasGstin]);
+
+  const buildMaterialPayload = (): BillLineInput[] => {
+    return materialLines
+      .filter((l) => l.resourceId && Number(l.quantity) > 0)
+      .map((l) => {
+        const resource = pickCache.get(l.resourceId!);
+        const qty = Number(l.quantity) || 0;
+        const rate = Number(l.rate) || 0;
+        const amount = round2(qty * rate);
+        return {
+          resourceId: l.resourceId,
+          description: resource?.name?.trim() || 'Item',
+          quantity: qty,
+          unit: l.unit || resource?.unit || 'nos',
+          rate,
+          amount,
+          gstRate: hasGstin ? Number(l.gstRate) || 0 : 0,
+          hsnSacCode: resource?.hsnSacCode ?? undefined,
+        };
+      });
+  };
+
+  const buildMiscPayload = (): BillLineInput[] => {
+    return miscLines
+      .filter((l) => l.description.trim() && Number(l.amount) > 0)
+      .map((l) => ({
+        description: l.description.trim(),
+        amount: round2(Number(l.amount) || 0),
+        gstRate: hasGstin ? Number(l.gstRate) || 0 : 0,
+        quantity: 1,
+        unit: 'nos',
+        rate: round2(Number(l.amount) || 0),
+      }));
+  };
+
   const submit = async () => {
     setError('');
-    if (!vendorName || !billNumber || !Number(subtotal)) {
-      setError('Fill vendor, bill number and subtotal.');
+    if (!vendorName.trim() || !billNumber.trim()) {
+      setError('Fill vendor and bill number.');
       return;
     }
-    setSaving(true);
-    try {
-      const gstAmount = (Number(subtotal) * Number(gstRate || 0)) / 100;
-      await onSubmit({
-        // INVENTORY_HORIZONTAL_PLATFORM (Phase 1.1): optional party-master link.
+
+    let payload: Omit<BillInput, 'projectId'>;
+
+    if (category === 'MATERIAL') {
+      const lines = buildMaterialPayload();
+      if (lines.length === 0) {
+        setError('Add at least one catalog line with quantity and rate.');
+        return;
+      }
+      payload = {
         ...(vendorId ? { vendorId } : {}),
-        vendorName,
-        billNumber,
+        vendorName: vendorName.trim(),
+        billNumber: billNumber.trim(),
         billDate,
         dueDate,
-        category,
-        subtotal: Number(subtotal),
-        gstAmount: gstAmount > 0 ? gstAmount : undefined,
-      });
-      setVendorId('');
-      setVendorName('');
-      setBillNumber('');
-      setSubtotal('');
+        category: 'MATERIAL',
+        subtotal: materialTotals.subtotal,
+        gstAmount: materialTotals.gstAmount > 0 ? materialTotals.gstAmount : undefined,
+        lines,
+      };
+    } else {
+      const lines = buildMiscPayload();
+      if (lines.length === 0) {
+        setError('Add at least one misc line with description and amount.');
+        return;
+      }
+      payload = {
+        ...(vendorId ? { vendorId } : {}),
+        vendorName: vendorName.trim(),
+        billNumber: billNumber.trim(),
+        billDate,
+        dueDate,
+        category: 'OTHER',
+        subtotal: miscTotals.subtotal,
+        gstAmount: miscTotals.gstAmount > 0 ? miscTotals.gstAmount : undefined,
+        lines,
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+      };
+    }
+
+    setSaving(true);
+    try {
+      await onSubmit(payload);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create bill');
     } finally {
       setSaving(false);
     }
   };
+
+  const preview =
+    category === 'MATERIAL'
+      ? materialTotals
+      : miscTotals;
 
   return (
     <Modal
@@ -239,7 +458,11 @@ function NewBillModal({
               }}
               options={(vendors ?? [])
                 .filter((x: PartyRow) => x.isActive)
-                .map((x: PartyRow) => ({ title: x.name, subtitle: [x.phone, x.gstin].filter(Boolean).join(' · '), value: x.id }))}
+                .map((x: PartyRow) => ({
+                  title: x.name,
+                  subtitle: [x.phone, x.gstin].filter(Boolean).join(' · '),
+                  value: x.id,
+                }))}
               placeholder="Pick a saved vendor"
             />
             <Input label="Vendor name" value={vendorName} onChangeText={setVendorName} />
@@ -251,27 +474,60 @@ function NewBillModal({
             />
             <FormRow gap="gap-3">
               <DateField label="Bill date" value={billDate} onChange={setBillDate} fullWidth />
-              <DateField label="Due date" value={dueDate} onChange={setDueDate} minimumDate={billDate || undefined} fullWidth />
+              <DateField
+                label="Due date"
+                value={dueDate}
+                onChange={setDueDate}
+                minimumDate={billDate || undefined}
+                fullWidth
+              />
             </FormRow>
             <Select
               label="Category"
               value={category}
-              onChange={(v) => v && setCategory(v)}
+              onChange={(v) => {
+                if (v === 'MATERIAL' || v === 'OTHER') setCategory(v);
+              }}
               options={[...INVENTORY_VENDOR_BILL_CATEGORY_OPTIONS]}
             />
-            <View className="flex-row gap-3">
-              <View className="flex-1">
-                <Input
-                  label="Subtotal (₹)"
-                  value={subtotal}
-                  onChangeText={setSubtotal}
-                  keyboardType="numeric"
+
+            {category === 'MATERIAL' ? (
+              <LineEditor
+                lines={materialLines}
+                setLines={setMaterialLines}
+                rateOverrides={rateOverrides}
+                pickCache={pickCache}
+                onResourcePicked={onResourcePicked}
+                priceHint="Pick items from your catalog. Rates default to buy cost; edit to match the supplier invoice."
+              />
+            ) : (
+              <>
+                <MiscLineEditor
+                  lines={miscLines}
+                  setLines={setMiscLines}
+                  defaultGst={defaultGst}
+                  hasGstin={hasGstin}
                 />
-              </View>
-              <View className="flex-1">
-                <Input label="GST %" value={gstRate} onChangeText={setGstRate} keyboardType="numeric" />
-              </View>
+                <View className="mt-3">
+                  <Input
+                    label="Notes (optional)"
+                    value={notes}
+                    onChangeText={setNotes}
+                    multiline
+                    placeholder="e.g. Monthly freight charges"
+                  />
+                </View>
+              </>
+            )}
+
+            <View className="mt-3 mb-1 rounded-lg border border-border bg-surface px-3 py-2">
+              <Text className="text-[11px] text-muted">
+                Taxable ₹{preview.subtotal.toFixed(2)}
+                {' · '}GST ₹{preview.gstAmount.toFixed(2)}
+                {' · '}Total ₹{preview.grand.toFixed(2)}
+              </Text>
             </View>
+
             {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
             <View className="h-4" />
             <Button label="Create bill" onPress={submit} loading={saving} fullWidth />
