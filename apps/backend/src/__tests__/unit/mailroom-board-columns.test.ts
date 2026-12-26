@@ -47,6 +47,46 @@ const inboundFixture = [
 ];
 
 describe('mailroom board column builder', () => {
+  it('keeps fully delivered sales orders on the Dispatched lane', () => {
+    const deliveredFixture = [
+      {
+        id: 'in-delivered',
+        channel: 'UPLOAD' as const,
+        receivedAt: new Date('2026-01-15T10:00:00Z'),
+        extractJson: { externalPoNumber: 'PO-DONE' },
+        salesOrder: {
+          id: 'so-delivered',
+          soNumber: 'SO-DONE',
+          customerName: 'Walk-in customer',
+          status: 'DELIVERED',
+          expectedDelivery: null,
+          lines: [
+            {
+              id: 'line-shipped',
+              itemName: 'Cable',
+              unit: 'nos',
+              mailroomLane: 'DISPATCHED' as const,
+              promisedShipBy: null,
+              quantity: 3,
+              rate: 100,
+              deliveredQty: 3,
+            },
+          ],
+        },
+      },
+    ];
+    const openByLineId = new Map();
+    const cols = buildAllMailroomBoardColumnsForTest(
+      deliveredFixture as never,
+      openByLineId,
+      today,
+      defaultDays,
+      new Map(),
+    );
+    expect(cols.dispatched.some((c) => c.salesOrderId === 'so-delivered')).toBe(true);
+    expect(cols.yetToDispatch.some((c) => c.salesOrderId === 'so-delivered')).toBe(false);
+  });
+
   it('single-pass columns match per-lane builder', () => {
     const openByLineId = new Map([
       [

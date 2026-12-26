@@ -23,7 +23,7 @@ export function ExternalInvoiceMatchModal({
 }) {
   const { isPhone } = useViewport();
   const confirm = useConfirmMailroomDispatch();
-  const fleetQ = useFleetVehicles(visible);
+  const fleetQ = useFleetVehicles(true, { enabled: visible });
   const { busy, run } = useBusy();
   const [rows, setRows] = useState<RowState[]>([]);
   const [fleetVehicleId, setFleetVehicleId] = useState<string | null>(null);

@@ -80,7 +80,7 @@ Separate from SaaS — do not reuse `main` Neon / host secrets:
 
 | Item | Value |
 |------|--------|
-| Neon host | `ep-wandering-mountain-bidkkiq6…` (profile `im-sreevijayasales`) |
+| Neon host | `ep-tiny-scene-brf9bpgt…` (profile `im-sreevijayasales`) |
 | Backend host URL | `https://buildflow-1b7g.onrender.com` |
 | Mobile / web host | `https://buildflow-mobile.vercel.app` (Production Branch = this branch) |
 | Auth / JWT / Redis | profile secrets only — not in git |

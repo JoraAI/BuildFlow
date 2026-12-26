@@ -20,11 +20,13 @@ import {
 } from '../lib/id-generator';
 // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides on sales lines.
 import { resolveEffectiveRates } from './price-list.service';
-import type {
-  CreateInvoiceInput,
-  UpdateInvoiceInput,
-  RecordPaymentInput,
-  Role,
+import { resolveCustomerIdByName } from './party.service';
+import {
+  CHECKOUT_MAILROOM_NOTES_MARKER,
+  type CreateInvoiceInput,
+  type RecordPaymentInput,
+  type Role,
+  type UpdateInvoiceInput,
 } from '@buildflow/shared';
 import {
   assertCanViewProject,
@@ -1134,9 +1136,15 @@ export async function sendInvoice(companyId: string, id: string, access: Project
     );
   }
 
+  const linkedCustomerId =
+    inv.customerId ?? (await resolveCustomerIdByName(companyId, inv.clientName));
+
   const updated = await prisma.invoice.update({
     where: { id },
-    data: { status: 'SENT' },
+    data: {
+      status: 'SENT',
+      ...(linkedCustomerId && !inv.customerId ? { customerId: linkedCustomerId } : {}),
+    },
     include: {
       project: { select: { id: true, name: true } },
       lineItems: true,
@@ -1365,6 +1373,220 @@ export async function createDraftInvoiceFromStockIssue(opts: {
   return serialize(withSo ?? inv);
 }
 
+export type CheckoutMailroomInvoiceLine = {
+  resourceId: string;
+  quantity: number;
+  unit?: string | null;
+  unitPrice?: number | null;
+};
+
+/**
+ * Enterprise checkout confirm: draft sales invoice linked to a CONFIRMED SO,
+ * stock movement attached later on mailroom dispatch.
+ */
+export async function createDraftInvoiceForCheckoutMailroom(
+  tx: Prisma.TransactionClient,
+  opts: {
+    companyId: string;
+    projectId: string;
+    salesOrderId: string;
+    lines: CheckoutMailroomInvoiceLine[];
+    customerName?: string | null;
+    customerPhone?: string | null;
+    customerAddress?: string | null;
+    customerId?: string | null;
+    notes?: string | null;
+    taxMode?: 'GST' | 'NON_GST' | null;
+    cgstRate?: number | null;
+    sgstRate?: number | null;
+  },
+): Promise<string> {
+  const company = await tx.company.findFirst({
+    where: { id: opts.companyId },
+    select: { subscriptionPlan: true, gstin: true, state: true },
+  });
+  if (!company || company.subscriptionPlan !== 'INVENTORY') {
+    throw ApiError.forbidden('Checkout mailroom is only available on inventory workspaces.');
+  }
+  if (opts.lines.length === 0) throw ApiError.badRequest('At least one line is required');
+
+  const resources = await tx.resource.findMany({
+    where: { id: { in: opts.lines.map((l) => l.resourceId) }, companyId: opts.companyId },
+    select: { id: true, name: true, unit: true, rate: true, gstRate: true, hsnSacCode: true },
+  });
+  const resourceById = new Map(resources.map((r) => [r.id, r]));
+
+  const customerRateById = await resolveEffectiveRates(
+    opts.companyId,
+    opts.customerId ?? null,
+    opts.lines.filter((l) => l.unitPrice == null).map((l) => l.resourceId),
+  );
+
+  const hasGst = !!company.gstin;
+  const taxMode: 'GST' | 'NON_GST' =
+    opts.taxMode === 'NON_GST' || opts.taxMode === 'GST'
+      ? opts.taxMode
+      : hasGst
+        ? 'GST'
+        : 'NON_GST';
+  const headerSplit =
+    taxMode === 'GST'
+      ? resolveCgstSgstRates(
+          Number(resourceById.get(opts.lines[0]!.resourceId)?.gstRate) || 18,
+          opts.cgstRate,
+          opts.sgstRate,
+        )
+      : { cgstRate: 0, sgstRate: 0, gstRate: 0 };
+
+  let subtotal = 0;
+  let gstAmount = 0;
+  let cgstAmount = 0;
+  let sgstAmount = 0;
+  let igstAmount = 0;
+  const lineItemsData: Array<{
+    description: string;
+    quantity: number;
+    unit: string;
+    rate: number;
+    amount: number;
+    gstRate: number;
+    hsnSacCode: string | null;
+    resourceId: string;
+  }> = [];
+
+  for (const line of opts.lines) {
+    const resource = resourceById.get(line.resourceId);
+    if (!resource) throw ApiError.notFound('Resource');
+    const rate =
+      line.unitPrice != null && Number.isFinite(line.unitPrice)
+        ? Number(line.unitPrice)
+        : (customerRateById.get(line.resourceId) ?? Number(resource.rate)) || 0;
+    const lineGstRate =
+      taxMode === 'NON_GST' ? 0 : hasGst ? (Number(resource.gstRate) || 18) : 0;
+    const amount = lineAmount(line.quantity, rate);
+    const gst = calculateGST({
+      subtotal: amount,
+      gstRate: lineGstRate,
+      tdsEnabled: false,
+      tdsRate: 0,
+      companyState: company.state,
+      clientState: company.state,
+      taxMode,
+      cgstRate: taxMode === 'GST' ? headerSplit.cgstRate : null,
+      sgstRate: taxMode === 'GST' ? headerSplit.sgstRate : null,
+    });
+    subtotal += amount;
+    gstAmount += gst.gstAmount;
+    cgstAmount += gst.cgstAmount;
+    sgstAmount += gst.sgstAmount;
+    igstAmount += gst.igstAmount;
+    lineItemsData.push({
+      description: resource.name,
+      quantity: line.quantity,
+      unit: line.unit?.trim() || resource.unit,
+      rate,
+      amount,
+      gstRate: lineGstRate,
+      hsnSacCode: resource.hsnSacCode ?? null,
+      resourceId: line.resourceId,
+    });
+  }
+
+  const total = subtotal + gstAmount;
+  const invoiceNumber = await nextSequentialNumberTx(tx, opts.companyId, invoiceCounterType(taxMode));
+  const today = new Date();
+  let customerId = opts.customerId ?? null;
+  let clientName = (opts.customerName ?? '').trim() || 'Walk-in customer';
+  let clientPhone = opts.customerPhone;
+  let clientAddress = opts.customerAddress;
+  if (customerId) {
+    const customer = await tx.customer.findFirst({
+      where: { id: customerId, companyId: opts.companyId },
+      select: { name: true, phone: true, billingAddress: true },
+    });
+    if (!customer) throw ApiError.notFound('Customer not found');
+    clientName = clientName === 'Walk-in customer' ? customer.name : clientName;
+    clientPhone = clientPhone || customer.phone;
+    clientAddress = clientAddress || customer.billingAddress;
+  }
+  const noteParts = [
+    CHECKOUT_MAILROOM_NOTES_MARKER,
+    opts.notes?.trim() ? opts.notes.trim() : null,
+  ].filter(Boolean);
+
+  const inv = await tx.invoice.create({
+    data: {
+      projectId: opts.projectId,
+      companyId: opts.companyId,
+      salesOrderId: opts.salesOrderId,
+      ...(customerId ? { customerId } : {}),
+      invoiceNumber,
+      clientName,
+      clientState: company.state ?? null,
+      clientPhone: clientPhone?.trim() ? clientPhone.trim() : null,
+      clientAddress: clientAddress?.trim() ? clientAddress.trim() : null,
+      invoiceDate: today,
+      dueDate: today,
+      status: 'DRAFT',
+      invoiceType: 'STANDARD',
+      taxMode,
+      subtotal: round2(subtotal),
+      gstRate: taxMode === 'NON_GST' ? 0 : (lineItemsData[0]?.gstRate ?? 0),
+      gstAmount: round2(gstAmount),
+      cgstAmount: round2(cgstAmount),
+      sgstAmount: round2(sgstAmount),
+      igstAmount: round2(igstAmount),
+      cgstRate: taxMode === 'GST' ? headerSplit.cgstRate : null,
+      sgstRate: taxMode === 'GST' ? headerSplit.sgstRate : null,
+      tdsRate: 0,
+      tdsAmount: 0,
+      total: round2(total),
+      paidAmount: 0,
+      notes: noteParts.join(' · '),
+      stockMovementId: null,
+      lineItems: { create: lineItemsData },
+    },
+    select: { id: true },
+  });
+  return inv.id;
+}
+
+/** After mailroom dispatch, tie checkout draft invoices to the first challan OUT movement. */
+export async function attachCheckoutMailroomInvoiceMovements(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  salesOrderId: string | null | undefined,
+  deliveryChallanId: string,
+): Promise<void> {
+  if (!salesOrderId) return;
+  const inv = await tx.invoice.findFirst({
+    where: {
+      companyId,
+      salesOrderId,
+      stockMovementId: null,
+      notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER },
+    },
+    include: { lineItems: { select: { resourceId: true } } },
+  });
+  if (!inv) return;
+  const resourceIds = inv.lineItems.map((l) => l.resourceId).filter(Boolean) as string[];
+  if (resourceIds.length === 0) return;
+  const movement = await tx.stockMovement.findFirst({
+    where: {
+      type: 'OUT',
+      referenceType: 'DELIVERY_CHALLAN',
+      referenceId: deliveryChallanId,
+      resourceId: { in: resourceIds },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (!movement) return;
+  await tx.invoice.update({
+    where: { id: inv.id },
+    data: { stockMovementId: movement.id },
+  });
+}
+
 type StockIssueInvoiceLine = {
   description: string;
   quantity: unknown;
@@ -1526,6 +1748,8 @@ export async function recordPayment(
   if (!existing) throw ApiError.notFound('Invoice');
   await assertCanViewProject(companyId, access.userId, access.role, existing.projectId);
 
+  const payAmount = round2(input.amount);
+
   const paid = await prisma.$transaction(async (tx) => {
     // NR-11: Read inside the transaction so the overpay guard is race-safe.
     const inv = await tx.invoice.findFirst({ where: { id, companyId } });
@@ -1536,14 +1760,17 @@ export async function recordPayment(
       throw ApiError.badRequest('Cannot record a payment on a DRAFT invoice');
     }
 
+    const linkedCustomerId =
+      inv.customerId ?? (await resolveCustomerIdByName(companyId, inv.clientName));
+
     const currentPaid = Number(inv.paidAmount);
     const total = Number(inv.total);
-    const expectedPaidAfter = round2(currentPaid + input.amount);
+    const expectedPaidAfter = round2(currentPaid + payAmount);
 
     // FIX (FIN-H2): Block overpayment.
     if (expectedPaidAfter > total) {
       throw ApiError.badRequest(
-        `Payment of Rs ${input.amount} would exceed the invoice total of Rs ${total}. ` +
+        `Payment of Rs ${payAmount} would exceed the invoice total of Rs ${total}. ` +
           `Already paid: Rs ${currentPaid}.`,
       );
     }
@@ -1559,7 +1786,7 @@ export async function recordPayment(
     const result = await tx.invoice.updateMany({
       where: { id, paidAmount: inv.paidAmount },
       data: {
-        paidAmount: { increment: input.amount },
+        paidAmount: { increment: payAmount },
         status: nextStatus,
       },
     });
@@ -1579,7 +1806,7 @@ export async function recordPayment(
         reference: input.reference ?? inv.invoiceNumber,
         debitAccount: 'Bank/Cash',
         creditAccount: 'Accounts Receivable',
-        amount: input.amount,
+        amount: payAmount,
         createdBy: userId,
       },
     });
@@ -1592,15 +1819,22 @@ export async function recordPayment(
       direction: 'IN',
       entryType: 'SALE_COLLECTION',
       method: input.method ?? 'BANK',
-      amount: input.amount,
+      amount: payAmount,
       description: `Collection for invoice ${inv.invoiceNumber}`,
       reference: input.reference ?? inv.invoiceNumber,
       invoiceId: inv.id,
-      customerId: inv.customerId,
+      customerId: linkedCustomerId ?? inv.customerId,
     });
 
+    if (linkedCustomerId && !inv.customerId) {
+      await tx.invoice.update({
+        where: { id },
+        data: { customerId: linkedCustomerId },
+      });
+    }
+
     const invoice = await tx.invoice.findUniqueOrThrow({ where: { id } });
-    return { invoice, cashBook };
+    return { invoice, cashBook, linkedCustomerId };
   });
   if (paid.cashBook) {
     const { auditAutoCashBookPost } = await import('./cash-book.service');

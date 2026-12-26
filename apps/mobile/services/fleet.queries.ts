@@ -15,11 +15,16 @@ const fleetKeys = {
   all: ['fleet-vehicles'] as const,
 };
 
-export function useFleetVehicles(activeOnly = true) {
+export function useFleetVehicles(
+  activeOnly = true,
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: [...fleetKeys.all, activeOnly ? 'active' : 'all'],
     queryFn: () =>
       apiFetch<FleetVehicle[]>(`/inventory/fleet-vehicles${activeOnly ? '' : '?active=0'}`),
+    staleTime: 60_000,
+    enabled: options?.enabled ?? true,
   });
 }
 

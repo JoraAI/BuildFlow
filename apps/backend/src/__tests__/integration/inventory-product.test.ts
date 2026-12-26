@@ -1869,6 +1869,90 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     expect(types).toContain('CREDIT_NOTE');
   });
 
+  it('customer ledger matches invoices by clientName when customerId was unset (Phase 5.3)', async () => {
+    const custRes = await authPost(invToken, '/api/inventory/parties/customers', {
+      name: `Ledger Walkin ${suffix}`,
+    });
+    expect(custRes.status).toBe(201);
+    const customerId = custRes.body.data.id as string;
+    const clientName = custRes.body.data.name as string;
+
+    const invRes = await authPost(invToken, `/api/projects/${defaultProjectId}/invoices`, {
+      invoiceNumber: `LGRWKINV-${suffix}`,
+      projectId: defaultProjectId,
+      clientName,
+      invoiceDate: '2026-08-12',
+      dueDate: '2026-08-27',
+      gstRate: 0,
+      lineItems: [{ description: 'Item', quantity: 1, unit: 'bag', rate: 800, gstRate: 0 }],
+    });
+    expect(invRes.status).toBe(201);
+    const invoiceId = invRes.body.data.id as string;
+    expect((await authPost(invToken, `/api/invoices/${invoiceId}/send`)).status).toBe(200);
+    expect((await authPost(invToken, `/api/invoices/${invoiceId}/record-payment`, { amount: 200.25 })).status)
+      .toBe(200);
+
+    const ledgerRes = await authGet(invToken, `/api/inventory/parties/customers/${customerId}/ledger`);
+    expect(ledgerRes.status).toBe(200);
+    expect(Number(ledgerRes.body.data.outstanding)).toBeCloseTo(599.75, 2);
+    const types = (ledgerRes.body.data.entries as Array<{ type: string }>).map((e) => e.type);
+    expect(types).toContain('INVOICE');
+    expect(types).toContain('PAYMENT');
+
+    const linked = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    expect(linked.customerId).toBe(customerId);
+  });
+
+  it('vendor ledger shows bill + payment when bill linked by vendorName only (Phase 5.3)', async () => {
+    const vendorRes = await authPost(invToken, '/api/inventory/parties/vendors', {
+      name: `Ledger Vendor ${suffix}`,
+    });
+    expect(vendorRes.status).toBe(201);
+    const vendorId = vendorRes.body.data.id as string;
+    const vendorName = vendorRes.body.data.name as string;
+
+    const billRes = await authPost(invToken, `/api/projects/${defaultProjectId}/bills`, {
+      billNumber: `LGRBILL-${suffix}`,
+      projectId: defaultProjectId,
+      vendorName,
+      billDate: '2026-08-12',
+      subtotal: 1000,
+      gstAmount: 0,
+      total: 1000,
+      category: 'OTHER',
+    });
+    expect(billRes.status).toBe(201);
+    const billId = billRes.body.data.id as string;
+    expect((await authPost(invToken, `/api/bills/${billId}/approve`, {})).status).toBe(200);
+
+    const payRes = await authPost(invToken, `/api/bills/${billId}/record-payment`, { amount: 250.5 });
+    expect(payRes.status).toBe(200);
+
+    const ledgerRes = await authGet(invToken, `/api/inventory/parties/vendors/${vendorId}/ledger`);
+    expect(ledgerRes.status).toBe(200);
+    expect(Number(ledgerRes.body.data.outstanding)).toBeCloseTo(749.5, 2);
+    const types = (ledgerRes.body.data.entries as Array<{ type: string }>).map((e) => e.type);
+    expect(types).toContain('BILL');
+    expect(types).toContain('PAYMENT');
+
+    const linked = await prisma.bill.findUniqueOrThrow({ where: { id: billId } });
+    expect(linked.vendorId).toBe(vendorId);
+  });
+
+  it('vendor ledger Excel export returns xlsx with attachment headers (Phase 5.3)', async () => {
+    const vendorRes = await authPost(invToken, '/api/inventory/parties/vendors', {
+      name: `Ledger XLS Vendor ${suffix}`,
+    });
+    const vendorId = vendorRes.body.data.id as string;
+    const exportRes = await request(app)
+      .get(`/api/inventory/parties/vendors/${vendorId}/ledger/export`)
+      .set('Authorization', `Bearer ${invToken}`);
+    expect(exportRes.status).toBe(200);
+    expect(String(exportRes.headers['content-type'])).toContain('spreadsheetml');
+    const size = Number(exportRes.headers['content-length'] ?? 0);
+    expect(size).toBeGreaterThan(500);
+  });
+
   it('credit note issue DRAFT → ISSUED and enters the Tally export (Phase 5.4)', async () => {
     const custRes = await authPost(invToken, '/api/inventory/parties/customers', {
       name: `Tally CN Cust ${suffix}`,

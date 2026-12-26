@@ -6,6 +6,7 @@ import { View, Text, ScrollView, ActivityIndicator } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { MAILROOM_PARTIAL_REASON_LABELS } from '@buildflow/shared';
+import { errorMessageFromUnknown } from '@/utils/validation-errors';
 
 export type MailroomPoDetailData = {
   salesOrderId: string;
@@ -50,10 +51,22 @@ export function MailroomPoDetailPanel({ salesOrderId }: { salesOrderId: string }
   const q = useMailroomPoDetail(salesOrderId);
 
   if (q.isLoading) {
-    return <ActivityIndicator className="mt-8" />;
+    return (
+      <View className="flex-1 items-center justify-center py-12">
+        <ActivityIndicator size="large" />
+        <Text className="text-sm text-muted mt-3">Loading PO details…</Text>
+      </View>
+    );
+  }
+  if (q.isError) {
+    return (
+      <Text className="text-sm text-muted p-4">
+        Could not load PO details. {errorMessageFromUnknown(q.error, 'Try again in a moment.')}
+      </Text>
+    );
   }
   if (!q.data) {
-    return <Text className="text-sm text-muted p-4">Could not load PO details</Text>;
+    return <Text className="text-sm text-muted p-4">No details for this PO.</Text>;
   }
 
   const data = q.data;

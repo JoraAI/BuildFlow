@@ -19,9 +19,23 @@ export const API_BASE_URL = BAKED_API_BASE_URL;
  * preview, tenant alias) hits its own rewrite to Render instead of a baked
  * localhost or sibling-domain URL that can CORS-fail or point at an empty dev API.
  */
+function isLocalExpoWebOrigin(origin: string): boolean {
+  try {
+    const { hostname } = new URL(origin);
+    return hostname === 'localhost' || hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
 export function getApiBaseUrl(): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/api`;
+    const origin = window.location.origin;
+    // Local Expo web (e.g. :8081) has no `/api` rewrite — use baked backend URL.
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && isLocalExpoWebOrigin(origin)) {
+      return BAKED_API_BASE_URL;
+    }
+    return `${origin}/api`;
   }
   return BAKED_API_BASE_URL;
 }

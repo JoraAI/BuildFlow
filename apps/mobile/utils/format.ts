@@ -2,7 +2,14 @@
 export function formatINR(amount: number | string | undefined | null): string {
   const n = typeof amount === 'string' ? parseFloat(amount) : amount ?? 0;
   if (isNaN(n)) return '₹0';
-  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  // Show paise when present (partial payments); whole rupees stay without ".00".
+  return (
+    '₹' +
+    n.toLocaleString('en-IN', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })
+  );
 }
 
 /** Compact format: ₹1.2Cr, ₹45L, ₹12K - useful for dashboards. */

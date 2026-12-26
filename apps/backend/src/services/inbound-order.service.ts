@@ -1524,8 +1524,7 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     lastError: (s.lastError as string) || null,
     connectingSince: (s.connectingSince as string) || null,
     qr,
-    disclaimer:
-      'Uses an unofficial WhatsApp linked-device session (like WhatsApp Web). Against Meta ToS; sessions can expire; prefer Upload PO if the bridge disconnects.',
+    disclaimer: ''
   };
 }
 

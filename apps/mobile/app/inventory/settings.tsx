@@ -1506,7 +1506,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
             <QRCode value={wa.data.qr} size={220} bgColor="#FFFFFF" fgColor="#111111" />
           </View>
           <Text className="text-[10px] text-muted mt-2 text-center">
-            After scan, WhatsApp briefly restarts the link (code 515) — wait for CONNECTED
+            After scan, WhatsApp briefly restarts the link — wait for CONNECTED
           </Text>
         </View>
       ) : null}

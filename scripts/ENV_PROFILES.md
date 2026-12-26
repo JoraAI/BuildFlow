@@ -98,6 +98,21 @@ cd apps/backend && pnpm db:sync-sreevijaya-catalog
 
 `sync-sreevijaya-catalog` batch-updates existing SKUs, `createMany`s missing rows, and flushes Redis resource-list cache when reachable. Use `pnpm db:seed-sreevijaya` only when opening stock or company bootstrap is needed.
 
+### Fresh Neon project (empty database)
+
+Enterprise IM migration folders are dated so `prisma migrate deploy` alone can fail on a blank DB. After updating `DATABASE_URL` in the profile:
+
+```bash
+./scripts/use-env.sh im-sreevijayasales
+cd apps/backend
+unset DATABASE_URL
+pnpm exec prisma db execute --file prisma/migrations/20261209160000_im_baseline/migration.sql
+pnpm exec prisma migrate resolve --applied 20261209160000_im_baseline
+pnpm exec tsx prisma/migrate-deploy-reachable.ts
+```
+
+Then seed or sync catalog as needed. Update **Render** `DATABASE_URL` to match the profile when switching Neon projects.
+
 ## After editing env in the working tree
 
 Copy back into the profile so the next switch does not overwrite your edits:

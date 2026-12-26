@@ -1,6 +1,6 @@
 /**
  * Sticky search + optional status chips for inventory list screens.
- * Phone: search full-width; long status filters use a horizontal chip scroller.
+ * Phone: search full-width; status filters wrap (no horizontal scroll).
  * Desktop: search + chips on one row.
  */
 import React from 'react';
@@ -8,7 +8,6 @@ import { View, Text, Pressable } from 'react-native';
 import { Input, Button } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
-import { HorizontalChipTabs } from '@/components/inventory/HorizontalChipTabs';
 
 export function InventoryFilterBar<S extends string, K extends string = string>({
   query,
@@ -24,6 +23,7 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
   resultCount,
   onClear,
   isFiltered,
+  searchHint,
 }: {
   query: string;
   onQueryChange: (next: string) => void;
@@ -39,6 +39,8 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
   resultCount?: { shown: number; total: number };
   onClear?: () => void;
   isFiltered?: boolean;
+  /** Shown under the search field (min chars, searching…). */
+  searchHint?: string;
 }) {
   const { isPhone } = useViewport();
   const showStatus = Boolean(statusTabs?.length && status != null && onStatusChange);
@@ -65,6 +67,10 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
     </View>
   );
 
+  const searchHintRow = searchHint ? (
+    <Text className="text-xs text-muted mt-1">{searchHint}</Text>
+  ) : null;
+
   const kindRow =
     showKind && kindTabs && kind != null && onKindChange ? (
       <SegmentedTabsInline tabs={kindTabs} value={kind} onChange={onKindChange} className="gap-2" />
@@ -72,17 +78,7 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
 
   const statusRow =
     showStatus && statusTabs && status != null && onStatusChange ? (
-      isPhone && statusTabs.length > 3 ? (
-        <HorizontalChipTabs
-          tabs={statusTabs}
-          value={status}
-          onChange={onStatusChange}
-          size="sm"
-          inset={0}
-        />
-      ) : (
-        <SegmentedTabsInline tabs={statusTabs} value={status} onChange={onStatusChange} className="gap-2" />
-      )
+      <SegmentedTabsInline tabs={statusTabs} value={status} onChange={onStatusChange} className="gap-2" />
     ) : null;
 
   return (
@@ -90,12 +86,16 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
       {isPhone ? (
         <>
           {searchRow}
+          {searchHintRow}
           {kindRow}
           {statusRow}
         </>
       ) : (
         <View className="flex-row flex-wrap items-center gap-3">
-          <View className="flex-1 min-w-[220px]">{searchRow}</View>
+          <View className="flex-1 min-w-[220px]">
+            {searchRow}
+            {searchHintRow}
+          </View>
           {kindRow}
           {statusRow}
         </View>

@@ -14,8 +14,19 @@
  *     over-quantity, batch note) and surfaces the allocations returned in the
  *     issue response. It NEVER chooses lot quantities.
  */
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  Modal,
+  Pressable,
+  ScrollView,
+  Platform,
+  TextInput,
+  KeyboardAvoidingView,
+  type NativeSyntheticEvent,
+  type NativeScrollEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Input, Select, Badge, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
@@ -29,8 +40,9 @@ import { useCommittedQuantities } from '@/services/sales.queries';
 import { DateField } from '@/components/ui/DateField';
 import { todayDateOnly } from '@/utils/date-field';
 import { useCompany } from '@/services/settings.queries';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useMaterialsInfinite, MATERIALS_PAGE_SIZE, type Resource } from '@/services/estimate.queries';
+import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
+import { matchesInventoryResourceSearch } from '@/utils/inventory-filters';
 import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 import { apiFetch } from '@/lib/api-client';
@@ -139,6 +151,7 @@ export function CheckoutCart({
   initialResourceId,
   onClose,
   onSubmit,
+  submitMode = 'issue',
 }: {
   open: boolean;
   submitting: boolean;
@@ -148,6 +161,8 @@ export function CheckoutCart({
   initialResourceId?: string | null;
   onClose: () => void;
   onSubmit: (input: CheckoutSubmitInput) => Promise<void>;
+  /** Enterprise IM queues mailroom dispatch instead of issuing stock immediately. */
+  submitMode?: 'issue' | 'mailroom';
 }) {
   const { isPhone } = useViewport();
   const insets = useSafeAreaInsets();
@@ -159,13 +174,46 @@ export function CheckoutCart({
   const [extraBrowseRows, setExtraBrowseRows] = useState<Map<string, StockSummaryRow>>(() => new Map());
   const [lines, setLines] = useState<CartLine[]>([]);
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 300);
-  const { data: searchMaterials } = useMaterials({
-    search: debouncedSearch,
-    limit: 50,
-    enabled: open && debouncedSearch.trim().length > 0,
+  const { apiSearchQuery, debouncedQuery, isSearchReloading } = useInventoryServerSearch(search);
+  const {
+    data: materialsInfinite,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useMaterialsInfinite({
+    search: apiSearchQuery,
+    limit: MATERIALS_PAGE_SIZE,
+    enabled: open && !isSearchReloading,
     type: 'MATERIAL',
   });
+  const stockByResourceId = useMemo(() => new Map(rows.map((r) => [r.resourceId, r])), [rows]);
+  const catalogMaterialsRaw = useMemo(() => {
+    if (isSearchReloading) return [];
+    return materialsInfinite?.pages.flatMap((p) => p.data) ?? [];
+  }, [materialsInfinite, isSearchReloading]);
+  const catalogMaterials = useMemo(() => {
+    const q = apiSearchQuery || debouncedQuery;
+    if (!q) return catalogMaterialsRaw;
+    return catalogMaterialsRaw.filter((r: Resource) => matchesInventoryResourceSearch(r, q));
+  }, [catalogMaterialsRaw, apiSearchQuery, debouncedQuery]);
+  const catalogMaterialById = useMemo(() => {
+    const map = new Map<string, Resource>();
+    for (const r of catalogMaterials) map.set(r.id, r);
+    return map;
+  }, [catalogMaterials]);
+  const loadMoreCatalog = useCallback(() => {
+    if (isSearchReloading) return;
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, isSearchReloading]);
+  const onCatalogScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+      if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 160) {
+        loadMoreCatalog();
+      }
+    },
+    [loadMoreCatalog],
+  );
   const rowFor = (resourceId: string) =>
     rows.find((r) => r.resourceId === resourceId) ?? extraBrowseRows.get(resourceId);
   const catalogFor = (resourceId: string) => pickedResource(resourceId);
@@ -190,6 +238,7 @@ export function CheckoutCart({
   const [deliveryDate, setDeliveryDate] = useState(todayDateOnly());
   const [advance, setAdvance] = useState('');
   const [advanceMethod, setAdvanceMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
+  const skipStockGate = deliverLater || submitMode === 'mailroom';
   const { data: committedData } = useCommittedQuantities(open && deliverLater);
   const [error, setError] = useState<string | null>(null);
   const hasCompanyGstin = Boolean(company?.gstin?.trim());
@@ -308,30 +357,18 @@ export function CheckoutCart({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose]);
 
-  // Immediate sales only offer in-stock items; "deliver later" orders may include
-  // out-of-stock items because stock only has to exist on delivery day.
-  const issuable = useMemo(
-    () => (deliverLater ? rows : rows.filter((r) => Number(r.balance) > 0)),
-    [deliverLater, rows],
-  );
+  // Item master pages (50 per API call); merge on-hand from stock summary. Immediate
+  // sales hide zero-balance rows; scheduled delivery may add out-of-stock SKUs.
   const catalog = useMemo(() => {
-    const q = debouncedSearch.trim();
-    if (q.length > 0) {
-      return (searchMaterials?.data ?? []).map((r: Resource) => {
-        const fromStock = rows.find((x) => x.resourceId === r.id);
-        if (fromStock) return fromStock;
-        return extraBrowseRows.get(r.id) ?? syntheticStockRow(r, 0);
-      });
-    }
-    const qLocal = search.trim().toLowerCase();
-    if (!qLocal) return issuable;
-    return issuable.filter((r) =>
-      [r.name, r.unit, r.sku ?? '', r.itemCode ?? '', r.barcode ?? '']
-        .join(' ')
-        .toLowerCase()
-        .includes(qLocal),
-    );
-  }, [debouncedSearch, searchMaterials?.data, rows, extraBrowseRows, issuable, search]);
+    if (isSearchReloading) return [];
+    const out = catalogMaterials.map((r: Resource) => {
+      const fromStock = stockByResourceId.get(r.id);
+      if (fromStock) return fromStock;
+      return extraBrowseRows.get(r.id) ?? syntheticStockRow(r, 0);
+    });
+    if (skipStockGate) return out;
+    return out.filter((r) => Number(r.balance) > 0);
+  }, [catalogMaterials, stockByResourceId, extraBrowseRows, skipStockGate, isSearchReloading]);
 
   /** Base-unit qty already in the cart for a resource (all rows). */
   const cartBaseNeedFor = (resourceId: string, extra?: { unit: string; qty: number }) => {
@@ -360,15 +397,14 @@ export function CheckoutCart({
   };
 
   const addFromCatalogRow = (row: StockSummaryRow) => {
-    const picked = searchMaterials?.data.find((r: Resource) => r.id === row.resourceId);
-    addItem(row.resourceId, picked);
+    addItem(row.resourceId, catalogMaterialById.get(row.resourceId));
   };
 
   const addItem = (resourceId: string, picked?: Resource) => {
     if (picked) ensureBrowseRow(picked);
     else {
-      const fromSearch = searchMaterials?.data.find((r: Resource) => r.id === resourceId);
-      if (fromSearch) ensureBrowseRow(fromSearch);
+      const fromCatalog = catalogMaterialById.get(resourceId);
+      if (fromCatalog) ensureBrowseRow(fromCatalog);
     }
     const row = rowFor(resourceId);
     const balance = Number(row?.balance ?? 0);
@@ -380,7 +416,7 @@ export function CheckoutCart({
         const next = (Number(existing.quantity) || 0) + 1;
         const unit = existing.unit || row?.unit || '';
         const stockNeed = toBaseQty(next, factorFor(resourceId, unit));
-        if (row && !deliverLater && stockNeed > balance + 1e-9) {
+        if (row && !skipStockGate && stockNeed > balance + 1e-9) {
           toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
           return;
         }
@@ -390,12 +426,12 @@ export function CheckoutCart({
         return;
       }
     }
-    if (row && !deliverLater && balance <= 0) {
+    if (row && !skipStockGate && balance <= 0) {
       toast.error(`${row.name} is out of stock`);
       return;
     }
     const unit = catalogFor(resourceId)?.unit || row?.unit || '';
-    if (row && !deliverLater && cartBaseNeedFor(resourceId, { unit, qty: 1 }) > balance + 1e-9) {
+    if (row && !skipStockGate && cartBaseNeedFor(resourceId, { unit, qty: 1 }) > balance + 1e-9) {
       toast.error(`Only ${balance} ${row.unit} of ${row.name} in stock`);
       return;
     }
@@ -445,7 +481,7 @@ export function CheckoutCart({
       const item = await apiFetch<BarcodeItem>(`/inventory/items/by-barcode/${encodeURIComponent(code.trim())}`);
       let row = rowFor(item.id);
       if (!row) {
-        if (!deliverLater) {
+        if (!skipStockGate) {
           toast.error(`${item.name} is not in stock at this store`);
           return;
         }
@@ -466,7 +502,7 @@ export function CheckoutCart({
   };
   /**
    * Per-line problem shown next to the line as the cashier types, and re-checked
-   * on submit. The server still enforces stock, so this is only fast feedback.
+   * on submit. Enterprise mailroom confirm does not block on current on-hand.
    */
   const lineIssue = (l: CartLine): string | null => {
     const row = rowFor(l.resourceId);
@@ -483,7 +519,7 @@ export function CheckoutCart({
       : toBaseQty(qty, factorFor(l.resourceId, unit));
     // Scheduled ("deliver later") orders may exceed current stock: stock only has
     // to exist on delivery day (see stockNote for the soft warning).
-    if (!deliverLater && stockNeed > balance + 1e-9) {
+    if (!skipStockGate && stockNeed > balance + 1e-9) {
       return stockNeed !== qty
         ? `Only ${balance} ${row.unit} in stock (need ${stockNeed} ${row.unit}).`
         : `Only ${balance} ${row.unit} in stock.`;
@@ -927,12 +963,22 @@ export function CheckoutCart({
           submitting
             ? deliverLater
               ? 'Scheduling…'
-              : 'Completing sale…'
+              : submitMode === 'mailroom'
+                ? 'Queuing…'
+                : 'Completing sale…'
             : deliverLater
               ? 'Schedule order'
-              : 'Charge & issue stock'
+              : submitMode === 'mailroom'
+                ? 'Confirm for dispatch'
+                : 'Charge & issue stock'
         }
-        accessibilityLabel={deliverLater ? 'Schedule order for later delivery' : 'Charge and issue stock'}
+        accessibilityLabel={
+          deliverLater
+            ? 'Schedule order for later delivery'
+            : submitMode === 'mailroom'
+              ? 'Confirm sale for mailroom dispatch'
+              : 'Charge and issue stock'
+        }
         variant="accent"
         fullWidth
         loading={submitting}
@@ -988,7 +1034,12 @@ export function CheckoutCart({
                       <Button label="Scan" accessibilityLabel="Scan barcode to add to cart" variant="secondary" onPress={() => setScannerOpen(true)} disabled={submitting} />
                     </View>
                   </View>
-                  <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+                  <ScrollView
+                    className="flex-1"
+                    keyboardShouldPersistTaps="handled"
+                    onScroll={onCatalogScroll}
+                    scrollEventThrottle={200}
+                  >
                     {catalog.map((r: StockSummaryRow) => {
                       const inCart = lines.find((l) => l.resourceId === r.resourceId);
                       const inCartQty = inCart ? (Number(inCart.quantity) || 0) : 0;
@@ -1027,6 +1078,8 @@ export function CheckoutCart({
                     })}
                     {catalog.length === 0 ? (
                       <Text className="text-xs text-muted py-8 text-center">No matching items with stock.</Text>
+                    ) : isFetchingNextPage ? (
+                      <Text className="text-xs text-muted py-3 text-center">Loading more…</Text>
                     ) : null}
                   </ScrollView>
                   {/* Floating mini cart bar once items are picked - switch to Cart. */}
@@ -1082,7 +1135,12 @@ export function CheckoutCart({
                   <Text className="flex-[1.2] text-[11px] font-bold text-muted uppercase text-right">Status</Text>
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase text-right">Add</Text>
                 </View>
-                <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  className="flex-1"
+                  keyboardShouldPersistTaps="handled"
+                  onScroll={onCatalogScroll}
+                  scrollEventThrottle={200}
+                >
                   {catalog.map((r: StockSummaryRow) => (
                     <Pressable
                       key={r.resourceId}
@@ -1112,6 +1170,8 @@ export function CheckoutCart({
                   ))}
                   {catalog.length === 0 ? (
                     <Text className="text-xs text-muted py-8 text-center">No matching items with stock.</Text>
+                  ) : isFetchingNextPage ? (
+                    <Text className="text-xs text-muted py-3 text-center">Loading more…</Text>
                   ) : null}
                 </ScrollView>
               </View>

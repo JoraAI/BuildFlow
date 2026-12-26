@@ -23,6 +23,7 @@ export * from './utils/date';
 export * from './utils/mailroom-sla';
 export * from './mailroom/partial-dispatch';
 export * from './mailroom/transitions';
+export * from './mailroom/checkout-mailroom';
 export * from './utils/procurement-eligibility';
 
 /* ------------------------------------------------------------------ */

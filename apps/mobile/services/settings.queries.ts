@@ -749,10 +749,11 @@ export interface CatalogLibraryItem {
 }
 
 export function useCatalogLibrary(search = '', category = '', enabled = true) {
-  const qs = new URLSearchParams({ search, category, page: '1', limit: '300' }).toString();
+  const trimmed = search.trim();
+  const qs = new URLSearchParams({ search: trimmed, category, page: '1', limit: '300' }).toString();
   return useQuery<{ items: CatalogLibraryItem[]; total: number; page: number; limit: number }>({
-    queryKey: catalogKeys.library(search, category),
-    queryFn: () => apiFetch(`/inventory/catalog/library?${qs}`),
+    queryKey: catalogKeys.library(trimmed, category),
+    queryFn: ({ signal }) => apiFetch(`/inventory/catalog/library?${qs}`, { signal }),
     enabled,
   });
 }

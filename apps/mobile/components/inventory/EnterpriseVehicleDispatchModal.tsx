@@ -38,7 +38,7 @@ export function EnterpriseVehicleDispatchModal({
   const { isPhone } = useViewport();
   const shipments = useOpenShipments(open);
   const dispatch = useDirectVehicleDispatch();
-  const fleetQ = useFleetVehicles(open);
+  const fleetQ = useFleetVehicles(true, { enabled: open });
   const { busy, run } = useBusy();
 
   const [rows, setRows] = useState<RowState[]>([]);

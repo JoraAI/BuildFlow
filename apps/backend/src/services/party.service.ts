@@ -158,6 +158,59 @@ export async function updateVendor(companyId: string, id: string, input: Partial
   });
 }
 
+/** Distinct name labels used to match bills/invoices to a party row. */
+export function partyMatchNames(party: {
+  name: string;
+  businessName?: string | null;
+}): string[] {
+  const out = new Set<string>();
+  const n = party.name?.trim();
+  if (n) out.add(n);
+  const b = party.businessName?.trim();
+  if (b) out.add(b);
+  return [...out];
+}
+
+/** Link bills/POs to a saved vendor by display name (case-insensitive). */
+export async function resolveVendorIdByName(
+  companyId: string,
+  vendorName: string | null | undefined,
+): Promise<string | null> {
+  const name = vendorName?.trim();
+  if (!name) return null;
+  const vendor = await prisma.vendor.findFirst({
+    where: {
+      companyId,
+      OR: [
+        { name: { equals: name, mode: 'insensitive' } },
+        { businessName: { equals: name, mode: 'insensitive' } },
+      ],
+    },
+    select: { id: true },
+  });
+  return vendor?.id ?? null;
+}
+
+/** Link invoices/credit notes to a saved customer by name (case-insensitive). */
+export async function resolveCustomerIdByName(
+  companyId: string,
+  clientName: string | null | undefined,
+): Promise<string | null> {
+  const name = clientName?.trim();
+  if (!name) return null;
+  const customer = await prisma.customer.findFirst({
+    where: {
+      companyId,
+      OR: [
+        { name: { equals: name, mode: 'insensitive' } },
+        { businessName: { equals: name, mode: 'insensitive' } },
+      ],
+    },
+    select: { id: true },
+  });
+  return customer?.id ?? null;
+}
+
 /** Hard delete. Linked docs keep vendorName / SetNull vendorId. */
 export async function deleteVendor(companyId: string, id: string) {
   await getVendor(companyId, id);

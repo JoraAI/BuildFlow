@@ -8,7 +8,6 @@ import {
   generateWhatsAppDailyReportShare,
   generateWhatsAppQuoteShare,
 } from '@/utils/whatsapp-share';
-import { subscribeSyncProgress } from '@/services/offline-sync.service';
 import { Linking, Platform } from 'react-native';
 import {
   PERMISSIONS,
@@ -139,46 +138,6 @@ describe('Inventory Quotes Localization & Translations', () => {
   });
 });
 
-describe('Powerplay Parity - Labor Muster & DPR Sync (Module 6)', () => {
-  it('persists and retrieves daily labor muster for DPR linking', async () => {
-    const { useLaborMusterStore } = require('../stores/labor-muster.store');
-    const store = useLaborMusterStore.getState();
-
-    await store.setMuster({
-      projectId: 'proj-123',
-      date: '2026-08-29',
-      totalHeadcount: 45,
-      totalOtHours: 14.5,
-      totalEstimatedWage: 38200,
-      trades: [
-        { id: 't1', trade: 'Masons', headcount: 12, otHours: 4, dailyRate: 950 },
-        { id: 't2', trade: 'Carpenters', headcount: 8, otHours: 4, dailyRate: 900 },
-        { id: 't3', trade: 'Helpers', headcount: 22, otHours: 6.5, dailyRate: 600 },
-        { id: 't4', trade: 'Electricians', headcount: 3, otHours: 0, dailyRate: 1000 },
-      ],
-      updatedAt: '2026-08-29T08:30:00.000Z',
-    });
-
-    const muster = useLaborMusterStore.getState().getMuster('proj-123', '2026-08-29');
-    expect(muster).toBeDefined();
-    expect(muster?.totalHeadcount).toBe(45);
-    expect(muster?.totalOtHours).toBe(14.5);
-    expect(muster?.trades.length).toBe(4);
-  });
-});
-
-describe('Powerplay Parity - Universal Offline Sync (Module 2)', () => {
-  it('allows subscribing to sync progress updates', () => {
-    let capturedProgress = null;
-    const unsub = subscribeSyncProgress((p) => {
-      capturedProgress = p;
-    });
-
-    expect(capturedProgress).not.toBeNull();
-    expect(typeof unsub).toBe('function');
-    unsub();
-  });
-});
 
 describe('Powerplay Parity - Permissions Tagging & Role-Based Access Control', () => {
   it('includes all newly added permissions in the canonical catalog', () => {

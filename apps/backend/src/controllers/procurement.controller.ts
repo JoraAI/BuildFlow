@@ -237,6 +237,32 @@ export async function issueStock(req: Request, res: Response) {
   return created(res, data);
 }
 
+export async function confirmCheckoutMailroom(req: Request, res: Response) {
+  const { companyId, id: userId, role } = req.user!;
+  const { confirmCheckoutMailroomSale } = await import('../services/checkout-mailroom.service');
+  const data = await confirmCheckoutMailroomSale(
+    companyId,
+    userId,
+    role,
+    req.params.id,
+    req.body,
+  );
+  await recordAudit({
+    companyId,
+    userId,
+    action: 'CREATE',
+    entityType: 'SalesOrder',
+    entityId: data.salesOrderId,
+    newValue: {
+      soNumber: data.soNumber,
+      draftInvoiceId: data.draftInvoiceId,
+      summary: 'checkout queued for mailroom dispatch',
+    },
+    ipAddress: req.ip,
+  });
+  return created(res, data);
+}
+
 export async function getBoqShortfalls(req: Request, res: Response) {
   const { companyId, id: userId, role } = req.user!;
   const data = await procurementService.getBoqShortfalls(companyId, userId, role, req.params.id);

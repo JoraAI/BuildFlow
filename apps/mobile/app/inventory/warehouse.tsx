@@ -43,6 +43,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 
@@ -412,13 +413,15 @@ export default function InventoryWarehouseScreen() {
   const rowStatus = (row: any): string =>
     tab === 'locations' ? (row.isActive ? 'ACTIVE' : 'INACTIVE') : row.status;
 
-  const query = filters.debouncedQuery;
+  const query = filters.apiSearchQuery;
   const status = filters.status;
-  const dataForTab = useMemo(
-    () => allDataForTab.filter((row) => matchesText(haystack(row), query) && matchesStatus(rowStatus(row), status)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allDataForTab, query, status, tab],
-  );
+  const dataForTab = useMemo(() => {
+    if (filters.isSearchReloading) return [];
+    return allDataForTab.filter(
+      (row) =>
+        (!query || matchesText(haystack(row), query)) && matchesStatus(rowStatus(row), status),
+    );
+  }, [allDataForTab, query, status, tab, filters.isSearchReloading]);
 
   const { listRef, focusedClassName } = useFocusedRow<{ id: string }>({
     focusId: filters.focusId,
@@ -468,6 +471,11 @@ export default function InventoryWarehouseScreen() {
         resultCount={{ shown: dataForTab.length, total: allDataForTab.length }}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
       />
     </>
   );

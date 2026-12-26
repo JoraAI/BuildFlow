@@ -30,6 +30,10 @@ import {
 } from '@/utils/navigation-paths';
 import { useCreateScheduledSale } from '@/services/sales.queries';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import {
+  inventorySearchHint,
+  useInventoryServerSearch,
+} from '@/hooks/useInventoryServerSearch';
 import { useWarehouses, useBarcodeLookup, type Warehouse } from '@/services/warehouse.queries';
 import DashboardCards, { KiranaKpiCards } from '@/components/inventory/DashboardCards';
 import AnomalyStrip from '@/components/inventory/AnomalyStrip';
@@ -44,11 +48,13 @@ import { useExpirySummary } from '@/services/expansion.queries';
 import {
   useStockSummary,
   useIssueStock,
+  useConfirmCheckoutMailroomSale,
   useAdjustStock,
   useImportOpeningStock,
   expansionKeys,
   type StockSummaryRow,
 } from '@/services/expansion.queries';
+import { isEnterpriseImSurface } from '@/constants/enterprise-surface';
 import { COLORS } from '@/constants';
 
 /** Shared desktop stock-table column widths (header + rows must match). */
@@ -157,20 +163,21 @@ export default function InventoryStockScreen() {
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.4): searchable stock rows.
   // INVENTORY_UX_POLISH (M4): 150ms debounce + match name/sku/itemCode/barcode/unit.
   const [stockSearch, setStockSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(stockSearch), 150);
-    return () => clearTimeout(t);
-  }, [stockSearch]);
+  const {
+    apiSearchQuery,
+    isSearchBelowMin,
+    isSearchReloading,
+  } = useInventoryServerSearch(stockSearch);
+  const stockSearchHint = inventorySearchHint(stockSearch, isSearchBelowMin, isSearchReloading);
   // Cross-nav (?q=…) seeds the search box; typing here stays local to the screen.
   const { query: paramQuery } = useInventoryListFilters();
   useEffect(() => {
     if (paramQuery) setStockSearch(paramQuery);
   }, [paramQuery]);
-  // Live filter as you type (150ms debounce). No Find button - search is automatic.
   const filteredSummary = useMemo(() => {
+    if (isSearchReloading) return [];
     const rows = summary ?? [];
-    const q = debouncedSearch.trim().toLowerCase();
+    const q = apiSearchQuery.toLowerCase();
     const matched = !q
       ? rows
       : rows.filter((r: StockSummaryRow) => {
@@ -188,8 +195,8 @@ export default function InventoryStockScreen() {
     return [...matched].sort((a, b) =>
       (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' }),
     );
-  }, [summary, debouncedSearch]);
-  const isSearchActive = debouncedSearch.trim().length > 0;
+  }, [summary, apiSearchQuery, isSearchReloading]);
+  const isSearchActive = apiSearchQuery.length > 0;
 
   // Camera Scan (or paste of a full barcode into search after scan) → API lookup → item detail.
   const [barcodeQuery, setBarcodeQuery] = useState('');
@@ -211,7 +218,9 @@ export default function InventoryStockScreen() {
     }
   }, [barcodeQuery, barcodeLookup.isError]);
 
+  const enterpriseImCheckout = isEnterpriseImSurface();
   const issueStock = useIssueStock(projectId);
+  const confirmCheckoutMailroom = useConfirmCheckoutMailroomSale(projectId);
   const createScheduledSale = useCreateScheduledSale();
   const adjustStock = useAdjustStock();
   const importOpening = useImportOpeningStock();
@@ -276,6 +285,30 @@ export default function InventoryStockScreen() {
   }) => {
     if (input.delivery) {
       await handleScheduledSale({ ...input, delivery: input.delivery });
+      return;
+    }
+    if (enterpriseImCheckout) {
+      try {
+        const result = await confirmCheckoutMailroom.mutateAsync({
+          ...input,
+          ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
+        });
+        const names = input.lines
+          .map((l) => {
+            const row = (summary ?? []).find((r: StockSummaryRow) => r.resourceId === l.resourceId);
+            return `${row?.name ?? 'Item'} ${l.quantity} ${l.unit ?? row?.unit ?? ''}`;
+          })
+          .join(', ');
+        toast.success(
+          `Order ${result.soNumber} queued for dispatch · ${names.trim()}${result.draftInvoiceId ? ' · draft invoice saved' : ''}`,
+        );
+        setIssueOpen(false);
+        setIssueInitialResourceId(null);
+        router.push('/inventory/mailroom?stage=to_be_dispatched' as never);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Could not confirm for dispatch');
+        throw e;
+      }
       return;
     }
     const prevBalances = new Map<string, number>();
@@ -542,18 +575,16 @@ export default function InventoryStockScreen() {
             ? undefined
             : () => router.push(inventoryMaterialsHref({ q: stockSearch.trim() || undefined }) as never)
         }
+        tertiaryLabel={
+          !isPhone && stockAdjustEnabled
+            ? translate('inventory.stock.importOpening', 'Import opening stock')
+            : undefined
+        }
+        onTertiary={
+          !isPhone && stockAdjustEnabled ? () => setOpeningOpen(true) : undefined
+        }
+        tertiaryDisabled={buffering}
       />
-      {!isPhone && stockAdjustEnabled ? (
-        <View className="px-4 pb-1 shrink-0 flex-row justify-end">
-          <Button
-            label={translate('inventory.stock.importOpening', 'Import opening stock')}
-            variant="secondary"
-            size="sm"
-            disabled={buffering}
-            onPress={() => setOpeningOpen(true)}
-          />
-        </View>
-      ) : null}
 
       {!isPhone && multiWarehouseEnabled ? (
         <View className="px-4 pb-3 shrink-0">{filtersBlock}</View>
@@ -586,6 +617,9 @@ export default function InventoryStockScreen() {
             />
           ) : null}
         </View>
+        {stockSearchHint ? (
+          <Text className="text-xs text-muted mt-1">{stockSearchHint}</Text>
+        ) : null}
         {isPhone ? (
           <View className="flex-row flex-wrap gap-2 mt-2">
             <Button
@@ -637,7 +671,7 @@ export default function InventoryStockScreen() {
         scrollEventThrottle={16}
         refreshControl={
           <RefreshControl
-            // User pull only — live stock poll sets isFetching every ~10s.
+            // User pull only — background stock poll runs every 3 minutes.
             refreshing={pullRefreshing}
             onRefresh={onRefresh}
             tintColor="#1E3A5F"
@@ -762,10 +796,16 @@ export default function InventoryStockScreen() {
                 title="Could not load stock"
                 description={error instanceof Error ? error.message : 'Check your connection and try again.'}
               />
+            ) : isSearchReloading ? (
+              <View className="gap-3">
+                {[1, 2, 3].map((i) => (
+                  <LoadingSkeleton key={i} className="rounded-xl h-16" />
+                ))}
+              </View>
             ) : isSearchActive ? (
               <EmptyState
                 title="No items match"
-                description={`No ${localizedItemsLabel.toLowerCase()} match “${debouncedSearch.trim()}”. Try a name, SKU, barcode or unit.`}
+                description={`No ${localizedItemsLabel.toLowerCase()} match “${apiSearchQuery}”. Try a name, SKU, barcode or unit.`}
               />
             ) : (
               <EmptyState
@@ -785,12 +825,18 @@ export default function InventoryStockScreen() {
       {posCheckoutEnabled ? (
         <CheckoutCart
           open={issueOpen}
-          submitting={issueStock.isPending || buffering || createScheduledSale.isPending}
+          submitting={
+            issueStock.isPending ||
+            confirmCheckoutMailroom.isPending ||
+            buffering ||
+            createScheduledSale.isPending
+          }
           rows={summary ?? []}
           itemLabel={itemLabel}
           initialResourceId={issueInitialResourceId}
+          submitMode={enterpriseImCheckout ? 'mailroom' : 'issue'}
           onClose={() => {
-            if (!buffering) {
+            if (!buffering && !confirmCheckoutMailroom.isPending) {
               setIssueOpen(false);
               setIssueInitialResourceId(null);
             }

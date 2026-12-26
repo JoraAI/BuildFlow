@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { inventoryListHref } from '@/utils/navigation-paths';
 
 function firstParam(v: string | string[] | undefined): string {
@@ -61,7 +61,13 @@ export function useInventoryListFilters(opts?: {
     lastApplied.current = next;
   }, [paramQ, paramStatus, paramTab, paramFocus]);
 
-  const debouncedQuery = useDebouncedValue(query, 300);
+  const {
+    debouncedQuery,
+    apiSearchQuery,
+    isSearchDebouncePending,
+    isSearchBelowMin,
+    isSearchReloading,
+  } = useInventoryServerSearch(query);
 
   const writeParams = useCallback(
     (patch: { q?: string; status?: string; tab?: string; focus?: string | null }) => {
@@ -159,6 +165,10 @@ export function useInventoryListFilters(opts?: {
     query: safeQuery,
     setQuery,
     debouncedQuery: safeDebouncedQuery,
+    apiSearchQuery,
+    isSearchDebouncePending,
+    isSearchBelowMin,
+    isSearchReloading,
     status,
     setStatus,
     tab,

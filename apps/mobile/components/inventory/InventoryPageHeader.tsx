@@ -16,6 +16,9 @@ export function InventoryPageHeader({
   primaryDisabled,
   secondaryLabel,
   onSecondary,
+  tertiaryLabel,
+  onTertiary,
+  tertiaryDisabled,
   onBack,
   backLabel = 'Back',
 }: {
@@ -26,15 +29,29 @@ export function InventoryPageHeader({
   primaryDisabled?: boolean;
   secondaryLabel?: string;
   onSecondary?: () => void;
+  tertiaryLabel?: string;
+  onTertiary?: () => void;
+  tertiaryDisabled?: boolean;
   onBack?: () => void;
   backLabel?: string;
 }) {
   const { isPhone, isDesktop } = useViewport();
   const actions =
-    (primaryLabel && onPrimary) || (secondaryLabel && onSecondary) ? (
+    (primaryLabel && onPrimary) ||
+    (secondaryLabel && onSecondary) ||
+    (tertiaryLabel && onTertiary) ? (
       <View className="flex-row items-center gap-2 flex-wrap">
         {secondaryLabel && onSecondary ? (
           <Button label={secondaryLabel} variant="secondary" size="sm" onPress={onSecondary} />
+        ) : null}
+        {tertiaryLabel && onTertiary ? (
+          <Button
+            label={tertiaryLabel}
+            variant="secondary"
+            size="sm"
+            disabled={tertiaryDisabled}
+            onPress={onTertiary}
+          />
         ) : null}
         {primaryLabel && onPrimary ? (
           <Button

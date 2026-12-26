@@ -14,6 +14,7 @@ import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/ui';
 import { useMaterials, type Resource, type ResourceKindFilter } from '@/services/estimate.queries';
+import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { MaterialThumbnail } from './MaterialThumbnail';
 
 export interface ProjectMaterial {
@@ -69,30 +70,25 @@ export function MaterialPicker({
   const [kind, setKind] = useState<ResourceKindFilter>(multiKind ? 'ALL' : 'MATERIAL');
   const noun = multiKind ? 'resource' : 'material';
   const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const { apiSearchQuery, isSearchReloading } = useInventoryServerSearch(search);
   const [showAll, setShowAll] = useState(false);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [search]);
-
   const hasProjectMaterials = !!projectMaterials && projectMaterials.length > 0;
-  const q = debouncedSearch.toLowerCase();
+  const q = apiSearchQuery.toLowerCase();
   // Picking a specific kind chip reveals the catalog for that kind right away
   // (e.g. Labour / Equipment rarely live in the "On this project" list).
   const kindChosen = multiKind && kind !== 'ALL';
   const showCatalogSection =
-    !hasProjectMaterials || showAll || debouncedSearch.length > 0 || kindChosen;
+    !hasProjectMaterials || showAll || apiSearchQuery.length > 0 || kindChosen;
 
   const { data, isLoading, isFetching } = useMaterials({
-    search: debouncedSearch,
+    search: apiSearchQuery,
     limit: 200,
     type: kind,
     // Only fetch catalog when it is visible (searching, expanded, or a kind chosen).
-    enabled: showCatalogSection,
+    enabled: showCatalogSection && !isSearchReloading,
   });
-  const catalogMaterials = data?.data ?? [];
+  const catalogMaterials = isSearchReloading ? [] : (data?.data ?? []);
   const total = data?.meta.total ?? catalogMaterials.length;
 
   // Project section is filtered by the active search term and kind chip.
@@ -108,14 +104,14 @@ export function MaterialPicker({
   const showProjectSection = hasProjectMaterials && filteredProjectMaterials.length > 0;
 
   const footer = useMemo(() => {
-    if (isLoading) return null;
+    if (isLoading || isSearchReloading) return 'Searching…';
     if (total === 0 && !showProjectSection) return emptyLabel;
     if (catalogMaterials.length < total && showCatalogSection) {
       return `Showing ${catalogMaterials.length} of ${total} - refine search to find more`;
     }
     if (showCatalogSection) return `${total} ${noun}${total === 1 ? '' : 's'}`;
     return null;
-  }, [emptyLabel, isLoading, catalogMaterials.length, total, showProjectSection, showCatalogSection]);
+  }, [emptyLabel, isLoading, isSearchReloading, catalogMaterials.length, total, showProjectSection, showCatalogSection, noun]);
 
   // MOB-PICK1: Polished row with checkmark when selected
   const renderRow = (
@@ -209,7 +205,7 @@ export function MaterialPicker({
           {/* Full catalog (secondary) */}
           {showCatalogSection && (
             <View>
-              {hasProjectMaterials && !showAll && debouncedSearch.length === 0 && !kindChosen ? null : (
+              {hasProjectMaterials && !showAll && apiSearchQuery.length === 0 && !kindChosen ? null : (
                 <>
                   {hasProjectMaterials && (
                     <Text className="text-[10px] font-semibold text-muted uppercase tracking-wide mb-1 mt-1">
@@ -239,7 +235,7 @@ export function MaterialPicker({
         ) : (
           <View className="flex-1" />
         )}
-        {hasProjectMaterials && !showAll && debouncedSearch.length === 0 && !kindChosen && (
+        {hasProjectMaterials && !showAll && apiSearchQuery.length === 0 && !kindChosen && (
           <Pressable
             onPress={() => setShowAll(true)}
             className="px-2 py-1 rounded bg-surface border border-border"

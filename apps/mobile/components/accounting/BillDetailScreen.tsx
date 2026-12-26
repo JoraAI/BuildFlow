@@ -12,7 +12,7 @@ import { OfflineBanner } from '@/components/common/OfflineBanner';
 import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { useViewport } from '@/hooks/useViewport';
 import { usePermission } from '@/hooks/usePermission';
-import { navigateAppBack, parseReturnTo, projectTabHref } from '@/utils/navigation';
+import { navigateAppBack, parseReturnTo } from '@/utils/navigation';
 import { alertAsync } from '@/utils/confirm';
 import { Linking } from 'react-native';
 import {
@@ -24,6 +24,7 @@ import {
   type BillLineItem,
 } from '@/services/accounting.queries';
 import { formatINR, formatDate } from '@/utils/format';
+import { round2 } from '@buildflow/shared';
 import { downloadReportPdf, reportPaths } from '@/services/report-download';
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'danger' | 'primary' | 'neutral'> = {
@@ -69,13 +70,7 @@ export function BillDetailScreen({
   const returnTo = parseReturnTo(returnToParam);
   const { data: bill, isLoading } = useBill(id ?? '');
   // Build a project-based return path if returnTo wasn't passed (defensive fallback).
-  const resolvedReturnTo =
-    returnTo ??
-    (inventoryMode
-      ? fallbackBackHref
-      : bill?.projectId
-        ? projectTabHref(bill.projectId, 'bills')
-        : null);
+  const resolvedReturnTo = returnTo ?? fallbackBackHref;
   const goBack = () => navigateAppBack(fallbackBackHref, resolvedReturnTo);
   const approveBill = useApproveBill();
   const recordPayment = useRecordBillPayment();
@@ -128,7 +123,7 @@ export function BillDetailScreen({
 
   const onRecordPayment = () => {
     setFormError(null);
-    const amount = parseFloat(paymentAmount);
+    const amount = round2(parseFloat(paymentAmount));
     if (isNaN(amount) || amount <= 0) {
       setFormError('Please enter a valid payment amount.');
       return;
@@ -170,9 +165,7 @@ export function BillDetailScreen({
   const metaCard = (
     <BillMetaCard
       bill={bill}
-      onOpenWorkOrder={
-        inventoryMode || !bill.workOrderId ? undefined : () => openWorkOrder(router, bill)
-      }
+      onOpenWorkOrder={undefined}
     />
   );
   const linesCard =
@@ -241,12 +234,6 @@ export function BillDetailScreen({
 
   const body = (
     <View className="gap-4">
-      {returnTo?.includes('subcontracts') && (
-        <View className="flex-row items-center gap-2 px-3 py-2 rounded-lg bg-primary/5 border border-primary/20">
-          <Ionicons name="arrow-back-circle-outline" size={18} color="#1E3A5F" />
-          <Text className="text-xs text-primary flex-1">Opened from project Subcontracts - Back returns there</Text>
-        </View>
-      )}
       <BillContextBanner bill={bill} />
       {heroCard}
       {metaCard}
@@ -326,11 +313,6 @@ export function BillDetailScreen({
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
-}
-
-function openWorkOrder(router: ReturnType<typeof useRouter>, bill: Bill) {
-  if (!bill.workOrderId || !bill.projectId) return;
-  router.push(projectTabHref(bill.projectId, 'subcontracts') as never);
 }
 
 function BillContextBanner({ bill }: { bill: Bill }) {
@@ -614,8 +596,8 @@ function BillActions({
             label="Payment amount (₹)"
             value={paymentAmount}
             onChangeText={onPaymentAmountChange}
-            keyboardType="numeric"
-            placeholder={String(balanceDue)}
+            keyboardType="decimal-pad"
+            placeholder={balanceDue.toFixed(2)}
           />
           <View className="flex-row gap-2 mt-3">
             <View className="flex-1">

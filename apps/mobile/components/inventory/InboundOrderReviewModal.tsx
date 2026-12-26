@@ -41,12 +41,19 @@ function isProcessingStatus(status: string): boolean {
   return status === 'EXTRACTING' || status === 'RECEIVED';
 }
 
+export type InboundMailroomWorkflowTransition = 'accept' | 'reject';
+
 export type InboundOrderReviewModalProps = {
   message: InboundOrderMessage | null;
   onClose: () => void;
   onAccepted: (salesOrderId?: string | null, soNumber?: string) => void;
   onRejected?: () => void;
   onDelete?: () => void;
+  /** When set (mailroom board), parent shows full-screen workflow overlay during accept/reject API work. */
+  onMailroomWorkflowTransition?: (
+    phase: 'start' | 'end',
+    context: InboundMailroomWorkflowTransition,
+  ) => void;
 };
 
 export function InboundOrderReviewModal({
@@ -55,6 +62,7 @@ export function InboundOrderReviewModal({
   onAccepted,
   onRejected,
   onDelete,
+  onMailroomWorkflowTransition,
 }: InboundOrderReviewModalProps) {
   const visible = message != null;
   const { isPhone, isTablet, isDesktop } = useViewport();
@@ -114,31 +122,37 @@ export function InboundOrderReviewModal({
         setPendingConfirm(true);
         return;
       }
-      if (editable) {
-        await patch.mutateAsync({
-          customerName: customerName.trim() || 'Unknown customer',
-          customerPhone: extract.customerPhone,
-          customerEmail: extract.customerEmail,
-          customerGstin: extract.customerGstin,
-          customerId: extract.customerId,
-          externalPoNumber: extract.externalPoNumber,
-          orderDate: extract.orderDate,
-          expectedDelivery: extract.expectedDelivery,
-          notes: extract.notes,
-          lines: lineSnapshot,
-        });
-      }
+      const mailroomTransition = onMailroomWorkflowTransition != null;
+      if (mailroomTransition) onMailroomWorkflowTransition('start', 'accept');
       try {
-        const accepted = await accept.mutateAsync(displayMessage.id);
-        onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
-      } catch (e) {
-        const msg =
-          e instanceof ApiError
-            ? e.message
-            : e instanceof Error
+        if (editable) {
+          await patch.mutateAsync({
+            customerName: customerName.trim() || 'Unknown customer',
+            customerPhone: extract.customerPhone,
+            customerEmail: extract.customerEmail,
+            customerGstin: extract.customerGstin,
+            customerId: extract.customerId,
+            externalPoNumber: extract.externalPoNumber,
+            orderDate: extract.orderDate,
+            expectedDelivery: extract.expectedDelivery,
+            notes: extract.notes,
+            lines: lineSnapshot,
+          });
+        }
+        try {
+          const accepted = await accept.mutateAsync(displayMessage.id);
+          onAccepted(accepted.salesOrderId, accepted.salesOrder?.soNumber);
+        } catch (e) {
+          const msg =
+            e instanceof ApiError
               ? e.message
-              : 'Could not confirm sales order';
-        toast.error(msg);
+              : e instanceof Error
+                ? e.message
+                : 'Could not confirm sales order';
+          toast.error(msg);
+        }
+      } finally {
+        if (mailroomTransition) onMailroomWorkflowTransition('end', 'accept');
       }
     });
   };
@@ -243,8 +257,14 @@ export function InboundOrderReviewModal({
                     variant="secondary"
                     onPress={() => {
                       void run(async () => {
-                        await reject.mutateAsync(displayMessage.id);
-                        onRejected?.();
+                        const mailroomTransition = onMailroomWorkflowTransition != null;
+                        if (mailroomTransition) onMailroomWorkflowTransition('start', 'reject');
+                        try {
+                          await reject.mutateAsync(displayMessage.id);
+                          onRejected?.();
+                        } finally {
+                          if (mailroomTransition) onMailroomWorkflowTransition('end', 'reject');
+                        }
                       });
                     }}
                   />

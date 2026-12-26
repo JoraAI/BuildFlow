@@ -3,7 +3,10 @@
  * Customers (AR) + Vendors (AP) - company-scoped, INVENTORY plan only.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import { Platform } from 'react-native';
+import * as Sharing from 'expo-sharing';
+import { apiFetch, apiDownload, type DownloadMimeType } from '@/lib/api-client';
+import { toast } from '@/components/ui';
 
 export interface PartyRow {
   id: string;
@@ -74,6 +77,41 @@ export function useVendorLedger(vendorId: string) {
     queryFn: () => apiFetch<PartyLedger>(`/inventory/parties/vendors/${vendorId}/ledger`),
     enabled: !!vendorId,
   });
+}
+
+const ledgerXlsxMime: DownloadMimeType =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** Download detailed party ledger Excel (statement + documents + per-payment rows). */
+export async function downloadPartyLedgerExcel(
+  kind: 'customer' | 'vendor',
+  partyId: string,
+  partyName: string,
+): Promise<void> {
+  const slug = partyName.replace(/[^a-zA-Z0-9]+/g, '-').slice(0, 40);
+  const path =
+    kind === 'customer'
+      ? `/inventory/parties/customers/${partyId}/ledger/export`
+      : `/inventory/parties/vendors/${partyId}/ledger/export`;
+  const filename = `${kind}-ledger-${slug}.xlsx`;
+  try {
+    const uri = await apiDownload(path, filename, ledgerXlsxMime);
+    if (uri && (await Sharing.isAvailableAsync())) {
+      try {
+        await Sharing.shareAsync(uri, {
+          mimeType: ledgerXlsxMime,
+          UTI: 'org.openxmlformats.spreadsheetml.sheet',
+        });
+      } catch (shareErr) {
+        const msg = shareErr instanceof Error ? shareErr.message : '';
+        if (!/cancel|dismiss/i.test(msg)) throw shareErr;
+      }
+    }
+    toast.success(Platform.OS === 'web' ? 'Excel download started' : 'Ledger Excel saved');
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Could not download ledger');
+    throw e;
+  }
 }
 
 function useList<T>(key: readonly unknown[], path: string, enabled = true) {

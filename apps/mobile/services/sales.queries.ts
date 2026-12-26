@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
-import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
+import { inventoryLiveQueryOptions, INVENTORY_LIST_POLL_MS } from '@/lib/inventory-live';
 
 export interface SalesOrderLine {
   id: string;
@@ -163,7 +163,7 @@ export function useSalesOrders() {
   return useQuery({
     queryKey: transactionKeys.salesOrders,
     queryFn: () => apiFetch<SalesOrder[]>('/inventory/transactions/sales-orders'),
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryLiveQueryOptions(INVENTORY_LIST_POLL_MS),
   });
 }
 
@@ -774,7 +774,7 @@ export function useScheduledOrders(from: string, to: string, enabled = true) {
         `/inventory/transactions/sales-orders/schedule?from=${from}&to=${to}`,
       ),
     enabled,
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryLiveQueryOptions(INVENTORY_LIST_POLL_MS),
   });
 }
 
@@ -785,7 +785,7 @@ export function useUpcomingDeliveries(limit = 30) {
       apiFetch<{ today: string; totalCount: number; overdueCount: number; orders: ScheduledOrder[] }>(
         `/inventory/transactions/sales-orders/schedule/upcoming?limit=${limit}`,
       ),
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryLiveQueryOptions(INVENTORY_LIST_POLL_MS),
   });
 }
 

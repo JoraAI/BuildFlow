@@ -15,6 +15,16 @@ config.resolver.nodeModulesPaths = [
 ];
 config.resolver.disableHierarchicalLookup = true;
 
+// Root hoists expo-modules-core@3 (SDK 54); Expo SDK 51 nests 1.12 under `expo/`.
+const expoSdkModulesCore = path.resolve(
+  workspaceRoot,
+  'node_modules/expo/node_modules/expo-modules-core',
+);
+config.resolver.extraNodeModules = {
+  ...(config.resolver.extraNodeModules ?? {}),
+  'expo-modules-core': expoSdkModulesCore,
+};
+
 // Apply NativeWind FIRST so its CSS transformer/resolver is registered,
 // then layer our web-shim resolver on top (deferring to NativeWind for CSS).
 config = withNativeWind(config, { input: './global.css' });
@@ -22,6 +32,12 @@ config = withNativeWind(config, { input: './global.css' });
 // Web shims: redirect native-only packages to no-op shims when bundling for web
 const nativeWindResolveRequest = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (moduleName === 'expo/virtual/env') {
+    return {
+      type: 'sourceFile',
+      filePath: path.resolve(projectRoot, 'shims/expo-virtual-env.js'),
+    };
+  }
   if (platform === 'web') {
     const webShims = {
       'react-native-maps': path.resolve(projectRoot, 'shims/react-native-maps.js'),

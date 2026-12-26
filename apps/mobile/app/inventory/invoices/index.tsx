@@ -21,6 +21,7 @@ import { inventoryInvoiceDetailHref } from '@/utils/navigation';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import {
@@ -82,7 +83,7 @@ export default function InventoryInvoicesScreen() {
             onPress={() =>
               void downloadOutstandingPdf('receivable', {
                 status: filters.status,
-                q: filters.debouncedQuery,
+                q: filters.apiSearchQuery,
               })
             }
           />
@@ -105,6 +106,11 @@ export default function InventoryInvoicesScreen() {
         onStatusChange={filters.setStatus}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
       />
     </>
   );
@@ -120,7 +126,8 @@ export default function InventoryInvoicesScreen() {
         buildDetailHref={inventoryInvoiceDetailHref}
         status={filters.status}
         onStatusChange={filters.setStatus}
-        query={filters.debouncedQuery}
+        query={filters.apiSearchQuery}
+        searchReloading={filters.isSearchReloading}
         focusId={filters.focusId}
         stickyFilters
         listChrome={<InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>}
@@ -428,7 +435,6 @@ function NewInvoiceModal({
             <LineEditor
               lines={lines}
               setLines={setLines}
-              addLinePlacement="footer"
               rateOverrides={effectiveRates}
               buyerRole={buyerRole}
               pickCache={pickCache}

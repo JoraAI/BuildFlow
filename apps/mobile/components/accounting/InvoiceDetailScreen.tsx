@@ -27,6 +27,7 @@ import {
 import { useRemindInvoice } from '@/services/inventory-gtm.queries';
 import { useAuthStore } from '@/stores/auth.store';
 import { formatINR, formatDate } from '@/utils/format';
+import { round2 } from '@buildflow/shared';
 import { downloadReportPdf, reportPaths } from '@/services/report-download';
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'danger' | 'primary' | 'neutral'> = {
@@ -119,9 +120,13 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
 
   const onRecordPayment = () => {
     setFormError(null);
-    const amount = parseFloat(paymentAmount);
+    const amount = round2(parseFloat(paymentAmount));
     if (isNaN(amount) || amount <= 0) {
       setFormError('Please enter a valid payment amount.');
+      return;
+    }
+    if (amount > balanceDue + 0.01) {
+      setFormError(`Amount cannot exceed balance due (${formatINR(balanceDue)}).`);
       return;
     }
     void (async () => {
@@ -318,8 +323,8 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
             label="Amount (Rs)"
             value={paymentAmount}
             onChangeText={setPaymentAmount}
-            keyboardType="numeric"
-            placeholder={balanceDue.toString()}
+            keyboardType="decimal-pad"
+            placeholder={balanceDue.toFixed(2)}
             error={formError ?? undefined}
           />
           {isInventoryShell ? (

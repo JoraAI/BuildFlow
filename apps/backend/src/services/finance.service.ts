@@ -12,6 +12,7 @@
 import { prisma } from '../lib/prisma';
 import type { Prisma } from '@prisma/client';
 import { normalizeStateCode } from './tally.service';
+import { partyMatchNames } from './party.service';
 
 function round4(n: number) {
   return Math.round(n * 10000) / 10000;
@@ -117,7 +118,7 @@ export async function getCustomerLedger(
 ): Promise<PartyLedger> {
   const customer = await prisma.customer.findFirst({
     where: { id: customerId, companyId },
-    select: { id: true, name: true },
+    select: { id: true, name: true, businessName: true },
   });
   if (!customer) {
     const err = new Error('Customer not found') as Error & { status?: number };
@@ -125,18 +126,54 @@ export async function getCustomerLedger(
     throw err;
   }
 
+  const invoiceStatuses = ['SENT', 'PAID', 'OVERDUE'] as const;
+  const nameLabels = partyMatchNames(customer);
+
   const [invoices, creditNotes] = await Promise.all([
     prisma.invoice.findMany({
-      where: { companyId, customerId, status: { in: ['SENT', 'PAID', 'OVERDUE'] } },
+      where: {
+        companyId,
+        status: { in: [...invoiceStatuses] },
+        OR: [
+          { customerId: customer.id },
+          ...nameLabels.map((label) => ({
+            clientName: { equals: label, mode: 'insensitive' as const },
+          })),
+        ],
+      },
       orderBy: { invoiceDate: 'asc' },
-      select: { invoiceNumber: true, invoiceDate: true, total: true, paidAmount: true },
+      select: {
+        id: true,
+        customerId: true,
+        invoiceNumber: true,
+        invoiceDate: true,
+        total: true,
+        paidAmount: true,
+      },
     }),
     prisma.creditNote.findMany({
-      where: { companyId, customerId, status: 'ISSUED' },
+      where: {
+        companyId,
+        status: 'ISSUED',
+        OR: [
+          { customerId: customer.id },
+          ...nameLabels.map((label) => ({
+            customerName: { equals: label, mode: 'insensitive' as const },
+          })),
+        ],
+      },
       orderBy: { creditDate: 'asc' },
       select: { creditNoteNumber: true, creditDate: true, total: true },
     }),
   ]);
+
+  const orphanInvoiceIds = invoices.filter((i) => !i.customerId).map((i) => i.id);
+  if (orphanInvoiceIds.length > 0) {
+    await prisma.invoice.updateMany({
+      where: { id: { in: orphanInvoiceIds }, companyId, customerId: null },
+      data: { customerId },
+    });
+  }
 
   const raw: Array<{ date: Date; type: LedgerEntry['type']; refNumber: string; amount: number }> = [];
   for (const inv of invoices) {
@@ -177,7 +214,7 @@ export async function getVendorLedger(
 ): Promise<PartyLedger> {
   const vendor = await prisma.vendor.findFirst({
     where: { id: vendorId, companyId },
-    select: { id: true, name: true },
+    select: { id: true, name: true, businessName: true },
   });
   if (!vendor) {
     const err = new Error('Vendor not found') as Error & { status?: number };
@@ -185,18 +222,57 @@ export async function getVendorLedger(
     throw err;
   }
 
+  const vendorBillStatuses = ['DRAFT', 'PENDING', 'APPROVED', 'PAID'] as const;
+  const nameLabels = partyMatchNames(vendor);
+
   const [bills, debitNotes] = await Promise.all([
     prisma.bill.findMany({
-      where: { companyId, vendorId, status: { in: ['PENDING', 'APPROVED', 'PAID'] } },
+      where: {
+        companyId,
+        status: { in: [...vendorBillStatuses] },
+        OR: [
+          { vendorId: vendor.id },
+          ...nameLabels.map((label) => ({
+            vendorName: { equals: label, mode: 'insensitive' as const },
+          })),
+        ],
+      },
       orderBy: { billDate: 'asc' },
-      select: { billNumber: true, billDate: true, total: true, paidAmount: true, paidAt: true },
+      select: {
+        id: true,
+        vendorId: true,
+        billNumber: true,
+        billDate: true,
+        total: true,
+        paidAmount: true,
+        paidAt: true,
+        status: true,
+      },
     }),
     prisma.debitNote.findMany({
-      where: { companyId, vendorId, status: 'ISSUED' },
+      where: {
+        companyId,
+        status: 'ISSUED',
+        OR: [
+          { vendorId: vendor.id },
+          ...nameLabels.map((label) => ({
+            vendorName: { equals: label, mode: 'insensitive' as const },
+          })),
+        ],
+      },
       orderBy: { debitDate: 'asc' },
       select: { debitNoteNumber: true, debitDate: true, total: true },
     }),
   ]);
+
+  // Repair older GRN bills that only stored vendorName (no vendorId link).
+  const orphanIds = bills.filter((b) => !b.vendorId).map((b) => b.id);
+  if (orphanIds.length > 0) {
+    await prisma.bill.updateMany({
+      where: { id: { in: orphanIds }, companyId, vendorId: null },
+      data: { vendorId },
+    });
+  }
 
   const raw: Array<{ date: Date; type: LedgerEntry['type']; refNumber: string; amount: number }> = [];
   for (const b of bills) {

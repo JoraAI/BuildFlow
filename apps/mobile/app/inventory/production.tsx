@@ -28,6 +28,7 @@ import {
 } from '@/services/b2b-buyer.queries';
 import { formatINR } from '@/utils/format';
 import { confirmAsync } from '@/utils/confirm';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 import { useRouter } from 'expo-router';
 
 type Tab = 'recipes' | 'production' | 'sales';
@@ -335,8 +336,12 @@ export default function ManufacturerProductionScreen() {
                 ))}
               </View>
             ) : null}
+            <LineAddRowButton
+              onPress={addIngredientLine}
+              label="Add line"
+              accessibilityLabel="Add ingredient line"
+            />
             <View className="flex-row flex-wrap gap-2 mt-3">
-              <Button label="Add line" variant="secondary" size="sm" onPress={addIngredientLine} />
               <Button
                 label={editingRecipeId ? 'Update recipe' : 'Save recipe'}
                 size="sm"

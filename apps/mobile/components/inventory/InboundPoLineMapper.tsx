@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import type { InboundOrderLine } from '@/services/inbound-orders.queries';
 import { useMaterials, type Resource } from '@/services/estimate.queries';
 import { useViewport } from '@/hooks/useViewport';
+import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { Badge } from '@/components/ui';
 
 const ROW_H = 72;
@@ -83,21 +84,21 @@ export function InboundPoLineMapper({
   const paneHeight = Math.min(420, Math.max(280, Math.floor(height * 0.45)));
   const [activeIdx, setActiveIdx] = useState(0);
   const [catalogSearch, setCatalogSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const { apiSearchQuery, isSearchReloading } = useInventoryServerSearch(catalogSearch);
   const [phonePane, setPhonePane] = useState<'lines' | 'catalog'>('lines');
   const catalogListRef = useRef<FlatList<Resource>>(null);
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(catalogSearch.trim()), 300);
-    return () => clearTimeout(t);
-  }, [catalogSearch]);
 
   useEffect(() => {
     const first = lines.findIndex((l) => l.keep !== false && !l.resourceId);
     setActiveIdx(first >= 0 ? first : 0);
   }, []);
 
-  const materialsQ = useMaterials({ type: 'MATERIAL', limit: 500, search: debouncedSearch || undefined });
+  const materialsQ = useMaterials({
+    type: 'MATERIAL',
+    limit: 500,
+    search: apiSearchQuery || undefined,
+    enabled: !isSearchReloading,
+  });
 
   const extrasById = useMemo(() => {
     const map = new Map<string, Resource>();
@@ -117,7 +118,7 @@ export function InboundPoLineMapper({
   }, [lines]);
 
   const catalogRows = useMemo(() => {
-    const fetched: Resource[] = materialsQ.data?.data ?? [];
+    const fetched: Resource[] = isSearchReloading ? [] : (materialsQ.data?.data ?? []);
     const ids = new Set(fetched.map((r: Resource) => r.id));
     const merged = [...fetched];
     for (const [id, stub] of extrasById) {
@@ -125,7 +126,7 @@ export function InboundPoLineMapper({
     }
     merged.sort((a, b) => a.name.localeCompare(b.name));
     return merged;
-  }, [materialsQ.data?.data, extrasById]);
+  }, [materialsQ.data?.data, extrasById, isSearchReloading]);
 
   const activeLine = lines[activeIdx];
   const suggestedIds = useMemo(

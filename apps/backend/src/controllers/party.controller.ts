@@ -5,6 +5,7 @@
 import { NextFunction, Request, Response } from 'express';
 import * as partyService from '../services/party.service';
 import * as financeService from '../services/finance.service';
+import * as partyLedgerExport from '../services/party-ledger-export.service';
 import { ok, created } from '../utils/response';
 
 export async function listCustomers(req: Request, res: Response, next: NextFunction) {
@@ -77,6 +78,40 @@ export async function getCustomerLedger(req: Request, res: Response, next: NextF
 export async function getVendorLedger(req: Request, res: Response, next: NextFunction) {
   try {
     ok(res, await financeService.getVendorLedger(req.user!.companyId, req.params.id));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportCustomerLedgerExcel(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { buffer, filename } = await partyLedgerExport.buildCustomerLedgerExcel(
+      req.user!.companyId,
+      req.params.id,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportVendorLedgerExcel(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { buffer, filename } = await partyLedgerExport.buildVendorLedgerExcel(
+      req.user!.companyId,
+      req.params.id,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   } catch (err) {
     next(err);
   }

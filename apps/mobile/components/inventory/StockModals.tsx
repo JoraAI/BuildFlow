@@ -17,6 +17,7 @@ import { apiFetch } from '@/lib/api-client';
 import type { Resource } from '@/services/estimate.queries';
 import { useResourcePickCache } from '@/components/inventory/ResourcePickerSelect';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): compact numeric/text cell
 // for table rows - no labeled Input (tall rows) inside a table.
@@ -648,7 +649,7 @@ export function MultiIssueStockModal({
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase">Batch</Text>
                   <Text className="w-20 text-[11px] font-bold text-muted uppercase text-right">Remove</Text>
                 </View>
-                <View className="border border-t-0 border-border rounded-b-lg mb-3">
+                <View className="border border-t-0 border-border rounded-b-lg">
                   {lines.map((line) => {
                     const row = rowFor(line.resourceId);
                     const unitOpts = unitOptionsFor(line.resourceId);
@@ -741,18 +742,28 @@ export function MultiIssueStockModal({
                   ) : null}
                 </View>
                 {!initialResourceId ? (
-                  <Button
-                    label={`+ Add ${itemLower}`}
-                    variant="secondary"
-                    size="sm"
-                    fullWidth
-                    disabled={
-                      submitting ||
-                      (!multiUnitOn &&
-                        !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
-                    }
-                    onPress={addLine}
-                  />
+                  <>
+                    <LineAddRowButton
+                      onPress={addLine}
+                      label="Add line"
+                      accessibilityLabel={`Add ${itemLower} line`}
+                      disabled={
+                        submitting ||
+                        (!multiUnitOn &&
+                          !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
+                      }
+                    />
+                    {!multiUnitOn &&
+                    !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)) ? (
+                      <Text className="text-[11px] text-muted mt-1">
+                        {`All on-hand ${itemLower}s are already on this list.`}
+                      </Text>
+                    ) : multiUnitOn ? (
+                      <Text className="text-[11px] text-muted mt-1">
+                        {`Same ${itemLower} can appear on multiple lines with different units.`}
+                      </Text>
+                    ) : null}
+                  </>
                 ) : null}
               </View>
             ) : (
@@ -837,17 +848,15 @@ export function MultiIssueStockModal({
                 })}
                 {!initialResourceId ? (
                   <>
-                    <Button
-                      label={`+ Add ${itemLower}`}
-                      variant="secondary"
-                      size="sm"
-                      fullWidth
+                    <LineAddRowButton
+                      onPress={addLine}
+                      label="Add line"
+                      accessibilityLabel={`Add ${itemLower} line`}
                       disabled={
                         submitting ||
                         (!multiUnitOn &&
                           !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
                       }
-                      onPress={addLine}
                     />
                     <Text className="text-[11px] text-muted mt-1 mb-1">
                       {!multiUnitOn &&

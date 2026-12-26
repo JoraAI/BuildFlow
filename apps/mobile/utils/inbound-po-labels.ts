@@ -15,6 +15,8 @@ export function inboundChannelLabel(channel: InboundOrderChannel | string): stri
       return 'Email';
     case 'UPLOAD':
       return 'Upload';
+    case 'CHECKOUT':
+      return 'Counter sale';
     default:
       return String(channel);
   }

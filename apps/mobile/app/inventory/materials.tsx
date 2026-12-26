@@ -48,7 +48,8 @@ import { useRouter } from 'expo-router';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
-import { matchesStatus, matchesText } from '@/utils/inventory-filters';
+import { matchesInventoryResourceSearch, matchesStatus } from '@/utils/inventory-filters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { inventoryProcurementHref } from '@/utils/navigation-paths';
 import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useInventoryVertical';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
@@ -139,7 +140,8 @@ export default function InventoryMaterialsScreen() {
   } = useMaterialsInfinite({
     limit: MATERIALS_PAGE_SIZE,
     type: 'MATERIAL',
-    search: filters.debouncedQuery,
+    search: filters.apiSearchQuery,
+    enabled: !filters.isSearchReloading,
   });
   const catalogTotal = materialsInfinite?.pages[0]?.meta.total ?? 0;
   const loadedCount = useMemo(
@@ -230,9 +232,10 @@ export default function InventoryMaterialsScreen() {
   };
 
   const materials = useMemo(() => {
+    if (filters.isSearchReloading) return [];
     const flat = materialsInfinite?.pages.flatMap((p) => p.data) ?? [];
     return flat.filter((r: Resource) => r.type === 'MATERIAL' || !r.type);
-  }, [materialsInfinite]);
+  }, [materialsInfinite, filters.isSearchReloading]);
 
   const allRows = useMemo<MaterialRow[]>(() => {
     const stockByResource = new Map<string, StockBalanceLiteRow>(
@@ -260,20 +263,19 @@ export default function InventoryMaterialsScreen() {
     () =>
       allRows.filter((row) => {
         const textOk =
-          !filters.debouncedQuery.trim() ||
-          matchesText(
-            [
-              row.name,
-              row.category,
-              row.resource.genericName,
-              row.resource.sku,
-              row.resource.itemCode,
-              row.resource.barcode,
-              row.resource.brandOrSpec,
-              row.resource.hsnSacCode,
-              row.key,
-            ],
-            filters.debouncedQuery,
+          !filters.apiSearchQuery ||
+          matchesInventoryResourceSearch(
+            {
+              name: row.name,
+              category: row.category,
+              genericName: row.resource.genericName,
+              sku: row.resource.sku,
+              itemCode: row.resource.itemCode,
+              barcode: row.resource.barcode,
+              brandOrSpec: row.resource.brandOrSpec,
+              hsnSacCode: row.resource.hsnSacCode,
+            },
+            filters.apiSearchQuery,
           );
         const statusOk = matchesStatus(row.stockState, filters.status);
         const kindOk =
@@ -282,7 +284,7 @@ export default function InventoryMaterialsScreen() {
           (row.resource.manufactureItemKind ?? 'MATERIAL') === kindFilter;
         return textOk && statusOk && kindOk;
       }),
-    [allRows, filters.debouncedQuery, filters.status, isManufacturer, kindFilter],
+    [allRows, filters.apiSearchQuery, filters.status, isManufacturer, kindFilter],
   );
 
   const onDelete = async (item: Resource) => {
@@ -331,6 +333,11 @@ export default function InventoryMaterialsScreen() {
       <InventoryFilterBar
         query={filters.query}
         onQueryChange={filters.setQuery}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
         placeholder={translate(
           'inventory.materials.searchLabel',
           `Search ${itemPluralLabel.toLowerCase()} - name, SKU, barcode, ${taxCode.short}`,
@@ -378,7 +385,9 @@ export default function InventoryMaterialsScreen() {
         className="flex-1"
         hasScreenFab={isPhone}
         chrome={pageChrome}
-        data={isLoading && !hasLoadedPages ? [] : rows}
+        data={
+          (isLoading && !hasLoadedPages) || filters.isSearchReloading ? [] : rows
+        }
         keyExtractor={(row: MaterialRow) => row.key}
         onEndReached={() => {
           if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
@@ -787,6 +796,7 @@ export default function InventoryMaterialsScreen() {
                 return;
               }
               toast.error(e instanceof Error ? e.message : `Could not add ${itemLabel.toLowerCase()}`);
+              throw e;
             }
           });
         }}
@@ -842,6 +852,7 @@ export default function InventoryMaterialsScreen() {
                 return;
               }
               toast.error(e instanceof Error ? e.message : 'Could not update material');
+              throw e;
             }
           });
         }}
@@ -1683,74 +1694,78 @@ function MaterialFormModal({
                         `No ${taxCodeShort} — auditors will flag ${taxCodeMissing.toLowerCase()} on GST packs.`,
                       );
                     }
-                    await onSubmit({
-                      name: name.trim(),
-                      type: 'MATERIAL',
-                      unit,
-                      rate: rateNum,
-                      mrp: mrpNum,
-                      costPrice: costNum,
-                      ...(showRoleRates
-                        ? { distributorRate: distNum, customerRate: custNum }
-                        : {}),
-                      gstRate: Number(gstRate) || 0,
-                      hsnSacCode: hsnSacCode.trim() || undefined,
-                      brandOrSpec: brandOrSpec.trim() || undefined,
-                      genericName: genericName.trim() || undefined,
-                      category: category.trim() || undefined,
-                      ...imagePatch,
-                      // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.6): item code field.
-                      itemCode: itemCode.trim() || undefined,
-                      sku: sku.trim() || undefined,
-                      barcode: barcode.trim() || undefined,
-                      secondaryUnit: multiUnitOn
-                        ? undefined
-                        : secondaryUnit.trim() || undefined,
-                      conversionFactor: multiUnitOn
-                        ? undefined
-                        : Number(conversionFactor) > 0
-                          ? Number(conversionFactor)
-                          : undefined,
-                      ...(multiUnitOn
-                        ? {
-                            units: [
-                              {
-                                unitName: unit,
-                                isBase: true,
-                                conversionToBase: 1,
-                              },
-                              ...altUnits
-                                .filter((a) => a.unitName.trim())
-                                .map((a) => ({
-                                  unitName: a.unitName.trim(),
-                                  isBase: false,
-                                  conversionToBase: Number(a.conversionToBase) || 1,
-                                  rate: a.rate.trim() === '' ? null : Number(a.rate),
-                                  distributorRate:
-                                    a.distributorRate.trim() === ''
-                                      ? null
-                                      : Number(a.distributorRate),
-                                  customerRate:
-                                    a.customerRate.trim() === ''
-                                      ? null
-                                      : Number(a.customerRate),
-                                  costPrice:
-                                    a.costPrice.trim() === '' ? null : Number(a.costPrice),
-                                })),
-                            ],
-                          }
-                        : {}),
-                      reorderPoint: reorderPoint === '' ? undefined : Number(reorderPoint),
-                      ...(showExpiryTracking ? { trackingMode } : {}),
-                      ...(showManufactureKind
-                        ? { manufactureItemKind }
-                        : {}),
-                      preferredVendorId: preferredVendorId || undefined,
-                      reorderQty: reorderQty === '' ? undefined : Number(reorderQty),
-                      leadTimeDays: leadTimeDays === '' ? undefined : Number(leadTimeDays),
-                      openingQty: openingNum,
-                    });
-                    reset();
+                    try {
+                      await onSubmit({
+                        name: name.trim(),
+                        type: 'MATERIAL',
+                        unit,
+                        rate: rateNum,
+                        mrp: mrpNum,
+                        costPrice: costNum,
+                        ...(showRoleRates
+                          ? { distributorRate: distNum, customerRate: custNum }
+                          : {}),
+                        gstRate: Number(gstRate) || 0,
+                        hsnSacCode: hsnSacCode.trim() || undefined,
+                        brandOrSpec: brandOrSpec.trim() || undefined,
+                        genericName: genericName.trim() || undefined,
+                        category: category.trim() || undefined,
+                        ...imagePatch,
+                        // INVENTORY_HORIZONTAL_PLATFORM (Phase 8.6): item code field.
+                        itemCode: itemCode.trim() || undefined,
+                        sku: sku.trim() || undefined,
+                        barcode: barcode.trim() || undefined,
+                        secondaryUnit: multiUnitOn
+                          ? undefined
+                          : secondaryUnit.trim() || undefined,
+                        conversionFactor: multiUnitOn
+                          ? undefined
+                          : Number(conversionFactor) > 0
+                            ? Number(conversionFactor)
+                            : undefined,
+                        ...(multiUnitOn
+                          ? {
+                              units: [
+                                {
+                                  unitName: unit,
+                                  isBase: true,
+                                  conversionToBase: 1,
+                                },
+                                ...altUnits
+                                  .filter((a) => a.unitName.trim())
+                                  .map((a) => ({
+                                    unitName: a.unitName.trim(),
+                                    isBase: false,
+                                    conversionToBase: Number(a.conversionToBase) || 1,
+                                    rate: a.rate.trim() === '' ? null : Number(a.rate),
+                                    distributorRate:
+                                      a.distributorRate.trim() === ''
+                                        ? null
+                                        : Number(a.distributorRate),
+                                    customerRate:
+                                      a.customerRate.trim() === ''
+                                        ? null
+                                        : Number(a.customerRate),
+                                    costPrice:
+                                      a.costPrice.trim() === '' ? null : Number(a.costPrice),
+                                  })),
+                              ],
+                            }
+                          : {}),
+                        reorderPoint: reorderPoint === '' ? undefined : Number(reorderPoint),
+                        ...(showExpiryTracking ? { trackingMode } : {}),
+                        ...(showManufactureKind
+                          ? { manufactureItemKind }
+                          : {}),
+                        preferredVendorId: preferredVendorId || undefined,
+                        reorderQty: reorderQty === '' ? undefined : Number(reorderQty),
+                        leadTimeDays: leadTimeDays === '' ? undefined : Number(leadTimeDays),
+                        openingQty: openingNum,
+                      });
+                      reset();
+                    } catch {
+                      // Parent shows toast; keep form values for retry.
+                    }
                   })();
                 }}
               />

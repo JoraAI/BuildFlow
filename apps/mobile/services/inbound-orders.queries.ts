@@ -2,7 +2,7 @@
  * Inbound customer POs → draft Sales Orders.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { INBOUND_PO_POLL_MS, inventoryLiveQueryOptions } from '@/lib/inventory-live';
 import { invalidateTransactions } from '@/services/sales.queries';
@@ -186,7 +186,7 @@ export type MailroomBoardLine = {
 };
 
 export type MailroomPoCard = {
-  inboundId: string;
+  inboundId: string | null;
   salesOrderId: string;
   soNumber: string;
   customerName: string;
@@ -363,7 +363,11 @@ function mailroomBoardQueryString(
   return `/inventory/inbound-orders/mailroom-board?${qs}`;
 }
 
-export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters) {
+export function useMailroomBoard(
+  enabled = true,
+  filters?: MailroomBoardFilters,
+  fetchEnabled = true,
+) {
   const [tailPages, setTailPages] = useState<MailroomTailPageEntry[]>([]);
   const [loadingMoreAccepted, setLoadingMoreAccepted] = useState(false);
   const [loadingMoreIncoming, setLoadingMoreIncoming] = useState(false);
@@ -395,8 +399,10 @@ export function useMailroomBoard(enabled = true, filters?: MailroomBoardFilters)
 
   const query = useQuery({
     queryKey: [...MAILROOM_KEY, filters ?? {}, 'single-page'],
-    enabled,
-    queryFn: () => apiFetch<MailroomBoard>(mailroomBoardQueryString(filters)),
+    enabled: enabled && fetchEnabled,
+    queryFn: ({ signal }) =>
+      apiFetch<MailroomBoard>(mailroomBoardQueryString(filters), { signal }),
+    placeholderData: keepPreviousData,
     ...inventoryLiveQueryOptions(INBOUND_PO_POLL_MS),
   });
 

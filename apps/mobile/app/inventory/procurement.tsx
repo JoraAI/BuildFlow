@@ -41,6 +41,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { matchesText } from '@/utils/inventory-filters';
 import { inventoryBillsHref } from '@/utils/navigation-paths';
 import { useVendors, type PartyRow } from '@/services/party.queries';
@@ -50,6 +51,7 @@ import {
   inventoryPageListPadding,
 } from '@/components/inventory/InventoryScreenList';
 import { ScanInvoiceModal } from '@/components/inventory/ScanInvoiceModal';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 
 const APPROVAL_COLOR: Record<string, 'warning' | 'success' | 'danger' | 'neutral'> = {
   DRAFT: 'neutral',
@@ -238,6 +240,11 @@ export default function InventoryProcurementScreen() {
       <InventoryFilterBar
         query={filters.query}
         onQueryChange={filters.setQuery}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
         placeholder={SEARCH_PLACEHOLDER[section]}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
@@ -266,7 +273,8 @@ export default function InventoryProcurementScreen() {
           listChrome={scrollingChrome}
           isLoading={reqLoading}
           requisitions={requisitions ?? []}
-          query={filters.debouncedQuery}
+          query={filters.apiSearchQuery}
+          searchReloading={filters.isSearchReloading}
           indentLabel={indentLabel}
           indentLabelPlural={indentLabelPlural}
           onCreatePo={openCreatePoForIndent}
@@ -277,7 +285,8 @@ export default function InventoryProcurementScreen() {
         <OrdersSection
           listChrome={scrollingChrome}
           requisitions={requisitions ?? []}
-          query={filters.debouncedQuery}
+          query={filters.apiSearchQuery}
+          searchReloading={filters.isSearchReloading}
           isLoading={reqLoading}
           onRecordGrn={openRecordGrnForPo}
           onApprovePo={async (poId) => {
@@ -305,7 +314,8 @@ export default function InventoryProcurementScreen() {
         <GrnsSection
           listChrome={scrollingChrome}
           requisitions={requisitions ?? []}
-          query={filters.debouncedQuery}
+          query={filters.apiSearchQuery}
+          searchReloading={filters.isSearchReloading}
           isLoading={reqLoading}
           onGoToOrders={() => setSection('orders')}
         />
@@ -315,7 +325,8 @@ export default function InventoryProcurementScreen() {
         <ReorderSection
           listChrome={scrollingChrome}
           suggestions={suggestions ?? []}
-          query={filters.debouncedQuery}
+          query={filters.apiSearchQuery}
+          searchReloading={filters.isSearchReloading}
           isLoading={reorderLoading}
           ordering={orderReorder.isPending}
           itemLabel={getInventoryLabel('item', labelMode)}
@@ -434,6 +445,7 @@ function IndentsSection({
   isLoading,
   requisitions,
   query,
+  searchReloading = false,
   indentLabel,
   indentLabelPlural,
   onCreatePo,
@@ -442,6 +454,7 @@ function IndentsSection({
   isLoading: boolean;
   requisitions: Requisition[];
   query: string;
+  searchReloading?: boolean;
   indentLabel: string;
   indentLabelPlural: string;
   onCreatePo: (requisitionId: string) => void;
@@ -450,13 +463,14 @@ function IndentsSection({
   const { isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const rows = useMemo(
-    () =>
-      requisitions.filter((r) =>
-        matchesText([r.reqNumber, r.notes, ...r.lines.map((l) => l.resource?.name)], query),
-      ),
-    [requisitions, query],
-  );
+  const rows = useMemo(() => {
+    if (searchReloading) return [];
+    return requisitions.filter((r) =>
+      !query
+        ? true
+        : matchesText([r.reqNumber, r.notes, ...r.lines.map((l) => l.resource?.name)], query),
+    );
+  }, [requisitions, query, searchReloading]);
   const indentLines = (item: Requisition): PreviewLine[] =>
     item.lines.map((l) => ({
       key: l.id,
@@ -709,23 +723,14 @@ function CreateIndentModal({
         approved instantly - you can raise a purchase order against it right away. Add multiple{' '}
         {indentLabel === 'Indent' ? 'materials' : 'items'} to procure them in one go.
       </Text>
-      <View className="flex-row items-end justify-between gap-2 mb-2">
-        <View className="flex-1 min-w-0">
-          <Text className="text-sm font-bold text-text">Items</Text>
-          <Text className="text-[11px] text-muted mt-0.5">
-            Add {itemLabel.toLowerCase()}s and quantities to request.
-          </Text>
-        </View>
-        <Button
-          label={`Add ${itemLabel.toLowerCase()}`}
-          variant="secondary"
-          size="sm"
-          disabled={saving || lines.some((l) => !l.resourceId)}
-          onPress={addLine}
-        />
+      <View className="mb-2">
+        <Text className="text-sm font-bold text-text">Items</Text>
+        <Text className="text-[11px] text-muted mt-0.5">
+          Add {itemLabel.toLowerCase()}s and quantities to request.
+        </Text>
       </View>
       {tableMode ? (
-        <View className="rounded-xl border border-border overflow-hidden bg-card mb-3">
+        <View className="rounded-xl border border-border overflow-hidden bg-card">
           <View className="flex-row items-center px-3 py-2 bg-surface border-b border-border gap-2">
             <Text className="flex-[2.4] text-[11px] font-bold text-muted uppercase">{itemLabel}</Text>
             <Text className="w-[100px] text-[11px] font-bold text-muted uppercase">Qty</Text>
@@ -792,7 +797,7 @@ function CreateIndentModal({
           })}
         </View>
       ) : (
-        <View className="gap-2 mb-3">
+        <View className="gap-2">
           {lines.map((line, idx) => {
             const r = resourceFor(line.resourceId);
             const unitOpts = unitOptionsFor(line.resourceId);
@@ -845,6 +850,13 @@ function CreateIndentModal({
           })}
         </View>
       )}
+      <LineAddRowButton
+        onPress={addLine}
+        label="Add line"
+        accessibilityLabel={`Add ${itemLabel.toLowerCase()} line`}
+        disabled={saving}
+      />
+      <View className="h-2" />
       <Input label="Notes (optional)" value={notes} onChangeText={setNotes} multiline />
       {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
       <View className="h-4" />
@@ -927,6 +939,7 @@ function OrdersSection({
   listChrome,
   requisitions,
   query,
+  searchReloading = false,
   isLoading,
   onRecordGrn,
   onApprovePo,
@@ -938,6 +951,7 @@ function OrdersSection({
   listChrome?: React.ReactNode;
   requisitions: Requisition[];
   query: string;
+  searchReloading?: boolean;
   isLoading?: boolean;
   onRecordGrn: (purchaseOrderId: string) => void;
   onApprovePo: (purchaseOrderId: string) => Promise<void>;
@@ -947,13 +961,14 @@ function OrdersSection({
   itemLabel: string;
 }) {
   const router = useRouter();
-  const pos = useMemo(
-    () =>
-      allPurchaseOrders(requisitions).filter((po) =>
-        matchesText([po.poNumber, po.vendorName, ...po.lines.map((l) => l.resource?.name)], query),
-      ),
-    [requisitions, query],
-  );
+  const pos = useMemo(() => {
+    if (searchReloading) return [];
+    return allPurchaseOrders(requisitions).filter((po) =>
+      !query
+        ? true
+        : matchesText([po.poNumber, po.vendorName, ...po.lines.map((l) => l.resource?.name)], query),
+    );
+  }, [requisitions, query, searchReloading]);
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop/tablet tables.
   const { isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
@@ -1138,30 +1153,33 @@ function GrnsSection({
   listChrome,
   requisitions,
   query,
+  searchReloading = false,
   isLoading,
   onGoToOrders,
 }: {
   listChrome?: React.ReactNode;
   requisitions: Requisition[];
   query: string;
+  searchReloading?: boolean;
   isLoading?: boolean;
   onGoToOrders: () => void;
 }) {
   const router = useRouter();
-  const grns = useMemo(
-    () =>
-      allPurchaseOrders(requisitions)
-        .flatMap((po) =>
-          (po.goodsReceipts ?? []).map((g) => ({
-            ...g,
-            poNumber: po.poNumber,
-            vendorName: po.vendorName,
-            poLines: po.lines,
-          })),
-        )
-        .filter((g) => matchesText([g.grnNumber, g.poNumber, g.vendorName], query)),
-    [requisitions, query],
-  );
+  const grns = useMemo(() => {
+    if (searchReloading) return [];
+    return allPurchaseOrders(requisitions)
+      .flatMap((po) =>
+        (po.goodsReceipts ?? []).map((g) => ({
+          ...g,
+          poNumber: po.poNumber,
+          vendorName: po.vendorName,
+          poLines: po.lines,
+        })),
+      )
+      .filter((g) =>
+        !query ? true : matchesText([g.grnNumber, g.poNumber, g.vendorName], query),
+      );
+  }, [requisitions, query, searchReloading]);
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop/tablet tables.
   const { isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
@@ -1307,6 +1325,7 @@ function ReorderSection({
   listChrome,
   suggestions: allSuggestions,
   query,
+  searchReloading = false,
   isLoading,
   ordering,
   itemLabel,
@@ -1315,16 +1334,19 @@ function ReorderSection({
   listChrome?: React.ReactNode;
   suggestions: ReorderSuggestion[];
   query: string;
+  searchReloading?: boolean;
   isLoading?: boolean;
   ordering: boolean;
   itemLabel: string;
   onOrder: (resourceIds: string[]) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const suggestions = useMemo(
-    () => allSuggestions.filter((s) => matchesText([s.name, s.preferredVendor?.name], query)),
-    [allSuggestions, query],
-  );
+  const suggestions = useMemo(() => {
+    if (searchReloading) return [];
+    return allSuggestions.filter((s) =>
+      !query ? true : matchesText([s.name, s.preferredVendor?.name], query),
+    );
+  }, [allSuggestions, query, searchReloading]);
   return (
     <FlatList
       className="flex-1"
@@ -1439,6 +1461,7 @@ function CreatePOModal({
   onSubmit: (input: {
     poNumber?: string;
     vendorName: string;
+    vendorId?: string;
     requisitionId: string;
     lines: Array<{ resourceId: string; quantity: number; unit: string; rate: number }>;
   }) => Promise<void>;
@@ -1531,6 +1554,7 @@ function CreatePOModal({
       await onSubmit({
         poNumber: poNumber.trim() || undefined,
         vendorName,
+        ...(vendorId ? { vendorId } : {}),
         requisitionId,
         lines,
       });

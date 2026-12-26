@@ -20,6 +20,7 @@ import {
   type MailroomBoardFilterInput,
   type MailroomBoardQueryInput,
   mailroomPartialAgingTier,
+  CHECKOUT_MAILROOM_NOTES_MARKER,
 } from '@buildflow/shared';
 import {
   applyPartialHoldsForLines,
@@ -49,6 +50,12 @@ import {
 
 const VEHICLE_CODE = 'V1';
 const QTY_EPS = 0.0001;
+
+/** Fully dispatched mailroom SOs are marked DELIVERED but must remain on the Dispatched lane. */
+function salesOrderVisibleOnMailroomBoard(so: { status: string } | null | undefined): boolean {
+  if (!so) return false;
+  return so.status === 'CONFIRMED' || so.status === 'DELIVERED';
+}
 
 const MAILROOM_ACCEPTED_PAGE_SIZE = 200;
 const MAILROOM_INCOMING_PAGE_SIZE = 50;
@@ -179,7 +186,7 @@ type BoardLine = {
 };
 
 type BoardCard = {
-  inboundId: string;
+  inboundId: string | null;
   salesOrderId: string;
   soNumber: string;
   customerName: string;
@@ -339,7 +346,7 @@ function assembleBoardCard(
   const hasDelayedLine = cardLines.some((l) => l.partialHold?.delayed === true);
 
   return {
-    inboundId: row.id,
+    inboundId: row.id || null,
     salesOrderId: so.id,
     soNumber: so.soNumber,
     customerName: so.customerName,
@@ -369,6 +376,7 @@ function buildCardsForLane(
 ): BoardCard[] {
   return buildAllMailroomBoardColumns(
     inboundAccepted,
+    [],
     openByLineId,
     today,
     defaultDays,
@@ -395,8 +403,92 @@ export type MailroomBoardColumns = {
   dispatched: BoardCard[];
 };
 
+type CheckoutSoForBoard = NonNullable<InboundWithSo['salesOrder']> & {
+  orderDate: Date;
+  createdAt: Date;
+};
+
+async function loadCheckoutMailroomSalesOrders(
+  companyId: string,
+  projectId: string,
+): Promise<CheckoutSoForBoard[]> {
+  const linked = await prisma.inboundOrderMessage.findMany({
+    where: { companyId, status: 'ACCEPTED', salesOrderId: { not: null } },
+    select: { salesOrderId: true },
+  });
+  const exclude = new Set(linked.map((r) => r.salesOrderId!).filter(Boolean));
+
+  const orders = await prisma.salesOrder.findMany({
+    where: {
+      companyId,
+      projectId,
+      status: { in: ['CONFIRMED', 'DELIVERED'] },
+      notes: { contains: CHECKOUT_MAILROOM_NOTES_MARKER },
+    },
+    include: { lines: true },
+    orderBy: { createdAt: 'desc' },
+    take: MAILROOM_BOARD_MAX_ACCEPTED,
+  });
+  return orders.filter((o) => !exclude.has(o.id)) as CheckoutSoForBoard[];
+}
+
+function appendMailroomCardsForSalesOrder(
+  row: InboundWithSo,
+  columns: MailroomBoardColumns,
+  openByLineId: Map<string, OpenShipmentRow>,
+  today: string,
+  defaultDays: number,
+  holdByLineId: Map<string, PartialHoldView>,
+): void {
+  const so = row.salesOrder;
+  if (!so || !salesOrderVisibleOnMailroomBoard(so)) return;
+
+  const extract = row.extractJson as { externalPoNumber?: string | null } | null;
+  const poOnOutstandingLane = so.lines.some((sol) => sol.mailroomLane === 'PARTIAL_DISPATCHED');
+  const byLane = new Map<MailroomLane, BoardLine[]>();
+  for (const lane of MAILROOM_BOARD_LANES) {
+    byLane.set(lane, []);
+  }
+
+  for (const sol of so.lines) {
+    const open = openByLineId.get(sol.id);
+    const remainingQty = open?.remainingQty ?? 0;
+    const hasActivePartialHold = holdByLineId.has(sol.id);
+    const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
+    const boardLine: BoardLine = {
+      salesOrderLineId: sol.id,
+      itemName: sol.itemName,
+      remainingQty,
+      unit: sol.unit,
+      reservedQty: open?.reservedQty ?? 0,
+      shipBy,
+      sla: shipBySla(shipBy, today),
+      mailroomLane: sol.mailroomLane,
+      deliveredQty: Number(sol.deliveredQty),
+      orderedQty: Number(sol.quantity),
+      rate: Number(sol.rate),
+      partialHold: holdByLineId.get(sol.id),
+    };
+
+    for (const lane of MAILROOM_BOARD_LANES) {
+      if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
+        if (remainingQty <= QTY_EPS) continue;
+      } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
+        continue;
+      }
+      byLane.get(lane)!.push(boardLine);
+    }
+  }
+
+  for (const lane of MAILROOM_BOARD_LANES) {
+    const card = assembleBoardCard(row, so, extract, byLane.get(lane)!, lane);
+    if (card) columns[laneColumnKey(lane)].push(card);
+  }
+}
+
 function buildAllMailroomBoardColumns(
   inboundAccepted: InboundWithSo[],
+  checkoutOrders: CheckoutSoForBoard[],
   openByLineId: Map<string, OpenShipmentRow>,
   today: string,
   defaultDays: number,
@@ -410,50 +502,26 @@ function buildAllMailroomBoardColumns(
   };
 
   for (const row of inboundAccepted) {
-    const so = row.salesOrder;
-    if (!so || so.status !== 'CONFIRMED') continue;
+    appendMailroomCardsForSalesOrder(row, columns, openByLineId, today, defaultDays, holdByLineId);
+  }
 
-    const extract = row.extractJson as { externalPoNumber?: string | null } | null;
-    const poOnOutstandingLane = so.lines.some((sol) => sol.mailroomLane === 'PARTIAL_DISPATCHED');
-    const byLane = new Map<MailroomLane, BoardLine[]>();
-    for (const lane of MAILROOM_BOARD_LANES) {
-      byLane.set(lane, []);
-    }
-
-    for (const sol of so.lines) {
-      const open = openByLineId.get(sol.id);
-      const remainingQty = open?.remainingQty ?? 0;
-      const hasActivePartialHold = holdByLineId.has(sol.id);
-      const shipBy = lineShipByDate(sol.promisedShipBy, so.expectedDelivery, row.receivedAt, defaultDays);
-      const boardLine: BoardLine = {
-        salesOrderLineId: sol.id,
-        itemName: sol.itemName,
-        remainingQty,
-        unit: sol.unit,
-        reservedQty: open?.reservedQty ?? 0,
-        shipBy,
-        sla: shipBySla(shipBy, today),
-        mailroomLane: sol.mailroomLane,
-        deliveredQty: Number(sol.deliveredQty),
-        orderedQty: Number(sol.quantity),
-        rate: Number(sol.rate),
-        partialHold: holdByLineId.get(sol.id),
-      };
-
-      for (const lane of MAILROOM_BOARD_LANES) {
-        if (lane === 'PARTIAL_DISPATCHED' && poOnOutstandingLane) {
-          if (remainingQty <= QTY_EPS) continue;
-        } else if (!mailroomLineInBoardColumn(lane, sol, remainingQty, { hasActivePartialHold })) {
-          continue;
-        }
-        byLane.get(lane)!.push(boardLine);
-      }
-    }
-
-    for (const lane of MAILROOM_BOARD_LANES) {
-      const card = assembleBoardCard(row, so, extract, byLane.get(lane)!, lane);
-      if (card) columns[laneColumnKey(lane)].push(card);
-    }
+  for (const so of checkoutOrders) {
+    const receivedAt = so.orderDate ?? so.createdAt;
+    const row: InboundWithSo = {
+      id: '',
+      channel: 'CHECKOUT',
+      receivedAt,
+      extractJson: null,
+      salesOrder: {
+        id: so.id,
+        soNumber: so.soNumber,
+        customerName: so.customerName,
+        status: so.status,
+        expectedDelivery: so.expectedDelivery,
+        lines: so.lines,
+      },
+    };
+    appendMailroomCardsForSalesOrder(row, columns, openByLineId, today, defaultDays, holdByLineId);
   }
 
   return columns;
@@ -481,6 +549,7 @@ export function buildAllMailroomBoardColumnsForTest(
 ): MailroomBoardColumns {
   return buildAllMailroomBoardColumns(
     inboundAccepted,
+    [],
     openByLineId,
     today,
     defaultDays,
@@ -606,8 +675,8 @@ function filterCards(
 ): BoardCard[] {
   if (!filters) return cards;
   return cards.filter((c) => {
-    const row = inboundBySoId.get(c.salesOrderId);
-    return row ? mailroomCardMatchesFilters(c, row, filters) : true;
+    const row = inboundBySoId.get(c.salesOrderId) ?? ({ channel: c.channel } as InboundWithSo);
+    return mailroomCardMatchesFilters(c, row, filters);
   });
 }
 
@@ -836,9 +905,11 @@ export async function getMailroomBoard(
   ]);
 
   const inboundAccepted = acceptedLoad.rows;
-  const boardSoIds = inboundAccepted
-    .map((r) => r.salesOrder?.id)
-    .filter((id): id is string => Boolean(id));
+  const checkoutOrders = await loadCheckoutMailroomSalesOrders(companyId, projectId);
+  const boardSoIds = [
+    ...inboundAccepted.map((r) => r.salesOrder?.id).filter((id): id is string => Boolean(id)),
+    ...checkoutOrders.map((o) => o.id),
+  ];
   const openLines = await listOpenShipmentsForBoard(companyId, projectId, boardSoIds);
 
   const openByLineId = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
@@ -875,6 +946,7 @@ export async function getMailroomBoard(
 
   const built = buildAllMailroomBoardColumns(
     inboundRows,
+    checkoutOrders,
     openByLineId,
     today,
     defaultDays,
@@ -1580,6 +1652,20 @@ export async function uploadExternalInvoice(
   };
 }
 
+/** Mailroom auto-drafts use `PO {soNumber} · {vehicle}` — drop stranded DRAFTs before retrying dispatch. */
+async function cancelStaleMailroomDraftRuns(companyId: string, soNumber: string) {
+  const ridePrefix = `PO ${soNumber} ·`;
+  const stale = await prisma.deliveryRun.findMany({
+    where: { companyId, status: 'DRAFT', rideName: { startsWith: ridePrefix } },
+    select: { id: true },
+  });
+  if (stale.length === 0) return;
+  await prisma.deliveryRun.updateMany({
+    where: { id: { in: stale.map((r) => r.id) }, companyId, status: 'DRAFT' },
+    data: { status: 'CANCELLED', updatedAt: new Date() },
+  });
+}
+
 async function runVehicleDispatch(
   companyId: string,
   userId: string,
@@ -1598,6 +1684,8 @@ async function runVehicleDispatch(
   const label = fleet.displayName?.trim() || fleet.registrationNumber;
   const transportMode = opts.transportMode ?? (fleet.ownership === 'HIRED_STANDING' ? 'THIRD_PARTY' : 'OWN');
   const runDate = new Date();
+
+  await cancelStaleMailroomDraftRuns(companyId, opts.soNumber);
 
   const draft = await createDeliveryRun(companyId, userId, role, {
     rideName: `PO ${opts.soNumber} · ${label}`.slice(0, 120),
@@ -1648,7 +1736,14 @@ export async function confirmMailroomDispatch(
     include: { salesOrder: { select: { soNumber: true } } },
   });
   if (!doc) throw ApiError.notFound('Dispatch document not found');
-  if (doc.status === 'APPLIED') throw ApiError.badRequest('Dispatch document already applied');
+  if (doc.status === 'APPLIED') {
+    return {
+      idempotent: true as const,
+      documentId: doc.id,
+      salesOrderId: doc.salesOrderId,
+      deliveryRunId: doc.deliveryRunId,
+    };
+  }
   if (doc.status === 'REJECTED') throw ApiError.badRequest('Dispatch document was rejected — upload again');
 
   const selected = input.matches.filter((m) => m.selected !== false);

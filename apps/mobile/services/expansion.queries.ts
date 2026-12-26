@@ -6,29 +6,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
 import { API_BASE_URL } from '@/constants';
 import {
-  invalidateChangeOrderImpact,
-  invalidateEstimateVariations,
-  invalidateProjectAccounting,
-  invalidateProjectBoq,
-  invalidateProjectCore,
-  invalidateProjectSubcontract,
   invalidateProcurementLists,
   invalidateProcurementStock,
-  invalidateAnalyticsDashboard,
-  invalidateBillPaymentImpact,
-} from '@/lib/project-query-invalidation';
+} from '@/lib/inventory-query-invalidation';
 import type {
-  CreateChangeOrderInput,
   CreateRequisitionInput,
   CreatePurchaseOrderInput,
   CreateGrnInput,
-  CreateSubcontractorInput,
-  CreateWorkOrderInput,
-  CreateWorkOrderFromBoqInput,
-  CreateMeasurementInput,
-  CreatePortalAccessInput,
-  CreateSubcontractorPortalInput,
-  CreateReportScheduleInput,
 } from '@buildflow/shared';
 import type { Role } from '@buildflow/shared';
 import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
@@ -38,7 +22,6 @@ import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/invent
 /* ------------------------------------------------------------------ */
 
 export const expansionKeys = {
-  changeOrders: (projectId: string) => ['change-orders', projectId] as const,
   requisitions: (projectId: string) => ['procurement', 'requisitions', projectId] as const,
   nextNumbers: (projectId: string) => ['procurement', 'next-numbers', projectId] as const,
   stock: (projectId: string) => ['procurement', 'stock', projectId] as const,
@@ -49,14 +32,6 @@ export const expansionKeys = {
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch / expiry surfaces.
   resourceBatches: (resourceId: string) => ['inventory', 'stock', 'batches', resourceId] as const,
   expirySummary: ['inventory', 'stock', 'expiry-summary'] as const,
-  boqShortfalls: (projectId: string) => ['procurement', 'boq-shortfalls', projectId] as const,
-  subcontractors: ['subcontractors'] as const,
-  workOrders: (projectId: string) => ['subcontract', 'work-orders', projectId] as const,
-  workOrderSummary: (projectId: string, workOrderId: string) =>
-    ['subcontract', 'summary', projectId, workOrderId] as const,
-  measurements: (projectId: string, workOrderId: string) =>
-    ['subcontract', 'measurements', projectId, workOrderId] as const,
-  reportSchedules: ['report-schedules'] as const,
   portal: (token: string) => ['portal', token] as const,
 };
 
@@ -65,36 +40,6 @@ export const expansionKeys = {
 /* ------------------------------------------------------------------ */
 
 export type ApprovalStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
-
-export interface ChangeOrderLine {
-  id: string;
-  description: string;
-  unit: string;
-  qtyDelta: string;
-  rate: string;
-  amount: string;
-  boqItemId?: string | null;
-  resourceId?: string | null;
-}
-
-export interface ChangeOrder {
-  id: string;
-  number: string;
-  title: string;
-  reason: string | null;
-  status: ApprovalStatus;
-  costImpact: string;
-  scheduleImpactDays: number;
-  linkedTaskId?: string | null;
-  linkedWorkOrderId?: string | null;
-  estimateId?: string | null;
-  boqAppliedAt?: string | null;
-  createdAt: string;
-  lines: ChangeOrderLine[];
-  createdByUser?: { id: string; name: string };
-  linkedTask?: { id: string; name: string };
-  linkedWorkOrder?: { id: string; woNumber: string };
-}
 
 export interface RequisitionLine {
   id: string;
@@ -106,24 +51,6 @@ export interface RequisitionLine {
   rateSource?: string | null;
   resource?: { id: string; name: string; costPrice?: string | number | null; avgCost?: string | number | null };
   boqItem?: { itemCode: string; description: string } | null;
-}
-
-export interface BoqShortfall {
-  boqItemId: string;
-  itemCode: string;
-  description: string;
-  resourceId: string;
-  resourceName: string;
-  quantity: number;
-  unit: string;
-  stockQty: number;
-  openRequisitionQty: number;
-  shortfall: number;
-}
-
-export interface GenerateFromBoqResult {
-  created: number;
-  reqNumbers: string[];
 }
 
 export interface PurchaseOrderLine {
@@ -229,101 +156,6 @@ export interface StockMovementRow {
   batchCode: string | null;
 }
 
-export interface Subcontractor {
-  id: string;
-  name: string;
-  gstin: string | null;
-  contactPhone: string | null;
-  _count?: { workOrders: number };
-}
-
-export interface WorkOrder {
-  id: string;
-  woNumber: string;
-  scope: string;
-  contractValue: string;
-  retentionPct: string;
-  advanceAmount: string;
-  status: string;
-  subcontractor: { id: string; name: string; gstin?: string | null };
-  contractLines?: WorkOrderLine[];
-  _count?: { measurements: number };
-}
-
-export interface WorkOrderLine {
-  id: string;
-  description: string;
-  unit: string;
-  contractQty: string;
-  rate: string;
-  amount: string;
-  boqItemId?: string | null;
-}
-
-export interface WorkOrderSummary {
-  materialSupplyMode?: string;
-  materialIssuedTotal?: number;
-  materialRecoveredTotal?: number;
-  netMaterialOnWO?: number;
-  contractValue: number;
-  retentionPct: number;
-  advanceAmount: number;
-  advanceRecovered: number;
-  certifiedTotal: number;
-  submittedPending: number;
-  billedTotal: number;
-  paidTotal: number;
-  retentionHeld: number;
-  retentionReleased: number;
-  balanceRemaining: number;
-  variationTotal: number;
-  certifiedPct: number;
-  lines: Array<{
-    id: string;
-    description: string;
-    unit: string;
-    contractQty: number;
-    rate: number;
-    amount: number;
-    certifiedQty: number;
-    balanceQty: number;
-    boqItemId: string | null;
-    /** Quantity reported in daily reports (field observation, not certified). */
-    reportedQty: number;
-    /** Reported quantity not yet on any live measurement sheet - proposed for the next sheet. */
-    unmeasuredReportedQty: number;
-  }>;
-  variations: Array<{ number: string; title: string; costImpact: number }>;
-}
-
-export interface MeasurementLine {
-  id: string;
-  description: string;
-  quantity: string;
-  unit: string;
-  rate: string;
-  amount: string;
-}
-
-export interface Measurement {
-  id: string;
-  periodLabel: string;
-  status: ApprovalStatus;
-  totalAmount: string;
-  rejectionReason?: string | null;
-  createdAt: string;
-  lines: MeasurementLine[];
-  bills?: { id: string; billNumber: string; status: string }[];
-}
-
-export interface SubcontractPortalAccessResult {
-  id: string;
-  label: string;
-  scopes: string[];
-  expiresAt: string;
-  token: string;
-}
-
 export interface PortalAccessResult {
   id: string;
   label: string;
@@ -358,149 +190,9 @@ export interface PortalData {
   }>;
 }
 
-export interface ReportSchedule {
-  id: string;
-  reportType: 'GST_SUMMARY' | 'TDS_REPORT' | 'COMPANY_DASHBOARD' | 'PROJECT_PL';
-  cronExpr: string;
-  recipients: string[];
-  createdAt: string;
-}
-
 /* ------------------------------------------------------------------ */
 /* PDF path helpers                                                    */
 /* ------------------------------------------------------------------ */
-/* Change order impact / scope summary (VO-B1/B4)                      */
-/* ------------------------------------------------------------------ */
-
-export interface ChangeOrderImpact {
-  boqChanges: Array<{
-    boqItemId: string;
-    itemCode: string;
-    description: string;
-    qtyBefore: number;
-    qtyAfter: number;
-    variationNumber: string;
-  }>;
-  indentsCreated: Array<{ id: string; reqNumber: string; status: string }>;
-  budgetDelta: number;
-  scheduleImpactDays: number;
-}
-
-export interface ProjectScopeSummary {
-  originalEstimateTotal: number;
-  approvedVariationTotal: number;
-  revisedScopeTotal: number;
-  currentBoqTotal: number;
-}
-
-export function useChangeOrderImpact(projectId: string, changeOrderId: string | null) {
-  return useQuery({
-    queryKey: ['change-order-impact', projectId, changeOrderId] as const,
-    queryFn: () => apiFetch<ChangeOrderImpact>(
-      `/projects/${projectId}/change-orders/${changeOrderId}/impact`,
-    ),
-    enabled: !!projectId && !!changeOrderId,
-  });
-}
-
-export function useProjectScopeSummary(projectId: string) {
-  return useQuery({
-    queryKey: ['project-scope-summary', projectId] as const,
-    queryFn: () => apiFetch<ProjectScopeSummary>(`/projects/${projectId}/scope-summary`),
-    enabled: !!projectId,
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Change orders                                                       */
-/* ------------------------------------------------------------------ */
-
-export function useChangeOrders(projectId: string) {
-  return useQuery({
-    queryKey: expansionKeys.changeOrders(projectId),
-    queryFn: () => apiFetch<ChangeOrder[]>(`/projects/${projectId}/change-orders`),
-    enabled: !!projectId,
-  });
-}
-
-export function useCreateChangeOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateChangeOrderInput) =>
-      apiFetch<ChangeOrder>(`/projects/${projectId}/change-orders`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: expansionKeys.changeOrders(projectId) });
-      // EST-VO-11e: Refresh estimate variations list
-      invalidateEstimateVariations(qc);
-    },
-  });
-}
-
-export function useSubmitChangeOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (changeOrderId: string) =>
-      apiFetch<ChangeOrder>(`/projects/${projectId}/change-orders/${changeOrderId}/submit`, {
-        method: 'POST',
-        body: '{}',
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: expansionKeys.changeOrders(projectId) });
-      // EST-VO-11e: Refresh estimate variations list
-      invalidateEstimateVariations(qc);
-    },
-  });
-}
-
-export function useApproveChangeOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (changeOrderId: string) =>
-      apiFetch<ChangeOrder>(`/projects/${projectId}/change-orders/${changeOrderId}/approve`, {
-        method: 'POST',
-        body: '{}',
-      }),
-    onSuccess: () => invalidateChangeOrderImpact(qc, projectId),
-  });
-}
-
-/** VAR-D2: Convert an approved variation to BOQ (explicit step) */
-export function useConvertChangeOrderToBoq(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (changeOrderId: string) =>
-      apiFetch<ChangeOrder>(`/projects/${projectId}/change-orders/${changeOrderId}/convert-to-boq`, {
-        method: 'POST',
-        body: '{}',
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: expansionKeys.changeOrders(projectId) });
-      invalidateChangeOrderImpact(qc, projectId);
-      invalidateProjectBoq(qc, projectId);
-      invalidateEstimateVariations(qc);
-    },
-  });
-}
-
-export function useRejectChangeOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ changeOrderId, reason }: { changeOrderId: string; reason: string }) =>
-      apiFetch<ChangeOrder>(`/projects/${projectId}/change-orders/${changeOrderId}/reject`, {
-        method: 'POST',
-        body: JSON.stringify({ reason }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: expansionKeys.changeOrders(projectId) });
-      // EST-VO-11e: Refresh estimate variations list
-      invalidateEstimateVariations(qc);
-    },
-  });
-}
-
 /* ------------------------------------------------------------------ */
 /* Procurement                                                         */
 /* ------------------------------------------------------------------ */
@@ -628,11 +320,9 @@ export function useCreateGRN(projectId: string) {
         method: 'POST',
         body: JSON.stringify(input),
       }),
-    // GRN updates PO receipt status, stock, and BOQ procuredQty (construction).
     onSuccess: () => {
       void invalidateProcurementLists(qc, projectId);
       void invalidateProcurementStock(qc, projectId);
-      void invalidateProjectBoq(qc, projectId);
       // Inventory auto-draft bills appear on GRN - refresh AP lists.
       void qc.invalidateQueries({ queryKey: ['bills', 'list', projectId] });
       void qc.invalidateQueries({ queryKey: ['bills', 'summary', projectId] });
@@ -738,6 +428,32 @@ export interface IssueStockInput {
   taxMode?: 'GST' | 'NON_GST';
   cgstRate?: number | null;
   sgstRate?: number | null;
+}
+
+export type ConfirmCheckoutMailroomResult = {
+  salesOrderId: string;
+  soNumber: string;
+  draftInvoiceId: string;
+};
+
+export function useConfirmCheckoutMailroomSale(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: IssueStockInput) =>
+      apiFetch<ConfirmCheckoutMailroomResult>(
+        `/projects/${projectId}/procurement/stock/checkout-mailroom`,
+        {
+          method: 'POST',
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['inbound-orders', 'mailroom-board'] });
+      void qc.invalidateQueries({ queryKey: ['transactions', 'sales-orders'] });
+      void qc.invalidateQueries({ queryKey: ['invoices', 'list', projectId] });
+      void qc.invalidateQueries({ queryKey: expansionKeys.stockSummary(projectId) });
+    },
+  });
 }
 
 export function useIssueStock(projectId: string) {
@@ -947,284 +663,6 @@ export function useImportOpeningStock() {
   });
 }
 
-export function useBoqShortfalls(projectId: string, enabled = true) {
-  return useQuery({
-    queryKey: expansionKeys.boqShortfalls(projectId),
-    queryFn: () => apiFetch<BoqShortfall[]>(`/projects/${projectId}/procurement/boq-shortfalls`),
-    enabled: !!projectId && enabled,
-  });
-}
-
-export function useGenerateIndentsFromBoq(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () =>
-      apiFetch<GenerateFromBoqResult>(`/projects/${projectId}/procurement/generate-from-boq`, {
-        method: 'POST',
-        body: '{}',
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: expansionKeys.requisitions(projectId) });
-      qc.invalidateQueries({ queryKey: expansionKeys.boqShortfalls(projectId) });
-    },
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Subcontract                                                         */
-/* ------------------------------------------------------------------ */
-
-export function useSubcontractors() {
-  return useQuery({
-    queryKey: expansionKeys.subcontractors,
-    queryFn: () => apiFetch<Subcontractor[]>('/subcontractors'),
-    staleTime: 5 * 60 * 1000,
-  });
-}
-
-export function useCreateSubcontractor() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateSubcontractorInput) =>
-      apiFetch<Subcontractor>('/subcontractors', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: expansionKeys.subcontractors }),
-  });
-}
-
-export function useWorkOrders(projectId: string) {
-  return useQuery({
-    queryKey: expansionKeys.workOrders(projectId),
-    queryFn: () => apiFetch<WorkOrder[]>(`/projects/${projectId}/subcontract/work-orders`),
-    enabled: !!projectId,
-  });
-}
-
-export function useCreateWorkOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateWorkOrderInput) =>
-      apiFetch<WorkOrder>(`/projects/${projectId}/subcontract/work-orders`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => invalidateProjectSubcontract(qc, projectId),
-  });
-}
-
-export function useCreateWorkOrderFromBoq(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateWorkOrderFromBoqInput) =>
-      apiFetch<WorkOrder>(`/projects/${projectId}/subcontract/work-orders/from-boq`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => {
-      invalidateProjectSubcontract(qc, projectId);
-      invalidateProjectBoq(qc, projectId);
-    },
-  });
-}
-
-export interface UpdateWorkOrderResult {
-  workOrder: WorkOrder;
-  retentionReleaseBill?: {
-    id: string;
-    billNumber: string;
-    total: number;
-  } | null;
-}
-
-export function useUpdateWorkOrder(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ workOrderId, ...input }: Partial<CreateWorkOrderInput> & { workOrderId: string; status?: string }) =>
-      apiFetch<UpdateWorkOrderResult>(`/projects/${projectId}/subcontract/work-orders/${workOrderId}`, {
-        method: 'PUT',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => invalidateProjectSubcontract(qc, projectId),
-  });
-}
-
-export function useWorkOrderSummary(projectId: string, workOrderId: string, enabled = true) {
-  return useQuery({
-    queryKey: expansionKeys.workOrderSummary(projectId, workOrderId),
-    queryFn: () =>
-      apiFetch<WorkOrderSummary>(
-        `/projects/${projectId}/subcontract/work-orders/${workOrderId}/summary`,
-      ),
-    enabled: !!projectId && !!workOrderId && enabled,
-  });
-}
-
-export function useMeasurements(projectId: string, workOrderId: string) {
-  return useQuery({
-    queryKey: expansionKeys.measurements(projectId, workOrderId),
-    queryFn: () =>
-      apiFetch<Measurement[]>(
-        `/projects/${projectId}/subcontract/work-orders/${workOrderId}/measurements`,
-      ),
-    enabled: !!projectId && !!workOrderId,
-  });
-}
-
-export function useCreateMeasurement(projectId: string, workOrderId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateMeasurementInput) =>
-      apiFetch<Measurement>(
-        `/projects/${projectId}/subcontract/work-orders/${workOrderId}/measurements`,
-        { method: 'POST', body: JSON.stringify(input) },
-      ),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: expansionKeys.measurements(projectId, workOrderId) }),
-  });
-}
-
-export function useSubmitMeasurement(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (measurementId: string) =>
-      apiFetch<Measurement>(
-        `/projects/${projectId}/subcontract/measurements/${measurementId}/submit`,
-        { method: 'POST', body: '{}' },
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['subcontract', 'measurements'] }),
-  });
-}
-
-export function useApproveMeasurement(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (measurementId: string) =>
-      apiFetch<{ measurement: Measurement; bill?: { id: string; billNumber: string; total: string } }>(
-        `/projects/${projectId}/subcontract/measurements/${measurementId}/approve`,
-        { method: 'POST', body: JSON.stringify({ createBill: true }) },
-      ),
-    onSuccess: () => {
-      invalidateProjectSubcontract(qc, projectId);
-      invalidateProjectAccounting(qc, projectId);
-      invalidateProjectBoq(qc, projectId);
-      invalidateProjectCore(qc, projectId);
-      invalidateAnalyticsDashboard(qc);
-    },
-  });
-}
-
-export function useRejectMeasurement(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ measurementId, reason }: { measurementId: string; reason?: string }) =>
-      apiFetch<Measurement>(
-        `/projects/${projectId}/subcontract/measurements/${measurementId}/reject`,
-        { method: 'POST', body: JSON.stringify({ reason }) },
-      ),
-    onSuccess: () => invalidateProjectSubcontract(qc, projectId),
-  });
-}
-
-export function useRecordSubcontractBillPayment(projectId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ billId, amount }: { billId: string; amount: number }) =>
-      apiFetch(`/projects/${projectId}/subcontract/bills/${billId}/payment`, {
-        method: 'POST',
-        body: JSON.stringify({ amount }),
-      }),
-    onSuccess: () => {
-      invalidateBillPaymentImpact(qc, projectId);
-    },
-  });
-}
-
-// SUB-C2a: Material issue hooks for subcontract WO detail
-export interface SubcontractorMaterialIssue {
-  id: string;
-  resourceId: string;
-  quantity: string;
-  unit: string;
-  rate: string;
-  amount: string;
-  issueDate: string;
-  notes: string | null;
-  recoveredQty: string;
-  recoveredAmount: string;
-  resource?: { id: string; name: string; unit: string };
-  issuedByUser?: { id: string; name: string };
-}
-
-export function useMaterialIssues(projectId: string, workOrderId: string | null) {
-  return useQuery({
-    queryKey: ['subcontract', 'material-issues', projectId, workOrderId],
-    queryFn: () => apiFetch<SubcontractorMaterialIssue[]>(
-      `/projects/${projectId}/subcontract/work-orders/${workOrderId}/material-issues`,
-    ),
-    enabled: !!projectId && !!workOrderId,
-  });
-}
-
-export function useIssueMaterial(projectId: string, workOrderId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { resourceId: string; quantity: number; unit: string; rate: number; issueDate: string; notes?: string; boqItemId?: string }) =>
-      apiFetch<SubcontractorMaterialIssue>(
-        `/projects/${projectId}/subcontract/work-orders/${workOrderId}/material-issues`,
-        { method: 'POST', body: JSON.stringify(input) },
-      ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['subcontract', 'material-issues', projectId, workOrderId] });
-      qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'summary', projectId] });
-      invalidateProjectBoq(qc, projectId);
-      invalidateProjectSubcontract(qc, projectId);
-    },
-  });
-}
-
-export function useRecoverMaterial(projectId: string, workOrderId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ issueId, recoveredQty }: { issueId: string; recoveredQty: number }) =>
-      apiFetch<SubcontractorMaterialIssue>(
-        `/projects/${projectId}/subcontract/work-orders/${workOrderId}/material-issues/${issueId}/recover`,
-        { method: 'POST', body: JSON.stringify({ recoveredQty }) },
-      ),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['subcontract', 'material-issues', projectId, workOrderId] });
-      qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'summary', projectId] });
-      invalidateProjectBoq(qc, projectId);
-    },
-  });
-}
-
-export function useCreateSubcontractorPortalAccess(projectId: string) {
-  return useMutation({
-    mutationFn: (input: CreateSubcontractorPortalInput) =>
-      apiFetch<SubcontractPortalAccessResult>(`/projects/${projectId}/subcontract-portal-access`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Portal                                                              */
-/* ------------------------------------------------------------------ */
-
-export function useCreatePortalAccess(projectId: string) {
-  return useMutation({
-    mutationFn: (input: CreatePortalAccessInput) =>
-      apiFetch<PortalAccessResult>(`/projects/${projectId}/portal-access`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-  });
-}
-
-/** Public portal fetch - no auth header. */
 export async function fetchPortalData(token: string): Promise<PortalData> {
   const res = await fetch(`${API_BASE_URL}/portal/${token}`);
   const body = await res.json().catch(() => ({ success: false }));
@@ -1285,39 +723,3 @@ export function usePortalData(token: string) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Report schedules                                                    */
-/* ------------------------------------------------------------------ */
-
-export function useReportSchedules() {
-  return useQuery({
-    queryKey: expansionKeys.reportSchedules,
-    queryFn: () => apiFetch<ReportSchedule[]>('/analytics/report-schedules'),
-  });
-}
-
-export function useCreateReportSchedule() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateReportScheduleInput) =>
-      apiFetch<ReportSchedule>('/analytics/report-schedules', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: expansionKeys.reportSchedules }),
-  });
-}
-
-/* ------------------------------------------------------------------ */
-/* Project members (re-export types for convenience)                   */
-/* ------------------------------------------------------------------ */
-
-export interface ProjectMemberRow {
-  id: string;
-  userId: string;
-  role: Role;
-  user: { id: string; name: string; email: string; role: Role };
-}
-
-export type SetProjectMembersInput = {
-  members: Array<{ userId: string; role: Role }>;
-};

@@ -7,7 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
-import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
+import { inventoryLiveQueryOptions, INVENTORY_LIST_POLL_MS } from '@/lib/inventory-live';
 
 const keys = {
   recipes: ['b2b', 'recipes'] as const,
@@ -418,7 +418,7 @@ export function useDailySalesSummary(date: string, enabled = true) {
       apiFetch<DailySalesSummary>(
         `/inventory/cash-book/daily-sales-summary?date=${encodeURIComponent(date)}`,
       ),
-    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+    ...inventoryLiveQueryOptions(INVENTORY_LIST_POLL_MS),
   });
 }
 

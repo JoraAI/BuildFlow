@@ -620,6 +620,8 @@ export async function dispatchDeliveryRun(
           batchCode: line.batchCode,
         })),
       });
+      const { attachCheckoutMailroomInvoiceMovements } = await import('./invoice.service');
+      await attachCheckoutMailroomInvoiceMovements(tx, companyId, g.salesOrderId, dc.id);
       for (const l of g.lines) soIds.push(l.salesOrderId);
     }
 

@@ -7,7 +7,10 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api-client';
-import { invalidateProjectBoq, invalidateProjectCore, invalidateBillPaymentImpact, invalidateAnalyticsDashboard } from '@/lib/project-query-invalidation';
+import {
+  invalidateBillPaymentImpact,
+  invalidateInventoryDashboard,
+} from '@/lib/inventory-query-invalidation';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -233,8 +236,8 @@ export function useSendInvoice() {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['invoices', 'detail', data.id] });
       qc.invalidateQueries({ queryKey: ['invoices', 'list', data.projectId] });
-      invalidateProjectBoq(qc, data.projectId);
-      invalidateProjectCore(qc, data.projectId);
+      invalidateInventoryDashboard(qc);
+      invalidateBillPaymentImpact(qc, data.projectId);
     },
   });
 }
@@ -258,9 +261,8 @@ export function useRecordPayment() {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['invoices', 'detail', data.id] });
       qc.invalidateQueries({ queryKey: ['invoices', 'list', data.projectId] });
-      invalidateProjectBoq(qc, data.projectId);
-      invalidateProjectCore(qc, data.projectId);
-      invalidateAnalyticsDashboard(qc);
+      invalidateInventoryDashboard(qc);
+      invalidateBillPaymentImpact(qc, data.projectId);
     },
   });
 }
@@ -372,32 +374,6 @@ export function useCashFlow(projectId: string) {
       apiFetch<{ months: Array<{ month: string; inflow: number; outflow: number; net: number }> }>(
         `/projects/${projectId}/financials/cashflow`,
       ),
-    enabled: !!projectId,
-  });
-}
-
-export interface EstimateVsActualRow {
-  section: string;
-  type: string;
-  estimated: number;
-  actual: number;
-  variance: number;
-  variancePct: number;
-}
-
-export interface EstimateVsActual {
-  completionPct: number;
-  sections: EstimateVsActualRow[];
-  totalEstimated: number;
-  totalActual: number;
-  totalVariance: number;
-  flagged: string[];
-}
-
-export function useEstimateVsActual(projectId: string) {
-  return useQuery({
-    queryKey: ['financials', 'estimate-vs-actual', projectId] as const,
-    queryFn: () => apiFetch<EstimateVsActual>(`/projects/${projectId}/financials/estimate-vs-actual`),
     enabled: !!projectId,
   });
 }

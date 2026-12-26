@@ -54,6 +54,7 @@ import { SegmentedTrack, type SegmentedTab } from '@/components/inventory/Segmen
 import { SalesSectionNav } from '@/components/inventory/SalesSectionNav';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import {
@@ -71,7 +72,6 @@ import {
   InventoryScrollChrome,
   inventoryPageListPadding,
 } from '@/components/inventory/InventoryScreenList';
-import { CustomerPoUploadCard } from '@/components/inventory/CustomerPoUploadCard';
 import { useInboundOrders } from '@/services/inbound-orders.queries';
 import { isCustomerPoSalesSource, salesOrderSourceLabel } from '@/utils/inbound-po-labels';
 import { confirmThenRun } from '@/utils/confirm';
@@ -98,6 +98,16 @@ const BASE_TABS: readonly SegmentedTab<Tab>[] = [
   { value: 'returns', label: 'Returns' },
   { value: 'notes', label: 'Credit/Debit notes' },
 ];
+
+function salesSectionTabsForViewport(isPhone: boolean): readonly SegmentedTab<Tab>[] {
+  if (!isPhone) return BASE_TABS;
+  return BASE_TABS.map((t) => {
+    if (t.value === 'orders') return { ...t, label: 'Orders' };
+    if (t.value === 'deliveries') return { ...t, label: 'Dispatch' };
+    if (t.value === 'notes') return { ...t, label: 'Notes' };
+    return t;
+  });
+}
 
 /** Status chips per tab - values match the row `status` field for each list. */
 const STATUS_TABS: Record<ListTab, readonly SegmentedTab<string>[]> = {
@@ -198,7 +208,7 @@ export default function InventorySalesScreen() {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
   const TABS = useMemo(() => {
     const cash = { value: 'cash' as const, label: isPhone ? 'Cash' : 'Cash book' };
-    return [...BASE_TABS, cash] as const;
+    return [...salesSectionTabsForViewport(isPhone), cash] as const;
   }, [isPhone]);
   const filters = useInventoryListFilters({ defaultTab: 'orders' });
   const tab = (TABS.some((t) => t.value === filters.tab) ? filters.tab : 'orders') as Tab;
@@ -931,12 +941,13 @@ export default function InventorySalesScreen() {
     return [row.number, row.party];
   };
 
-  const query = filters.debouncedQuery;
+  const query = filters.apiSearchQuery;
   const status = filters.status;
   const dataForTab = useMemo(
-    () =>
-      allDataForTab.filter((row) => {
-        if (!matchesText(haystack(row), query)) return false;
+    () => {
+      if (filters.isSearchReloading) return [];
+      return allDataForTab.filter((row) => {
+        if (query && !matchesText(haystack(row), query)) return false;
         if (tab === 'orders' && status.toUpperCase() === 'ALL' && row.status === 'CANCELLED') {
           return false;
         }
@@ -951,9 +962,10 @@ export default function InventorySalesScreen() {
           );
         }
         return matchesStatus(row.status, status);
-      }),
+      });
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allDataForTab, query, status, tab, deliveriesView],
+    [allDataForTab, query, status, tab, deliveriesView, filters.isSearchReloading],
   );
 
   // Deep-link focus (e.g. after PO inbox confirm) must not hide the row behind a stale status chip.
@@ -1156,7 +1168,8 @@ export default function InventorySalesScreen() {
             tabs={[...deliveriesSubTabs]}
             value={deliveriesView}
             onChange={setDeliveriesView}
-            className="pb-2 pt-0"
+            variant={isPhone ? 'track' : 'chips'}
+            className={isPhone ? 'pt-0' : 'pb-2 pt-0'}
           />
         ) : (
           <View className="pb-2" />
@@ -1213,7 +1226,7 @@ export default function InventorySalesScreen() {
       ) : tab === 'cash' ? (
         <View className="flex-1 min-h-0 flex-row">
           {salesSideNav}
-          <View className="flex-1 min-h-0">
+          <View className="flex-1 min-w-0 min-h-0 w-full">
             <InventoryScrollChrome slot="sticky">
               {pageChrome}
               <View className="px-4 pb-2">
@@ -1252,7 +1265,7 @@ export default function InventorySalesScreen() {
               {pageChrome}
               {deliveriesView === 'ready' ? (
                 <ReadyToShipPanel
-                  query={filters.debouncedQuery}
+                  query={filters.apiSearchQuery}
                   actionLabel={enterpriseIm ? 'Dispatch…' : 'Add to ride…'}
                   onOpenDispatch={(opts) =>
                     enterpriseIm
@@ -1292,7 +1305,6 @@ export default function InventorySalesScreen() {
               {pageChrome}
               {tab === 'orders' ? (
                 <View className="px-4 pb-2">
-                  <CustomerPoUploadCard />
                   {orders.isError ? (
                     <Card className="p-3 mt-2 border border-danger/40">
                       <Text className="text-sm text-danger mb-2">
@@ -1307,6 +1319,11 @@ export default function InventorySalesScreen() {
               <InventoryFilterBar
                 query={filters.query}
                 onQueryChange={filters.setQuery}
+                searchHint={inventorySearchHint(
+                  filters.query,
+                  filters.isSearchBelowMin,
+                  filters.isSearchReloading,
+                )}
                 placeholder={SEARCH_PLACEHOLDER[tab as ListTab]}
                 statusTabs={STATUS_TABS[tab as ListTab]}
                 status={filters.status}

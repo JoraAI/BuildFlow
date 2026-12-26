@@ -22,6 +22,7 @@ import { inventoryBillDetailHref } from '@/utils/navigation';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { useCompany } from '@/services/settings.queries';
 import { LineAddRowButton } from '@/components/inventory/TransactionModals';
@@ -95,7 +96,7 @@ export default function InventoryBillsScreen() {
             onPress={() =>
               void downloadOutstandingPdf('payable', {
                 status: filters.status,
-                q: filters.debouncedQuery,
+                q: filters.apiSearchQuery,
               })
             }
           />
@@ -118,6 +119,11 @@ export default function InventoryBillsScreen() {
         onStatusChange={filters.setStatus}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
       />
     </>
   );
@@ -133,7 +139,8 @@ export default function InventoryBillsScreen() {
         buildDetailHref={inventoryBillDetailHref}
         status={filters.status}
         onStatusChange={filters.setStatus}
-        query={filters.debouncedQuery}
+        query={filters.apiSearchQuery}
+        searchReloading={filters.isSearchReloading}
         focusId={filters.focusId}
         stickyFilters
         listChrome={<InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>}

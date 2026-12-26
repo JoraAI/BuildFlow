@@ -368,6 +368,20 @@ export async function createPO(
   }));
   const totalAmount = round2(lines.reduce((s, l) => s + l.amount, 0));
 
+  let vendorName = input.vendorName.trim();
+  let vendorGstin: string | null = null;
+  let vendorAddress: string | null = null;
+  if (input.vendorId) {
+    const vendor = await prisma.vendor.findFirst({
+      where: { id: input.vendorId, companyId, isActive: true },
+      select: { name: true, gstin: true, billingAddress: true },
+    });
+    if (!vendor) throw ApiError.notFound('Vendor not found');
+    vendorName = vendor.name;
+    vendorGstin = vendor.gstin?.trim() || null;
+    vendorAddress = vendor.billingAddress?.trim() || null;
+  }
+
   // Generate poNumber server-side if not provided; sync counter when user keeps/overrides a sequential suggestion.
   const poNumber = await resolveSequentialNumber(companyId, 'po', input.poNumber);
 
@@ -401,7 +415,9 @@ export async function createPO(
         companyId,
         requisitionId: input.requisitionId,
         poNumber,
-        vendorName: input.vendorName,
+        vendorName,
+        vendorGstin,
+        vendorAddress,
         totalAmount,
         // POs are created from an already-approved requisition, so they start
         // APPROVED for construction; inventory applies the 4.4 banding above.

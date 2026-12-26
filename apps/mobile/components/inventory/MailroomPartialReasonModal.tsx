@@ -1,7 +1,7 @@
 /**
  * Capture one operation-level reason when moving a PO to Outstanding items.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Modal, ScrollView, TextInput, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import { type MailroomPartialReasonCategory } from '@buildflow/shared';
 import { Button } from '@/components/ui';
@@ -29,7 +29,7 @@ type Props = {
   mode?: 'move' | 'edit';
   busy?: boolean;
   onClose: () => void;
-  onSubmit: (rows: PartialReasonRow[]) => void;
+  onSubmit: (rows: PartialReasonRow[]) => void | Promise<void>;
 };
 
 function holdFromLine(line: MailroomBoardLine): MailroomPartialHoldView | undefined {
@@ -47,11 +47,23 @@ export function MailroomPartialReasonModal({
   const [reasonCategory, setReasonCategory] = useState<MailroomPartialReasonCategory>('STOCK_UNAVAILABLE');
   const [explanation, setExplanation] = useState('');
   const [expectedResolutionAt, setExpectedResolutionAt] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const wasVisibleRef = useRef(false);
   const { height: viewportHeight, width: viewportWidth } = useWindowDimensions();
   const isOtherReason = reasonCategory === 'OTHER';
 
+  // Initialize only when the sheet opens — not when parent rebuilds `lines` each render.
   useEffect(() => {
-    if (!visible) return;
+    const opening = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!visible) {
+      setSubmitting(false);
+      setReasonCategory('STOCK_UNAVAILABLE');
+      setExplanation('');
+      setExpectedResolutionAt('');
+      return;
+    }
+    if (!opening) return;
     const hold = lines.length === 1 ? holdFromLine(lines[0]!) : undefined;
     if (mode === 'edit' && hold) {
       const cat = hold.reasonCategory as MailroomPartialReasonCategory;
@@ -68,11 +80,14 @@ export function MailroomPartialReasonModal({
   const showNotesField = isOtherReason || mode === 'edit';
   const notesRequired = isOtherReason;
 
+  const formBusy = Boolean(busy) || submitting;
+
   const submit = () => {
-    if (notesRequired && !explanation.trim()) return;
-    const resolvedExplanation = mailroomPartialReasonExplanation(reasonCategory, explanation);
-    onSubmit(
-      lines.map((line) => ({
+    void (async () => {
+      if (formBusy) return;
+      if (notesRequired && !explanation.trim()) return;
+      const resolvedExplanation = mailroomPartialReasonExplanation(reasonCategory, explanation);
+      const payload = lines.map((line) => ({
         salesOrderLineId: line.salesOrderLineId,
         itemName: line.itemName,
         remainingQty: line.remainingQty,
@@ -80,8 +95,14 @@ export function MailroomPartialReasonModal({
         reasonCategory,
         explanation: resolvedExplanation,
         expectedResolutionAt: expectedResolutionAt.trim(),
-      })),
-    );
+      }));
+      setSubmitting(true);
+      try {
+        await onSubmit(payload);
+      } finally {
+        setSubmitting(false);
+      }
+    })();
   };
 
   const title = mode === 'edit' ? 'Edit hold reason' : 'Outstanding items reason';
@@ -92,7 +113,13 @@ export function MailroomPartialReasonModal({
   const submitLabel = mode === 'edit' ? 'Save reason' : 'Save & move';
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={formBusy ? () => {} : onClose}
+      statusBarTranslucent
+    >
       <KeyboardAvoidingView
         className="flex-1 bg-black/45 justify-center items-center px-3"
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -164,12 +191,12 @@ export function MailroomPartialReasonModal({
             </View>
           </ScrollView>
           <View className="flex-row gap-2 px-4 py-3 border-t border-border bg-card">
-            <Button variant="secondary" label="Cancel" onPress={onClose} disabled={busy} className="flex-1" />
+            <Button variant="secondary" label="Cancel" onPress={onClose} disabled={formBusy} className="flex-1" />
             <Button
               label={submitLabel}
               onPress={submit}
-              loading={busy}
-              disabled={notesRequired && !explanation.trim()}
+              loading={formBusy}
+              disabled={formBusy || (notesRequired && !explanation.trim())}
               className="flex-1"
             />
           </View>

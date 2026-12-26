@@ -8,6 +8,11 @@ import {
   type CatalogMasterSelection,
 } from '@/services/settings.queries';
 import { useViewport } from '@/hooks/useViewport';
+import {
+  inventorySearchHint,
+  useInventoryServerSearch,
+} from '@/hooks/useInventoryServerSearch';
+import { INVENTORY_SERVER_SEARCH_MIN_CHARS } from '@/utils/inventory-filters';
 
 type Draft = CatalogMasterSelection & { item: CatalogLibraryItem };
 
@@ -25,8 +30,14 @@ export function KiranaSkuPicker({
 }) {
   const { isPhone } = useViewport();
   const [search, setSearch] = useState('');
+  const {
+    apiSearchQuery,
+    isSearchBelowMin,
+    isSearchReloading,
+  } = useInventoryServerSearch(search);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [customOpen, setCustomOpen] = useState(false);
+  const libraryEnabled = open && !customOpen && !isSearchReloading;
   const [customName, setCustomName] = useState('');
   const [customSku, setCustomSku] = useState('');
   const [customUnit, setCustomUnit] = useState('pack');
@@ -38,7 +49,14 @@ export function KiranaSkuPicker({
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7): vendor unit cost.
   const [customCost, setCustomCost] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const library = useCatalogLibrary(search, '', open);
+  const library = useCatalogLibrary(apiSearchQuery, '', libraryEnabled);
+  const libraryItems = useMemo(() => {
+    const t = search.trim();
+    if (t.length > 0 && t.length < INVENTORY_SERVER_SEARCH_MIN_CHARS) return [];
+    if (isSearchReloading) return [];
+    return library.data?.items ?? [];
+  }, [search, isSearchReloading, library.data?.items]);
+  const searchHint = inventorySearchHint(search, isSearchBelowMin, isSearchReloading);
   const importItems = useImportCatalogItems();
   const selected = useMemo(() => Object.values(drafts), [drafts]);
 
@@ -191,6 +209,9 @@ export function KiranaSkuPicker({
                   placeholder="e.g. toothpaste, biscuit, KIR-058"
                   accessibilityLabel="Search Kirana products"
                 />
+                {searchHint ? (
+                  <Text className="text-xs text-muted mt-1">{searchHint}</Text>
+                ) : null}
                 <Button label="Create your own item" variant="secondary" size="sm" onPress={() => setCustomOpen(true)} />
               </>
             )}
@@ -219,8 +240,10 @@ export function KiranaSkuPicker({
               </View>
             ) : (
               <>
-            {library.isLoading ? <Text className="text-muted py-5">Loading SKU library…</Text> : null}
-            {library.data?.items.map((item: CatalogLibraryItem) => {
+            {library.isLoading || isSearchReloading ? (
+              <Text className="text-muted py-5">Loading SKU library…</Text>
+            ) : null}
+            {libraryItems.map((item: CatalogLibraryItem) => {
               const draft = drafts[item.templateKey];
               return (
                 <View key={item.templateKey} className="py-3 border-b border-border">
@@ -262,7 +285,7 @@ export function KiranaSkuPicker({
                 </View>
               );
             })}
-            {!library.isLoading && !library.data?.items.length ? (
+            {!library.isLoading && !isSearchReloading && !libraryItems.length ? (
               <View className="py-6 items-center">
                 <Text className="text-sm text-muted mb-3">No matching product. Create your own item instead.</Text>
                 <Button label="Create your own item" variant="secondary" onPress={() => setCustomOpen(true)} />

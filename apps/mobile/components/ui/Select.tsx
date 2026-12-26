@@ -11,7 +11,7 @@
  * The closed state renders a compact trigger button showing either the
  * selected option's title or the provided placeholder.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -21,6 +21,8 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  type NativeSyntheticEvent,
+  type NativeScrollEvent,
 } from 'react-native';
 import { SearchBar } from './SearchBar';
 import { useViewport } from '@/hooks/useViewport';
@@ -66,10 +68,19 @@ interface SelectProps {
   serverSideSearch?: boolean;
   /** Fired when the sheet opens or closes. */
   onOpenChange?: (open: boolean) => void;
-  /** Fired when the user edits the search field (for server-backed lists). */
+  /** @deprecated Prefer {@link searchText} + {@link onSearchTextChange} for server-backed lists. */
   onSearchChange?: (query: string) => void;
+  /** Controlled search field (single source of truth with the parent query). */
+  searchText?: string;
+  onSearchTextChange?: (query: string) => void;
   /** Show a spinner in the list while options load. */
   loading?: boolean;
+  /** Load the next page when the user scrolls near the list end (server-backed catalogs). */
+  onLoadMore?: () => void;
+  /** Next page is in flight — shows a footer spinner and blocks duplicate load-more. */
+  loadingMore?: boolean;
+  /** Hint under the list (e.g. "Showing 50 of 240 items"). */
+  pageStatus?: string;
 }
 
 const TONE_BG: Record<NonNullable<SelectOption['tone']>, string> = {
@@ -96,25 +107,57 @@ export function Select({
   serverSideSearch = false,
   onOpenChange,
   onSearchChange,
+  searchText,
+  onSearchTextChange,
   loading = false,
+  onLoadMore,
+  loadingMore = false,
+  pageStatus,
 }: SelectProps) {
   const { isTablet } = useViewport();
   const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
+  const [internalSearch, setInternalSearch] = useState('');
+  const searchControlled = onSearchTextChange !== undefined;
+  const search = searchControlled ? (searchText ?? '') : internalSearch;
+  const loadMoreArmed = useRef(true);
+  const prevOpen = useRef(false);
 
   const setOpenState = (next: boolean) => {
     setOpen(next);
     onOpenChange?.(next);
   };
 
-  // Reset search each time the sheet opens.
+  const setSearchValue = (text: string) => {
+    if (searchControlled) onSearchTextChange!(text);
+    else setInternalSearch(text);
+    onSearchChange?.(text);
+  };
+
+  // Reset search only on closed → open (not on every re-render while open).
   useEffect(() => {
-    if (open) setSearch('');
-  }, [open]);
+    if (open && !prevOpen.current) {
+      if (searchControlled) onSearchTextChange?.('');
+      else setInternalSearch('');
+      onSearchChange?.('');
+    }
+    prevOpen.current = open;
+  }, [open, onSearchChange, onSearchTextChange, searchControlled]);
 
   useEffect(() => {
-    if (open && onSearchChange) onSearchChange(search);
-  }, [open, search, onSearchChange]);
+    loadMoreArmed.current = true;
+  }, [search, options.length]);
+
+  useEffect(() => {
+    if (!loadingMore) loadMoreArmed.current = true;
+  }, [loadingMore]);
+
+  const handleListScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!onLoadMore || loading || loadingMore || !loadMoreArmed.current) return;
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (layoutMeasurement.height + contentOffset.y < contentSize.height - 96) return;
+    loadMoreArmed.current = false;
+    onLoadMore();
+  };
 
   const selected = useMemo(
     () => options.find((o) => o.value === value),
@@ -213,7 +256,7 @@ export function Select({
                 <View className="flex-row items-center justify-between mb-2">
                   <Text className="text-base font-semibold text-text">{title}</Text>
                   <Pressable
-                    onPress={() => setOpen(false)}
+                    onPress={() => setOpenState(false)}
                     hitSlop={8}
                     className="w-7 h-7 items-center justify-center rounded-full active:bg-border"
                   >
@@ -222,7 +265,7 @@ export function Select({
                 </View>
                 <SearchBar
                   value={search}
-                  onChangeText={setSearch}
+                  onChangeText={setSearchValue}
                   placeholder={searchPlaceholder}
                 />
               </View>
@@ -232,6 +275,8 @@ export function Select({
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
                 contentContainerClassName="p-2"
+                onScroll={onLoadMore ? handleListScroll : undefined}
+                scrollEventThrottle={200}
               >
                 {loading ? (
                   <View className="py-8 items-center">
@@ -280,6 +325,14 @@ export function Select({
                     ))}
                   </>
                 )}
+                {loadingMore ? (
+                  <View className="py-3 items-center">
+                    <ActivityIndicator />
+                  </View>
+                ) : null}
+                {pageStatus ? (
+                  <Text className="text-[11px] text-muted text-center py-2 px-2">{pageStatus}</Text>
+                ) : null}
               </ScrollView>
             </Pressable>
           </KeyboardAvoidingView>

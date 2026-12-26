@@ -11,6 +11,7 @@ import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
 import type { Warehouse } from '@/services/warehouse.queries';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 
 function Sheet({
   title,
@@ -345,11 +346,9 @@ export function TransferModal({
         );
       })}
       {itemOptions.length > 0 ? (
-        <Button
-          label="+ Add item"
-          variant="secondary"
-          size="sm"
-          fullWidth
+        <LineAddRowButton
+          label="Add line"
+          accessibilityLabel="Add transfer line"
           onPress={() => setLines((ls) => [...ls, { key: newKey(), resourceId: '', quantity: '' }])}
         />
       ) : null}
@@ -510,11 +509,9 @@ export function CountModal({
           </View>
         );
       })}
-      <Button
-        label="+ Add item"
-        variant="secondary"
-        size="sm"
-        fullWidth
+      <LineAddRowButton
+        label="Add line"
+        accessibilityLabel="Add stock count line"
         onPress={() => setLines((ls) => [...ls, { key: newKey(), resourceId: '', countedQty: '' }])}
       />
       <Input label="Notes (optional)" value={notes} onChangeText={setNotes} multiline placeholder="e.g. year-end stocktake" />

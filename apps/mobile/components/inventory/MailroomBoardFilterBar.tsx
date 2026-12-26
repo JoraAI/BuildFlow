@@ -146,6 +146,7 @@ export function MailroomBoardFilterBar({
   onBoardFlowChange,
   showLayoutToggle = true,
   onOpenDispatchStock,
+  searchHint,
 }: {
   value: MailroomBoardFilterState;
   onChange: (next: MailroomBoardFilterState) => void;
@@ -157,8 +158,12 @@ export function MailroomBoardFilterBar({
   onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
   showLayoutToggle?: boolean;
   onOpenDispatchStock?: () => void;
+  searchHint?: string;
 }) {
   const { isPhone, isDesktop } = useViewport();
+  const searchHintRow = searchHint ? (
+    <Text className="text-xs text-muted px-0.5">{searchHint}</Text>
+  ) : null;
   const compactToolbar = !isDesktop;
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const filtered = isMailroomBoardFiltered(value, value.q);
@@ -263,6 +268,7 @@ export function MailroomBoardFilterBar({
                 autoCapitalize="none"
                 accessibilityLabel="Search mailroom board"
               />
+              {searchHintRow}
             </View>
             <View className="w-full flex-row items-center gap-2">
               <View className="flex-1 min-w-0">
@@ -301,6 +307,7 @@ export function MailroomBoardFilterBar({
                 autoCapitalize="none"
                 accessibilityLabel="Search mailroom board"
               />
+              {searchHintRow}
             </View>
             <View style={{ width: 148 }}>
               <Select
@@ -480,6 +487,7 @@ export function MailroomBoardFilterBar({
             autoCapitalize="none"
             accessibilityLabel="Search mailroom board"
           />
+          {searchHintRow}
         </View>
         <View className={compactCell}>
           <MultiSelect

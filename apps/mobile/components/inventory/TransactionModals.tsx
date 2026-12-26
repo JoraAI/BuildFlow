@@ -251,28 +251,33 @@ export function emptyDraftLine(): DraftLine {
   return { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' };
 }
 
-/** Inline add control — sits directly under the line table or card list (not floating). */
+/** Inline add control — bottom-right, directly under the line table or card list. */
 export function LineAddRowButton({
   onPress,
   label = 'Add line',
   accessibilityLabel,
+  disabled,
 }: {
   onPress: () => void;
   label?: string;
   accessibilityLabel?: string;
+  disabled?: boolean;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      className="mt-2 flex-row items-center justify-center gap-2 self-stretch rounded-xl border border-dashed border-border bg-surface py-2.5 active:opacity-90"
-    >
-      <View className="h-7 w-7 items-center justify-center rounded-full bg-accent">
-        <Ionicons name="add" size={18} color="#fff" />
-      </View>
-      <Text className="text-sm font-semibold text-accent">{label}</Text>
-    </Pressable>
+    <View className="mt-2 flex-row justify-end">
+      <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? label}
+        className={`flex-row items-center gap-2 rounded-xl border border-dashed border-border bg-surface px-3 py-2 active:opacity-90 ${disabled ? 'opacity-50' : ''}`}
+      >
+        <View className="h-7 w-7 items-center justify-center rounded-full bg-accent">
+          <Ionicons name="add" size={18} color="#fff" />
+        </View>
+        <Text className="text-sm font-semibold text-accent">{label}</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -294,7 +299,7 @@ export function LineEditor({
   onResourcePicked: externalRemember,
   layoutMode = 'auto',
   rateLabel = 'Selling ₹',
-  addLinePlacement = 'header',
+  addLinePlacement = 'footer',
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;

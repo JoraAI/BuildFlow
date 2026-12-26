@@ -32,6 +32,11 @@ partyRouter.post('/customers', canManageParties, validate({ body: customerSchema
 partyRouter.get('/customers/:id', validate({ params: partyIdParamsSchema }), partyController.getCustomer);
 // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.3): customer AR ledger.
 partyRouter.get('/customers/:id/ledger', validate({ params: partyIdParamsSchema }), partyController.getCustomerLedger);
+partyRouter.get(
+  '/customers/:id/ledger/export',
+  validate({ params: partyIdParamsSchema }),
+  partyController.exportCustomerLedgerExcel,
+);
 partyRouter.put('/customers/:id', canManageParties, validate({ params: partyIdParamsSchema, body: updateCustomerSchema }), partyController.updateCustomer);
 partyRouter.delete('/customers/:id', canManageParties, validate({ params: partyIdParamsSchema }), partyController.deleteCustomer);
 
@@ -41,5 +46,10 @@ partyRouter.post('/vendors', canManageParties, validate({ body: vendorSchema }),
 partyRouter.get('/vendors/:id', validate({ params: partyIdParamsSchema }), partyController.getVendor);
 // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.3): vendor AP ledger.
 partyRouter.get('/vendors/:id/ledger', validate({ params: partyIdParamsSchema }), partyController.getVendorLedger);
+partyRouter.get(
+  '/vendors/:id/ledger/export',
+  validate({ params: partyIdParamsSchema }),
+  partyController.exportVendorLedgerExcel,
+);
 partyRouter.put('/vendors/:id', canManageParties, validate({ params: partyIdParamsSchema, body: updateVendorSchema }), partyController.updateVendor);
 partyRouter.delete('/vendors/:id', canManageParties, validate({ params: partyIdParamsSchema }), partyController.deleteVendor);

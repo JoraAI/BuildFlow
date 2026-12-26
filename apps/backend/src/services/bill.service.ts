@@ -19,6 +19,7 @@ import {
   assertCanViewProject,
   getAccessibleProjectIds,
 } from '../middleware/project-access.middleware';
+import { resolveVendorIdByName } from './party.service';
 
 export type ProjectAccessCtx = { userId: string; role: Role };
 
@@ -493,12 +494,15 @@ export async function createDraftBillFromGrn(opts: {
     },
   };
 
+  const vendorId = await resolveVendorIdByName(opts.companyId, po.vendorName);
+
   const bill = await prisma.bill.create({
     data: {
       projectId: opts.projectId,
       companyId: opts.companyId,
       billNumber,
       vendorName: po.vendorName,
+      ...(vendorId ? { vendorId } : {}),
       vendorGstin: po.vendorGstin,
       billDate: opts.receivedDate,
       status: 'DRAFT',
@@ -566,9 +570,16 @@ export async function approveBill(
     throw ApiError.badRequest(`Cannot approve a bill with status "${bill.status}"`);
   }
 
+  const linkedVendorId =
+    bill.vendorId ?? (await resolveVendorIdByName(companyId, bill.vendorName));
+
   const updated = await prisma.bill.update({
     where: { id },
-    data: { status: 'APPROVED', approvedBy: userId },
+    data: {
+      status: 'APPROVED',
+      approvedBy: userId,
+      ...(linkedVendorId && !bill.vendorId ? { vendorId: linkedVendorId } : {}),
+    },
     include: { project: { select: { id: true, name: true } } },
   });
   await invalidateBillSummaryCache(companyId, bill.projectId);
@@ -615,7 +626,8 @@ export async function recordBillPayment(
     throw ApiError.conflict('Bill already fully paid');
   }
 
-  const newPaid = round2(toNum(bill.paidAmount) + input.amount);
+  const payAmount = round2(input.amount);
+  const newPaid = round2(toNum(bill.paidAmount) + payAmount);
   const total = toNum(bill.total);
   if (newPaid > total + 0.01) {
     throw ApiError.badRequest('Payment exceeds bill net payable');
@@ -623,14 +635,18 @@ export async function recordBillPayment(
 
   const isFullyPaid = newPaid >= total;
   const status = isFullyPaid ? 'PAID' : 'APPROVED';
+  const linkedVendorId =
+    bill.vendorId ?? (await resolveVendorIdByName(companyId, bill.vendorName));
+  const paymentAt = input.paymentDate ?? new Date();
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.bill.update({
       where: { id },
       data: {
         paidAmount: newPaid,
-        paidAt: isFullyPaid ? (input.paymentDate ?? new Date()) : bill.paidAt,
+        paidAt: paymentAt,
         status,
+        ...(linkedVendorId && !bill.vendorId ? { vendorId: linkedVendorId } : {}),
       },
       include: { project: { select: { id: true, name: true } } },
     });
@@ -644,7 +660,7 @@ export async function recordBillPayment(
         reference: input.reference ?? bill.billNumber,
         debitAccount: 'Accounts Payable',
         creditAccount: 'Bank/Cash',
-        amount: input.amount,
+        amount: payAmount,
         createdBy: userId,
       },
     });
@@ -657,12 +673,12 @@ export async function recordBillPayment(
       direction: 'OUT',
       entryType: 'VENDOR_PAYMENT',
       method: input.method ?? 'BANK',
-      amount: input.amount,
+      amount: payAmount,
       description: `Payment for bill ${bill.billNumber} · ${bill.vendorName}`,
       reference: input.reference ?? bill.billNumber,
       category: bill.category === 'MATERIAL' ? 'RAW_MATERIAL' : 'MISC',
       billId: bill.id,
-      vendorId: bill.vendorId,
+      vendorId: linkedVendorId ?? bill.vendorId,
     });
 
     return { result, cashBook };

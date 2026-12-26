@@ -235,17 +235,25 @@ export async function listResources(companyId: string, query: ResourceQueryInput
     where.manufactureItemKind = manufactureItemKind;
   }
   if (search) {
-    where.OR = [
-      { name: { contains: search, mode: 'insensitive' } },
-      { category: { contains: search, mode: 'insensitive' } },
-      { brandOrSpec: { contains: search, mode: 'insensitive' } },
-      { genericName: { contains: search, mode: 'insensitive' } },
+    const term = search.trim();
+    const or: Prisma.ResourceWhereInput[] = [
+      { name: { contains: term, mode: 'insensitive' } },
+      { genericName: { contains: term, mode: 'insensitive' } },
       // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.1): search by SKU / item
       // code / barcode - e.g. KIR-* template keys and printed barcodes.
-      { sku: { contains: search, mode: 'insensitive' } },
-      { itemCode: { contains: search, mode: 'insensitive' } },
-      { barcode: { contains: search, mode: 'insensitive' } },
+      { sku: { contains: term, mode: 'insensitive' } },
+      { itemCode: { contains: term, mode: 'insensitive' } },
+      { barcode: { contains: term, mode: 'insensitive' } },
     ];
+    // Category "Pipes" substring-matches "pipe" and floods accessory SKUs; defer
+    // category/brand until the query is long enough to be intentional (mobile parity).
+    if (term.length >= 5) {
+      or.push(
+        { category: { contains: term, mode: 'insensitive' } },
+        { brandOrSpec: { contains: term, mode: 'insensitive' } },
+      );
+    }
+    where.OR = or;
   }
 
   // Skip cache for search queries (each page is cached separately for infinite scroll).

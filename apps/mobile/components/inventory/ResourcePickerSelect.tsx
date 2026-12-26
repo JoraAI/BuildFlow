@@ -1,13 +1,17 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Select, type SelectOption } from '@/components/ui';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
-  useMaterials,
+  useInventoryServerSearch,
+  inventorySearchHint,
+  INVENTORY_SERVER_SEARCH_MIN_CHARS,
+} from '@/hooks/useInventoryServerSearch';
+import { matchesInventoryResourceSearch } from '@/utils/inventory-filters';
+import {
+  useMaterialsInfinite,
   useResource,
+  MATERIALS_PAGE_SIZE,
   type Resource,
 } from '@/services/estimate.queries';
-
-const PICKER_PAGE_SIZE = 50;
 
 export type ResourcePickerSelectProps = {
   value?: string;
@@ -40,15 +44,43 @@ export function ResourcePickerSelect({
 }: ResourcePickerSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebouncedValue(search, 300);
+  const {
+    apiSearchQuery,
+    debouncedQuery,
+    isSearchBelowMin,
+    isSearchReloading,
+  } = useInventoryServerSearch(search);
   const { data: selectedResource } = useResource(value);
 
-  const { data: listResult, isLoading, isFetching } = useMaterials({
-    search: debouncedSearch,
-    limit: PICKER_PAGE_SIZE,
-    enabled: open,
+  const catalogQueryEnabled =
+    open && allowedResourceIds === undefined && !isSearchReloading;
+
+  const {
+    data: materialsInfinite,
+    isLoading,
+    isFetching,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useMaterialsInfinite({
+    search: apiSearchQuery,
+    limit: MATERIALS_PAGE_SIZE,
+    enabled: catalogQueryEnabled,
     type: 'MATERIAL',
   });
+
+  const catalogMaterialsRaw = useMemo(() => {
+    if (isSearchReloading) return [];
+    return materialsInfinite?.pages.flatMap((p) => p.data) ?? [];
+  }, [materialsInfinite, isSearchReloading]);
+
+  const catalogMaterials = useMemo(() => {
+    const q = apiSearchQuery || debouncedQuery;
+    if (!q) return catalogMaterialsRaw;
+    return catalogMaterialsRaw.filter((r: Resource) => matchesInventoryResourceSearch(r, q));
+  }, [catalogMaterialsRaw, apiSearchQuery, debouncedQuery]);
+
+  const catalogTotal = materialsInfinite?.pages[0]?.meta.total ?? catalogMaterialsRaw.length;
 
   const buildOption = useCallback(
     (r: Resource): SelectOption => {
@@ -66,7 +98,7 @@ export function ResourcePickerSelect({
   );
 
   const options = useMemo(() => {
-    const fromSearch = (listResult?.data ?? []).filter((r: Resource) => {
+    const fromSearch = catalogMaterials.filter((r: Resource) => {
       if (excludeResourceIds?.has(r.id)) return false;
       if (allowedResourceIds !== undefined && !allowedResourceIds.includes(r.id)) return false;
       return true;
@@ -74,12 +106,57 @@ export function ResourcePickerSelect({
     const map = new Map<string, SelectOption>();
     for (const r of fromSearch) map.set(r.id, buildOption(r));
     if (selectedResource && !excludeResourceIds?.has(selectedResource.id)) {
-      map.set(selectedResource.id, buildOption(selectedResource));
+      if (allowedResourceIds === undefined || allowedResourceIds.includes(selectedResource.id)) {
+        map.set(selectedResource.id, buildOption(selectedResource));
+      }
     }
     return Array.from(map.values());
-  }, [listResult?.data, selectedResource, excludeResourceIds, buildOption]);
+  }, [
+    catalogMaterials,
+    selectedResource,
+    excludeResourceIds,
+    allowedResourceIds,
+    buildOption,
+  ]);
 
-  const onSearchChange = useCallback((q: string) => setSearch(q), []);
+  const loadMore = useCallback(() => {
+    if (isSearchReloading) return;
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, isSearchReloading]);
+
+  const pageStatus = useMemo(() => {
+    const hint = inventorySearchHint(search, isSearchBelowMin, isSearchReloading);
+    if (hint) return hint;
+    if (apiSearchQuery) {
+      const n = catalogMaterials.length;
+      return n > 0
+        ? `${n} match${n === 1 ? '' : 'es'} for “${apiSearchQuery}”`
+        : `No items match “${apiSearchQuery}”`;
+    }
+    if (search.trim().length > 0 && search.trim().length < INVENTORY_SERVER_SEARCH_MIN_CHARS) {
+      return `Type at least ${INVENTORY_SERVER_SEARCH_MIN_CHARS} characters to search`;
+    }
+    if (catalogTotal <= catalogMaterialsRaw.length) {
+      return catalogTotal > 0
+        ? `${catalogTotal} item${catalogTotal === 1 ? '' : 's'}`
+        : undefined;
+    }
+    return `Showing ${catalogMaterialsRaw.length} of ${catalogTotal} — scroll for more`;
+  }, [
+    apiSearchQuery,
+    catalogMaterials.length,
+    catalogMaterialsRaw.length,
+    catalogTotal,
+    isSearchBelowMin,
+    isSearchReloading,
+    search,
+  ]);
+
+  const listLoading =
+    open &&
+    (isSearchReloading ||
+      (isFetching && !isFetchingNextPage && catalogMaterials.length === 0) ||
+      (isLoading && catalogMaterials.length === 0));
 
   return (
     <Select
@@ -88,19 +165,26 @@ export function ResourcePickerSelect({
       value={value}
       placeholder={placeholder}
       title={title}
-      searchPlaceholder="Search name, SKU, code…"
+      searchPlaceholder="Search name, SKU, code… (4+ chars)"
       options={options}
       serverSideSearch
-      loading={open && (isLoading || isFetching)}
-      onOpenChange={setOpen}
-      onSearchChange={onSearchChange}
+      loading={listLoading}
+      loadingMore={isFetchingNextPage}
+      onLoadMore={allowedResourceIds !== undefined ? undefined : loadMore}
+      pageStatus={pageStatus}
+      searchText={search}
+      onSearchTextChange={setSearch}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setSearch('');
+      }}
       onChange={(id) => {
         if (!id) {
           onChange(undefined);
           return;
         }
         const picked =
-          listResult?.data.find((r: Resource) => r.id === id) ??
+          catalogMaterials.find((r: Resource) => r.id === id) ??
           (selectedResource?.id === id ? selectedResource : undefined);
         if (picked) onResourcePicked?.(picked);
         onChange(id);

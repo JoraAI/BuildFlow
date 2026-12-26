@@ -2,7 +2,8 @@
  * Customer PO inbox — catalog check after AI extract, then confirm as sales order.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, Pressable, ScrollView } from 'react-native';
+import { View, Text, Pressable, ScrollView, Modal, Platform } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -24,6 +25,7 @@ import {
   type InboundOrderMessage,
 } from '@/services/inbound-orders.queries';
 import { InboundOrderReviewModal } from '@/components/inventory/InboundOrderReviewModal';
+import { MailroomWorkflowBusyOverlay } from '@/components/inventory/MailroomWorkflowBusyOverlay';
 import {
   INBOUND_INBOX_SUBTITLE,
   INBOUND_INBOX_TITLE,
@@ -42,13 +44,17 @@ function statusColor(status: string): 'warning' | 'success' | 'danger' | 'neutra
   return 'neutral';
 }
 
+const INBOUND_WORKFLOW_BUSY_MESSAGE = 'Updating PO inbox…';
+
 export default function InboundOrdersScreen() {
   const router = useRouter();
+  const qc = useQueryClient();
   const { review: reviewParam } = useLocalSearchParams<{ review?: string }>();
   const { isPhone } = useViewport();
   const list = useInboundOrders();
   const deleteInbound = useDeleteInboundOrder();
   const [review, setReview] = useState<InboundOrderMessage | null>(null);
+  const [inboundWorkflowBusy, setInboundWorkflowBusy] = useState(false);
   const reviewId = typeof reviewParam === 'string' ? reviewParam : null;
   const reviewFetch = useInboundOrder(!review && reviewId ? reviewId : null);
 
@@ -60,6 +66,28 @@ export default function InboundOrdersScreen() {
 
   const { pickUpload, busy: uploadBusy } = useInboundPoUpload({ onUploaded: openReviewIfNeeded });
 
+  const refetchInboundInbox = useCallback(async () => {
+    await qc.refetchQueries({ queryKey: ['inbound-orders'] });
+  }, [qc]);
+
+  const handleInboundWorkflowTransition = useCallback(
+    (phase: 'start' | 'end') => {
+      if (phase === 'start') {
+        setReview(null);
+        setInboundWorkflowBusy(true);
+        return;
+      }
+      void (async () => {
+        try {
+          await refetchInboundInbox();
+        } finally {
+          setInboundWorkflowBusy(false);
+        }
+      })();
+    },
+    [refetchInboundInbox],
+  );
+
   const confirmDeletePo = useCallback(
     async (item: InboundOrderMessage) => {
       if (item.status === 'ACCEPTED') return false;
@@ -67,14 +95,20 @@ export default function InboundOrdersScreen() {
         'Delete customer PO?',
         'This removes the PO from the inbox and deletes the linked draft sales order.',
         async () => {
-          await deleteInbound.mutateAsync(item.id);
           if (review?.id === item.id) setReview(null);
-          toast.success('Customer PO deleted');
+          setInboundWorkflowBusy(true);
+          try {
+            await deleteInbound.mutateAsync(item.id);
+            toast.success('Customer PO deleted');
+            await refetchInboundInbox();
+          } finally {
+            setInboundWorkflowBusy(false);
+          }
         },
       );
       return ok;
     },
-    [deleteInbound, review?.id],
+    [deleteInbound, review?.id, refetchInboundInbox],
   );
 
   useEffect(() => {
@@ -188,16 +222,23 @@ export default function InboundOrdersScreen() {
       <InboundOrderReviewModal
         message={review}
         onClose={() => setReview(null)}
+        onMailroomWorkflowTransition={(phase) => handleInboundWorkflowTransition(phase)}
         onAccepted={(salesOrderId, soNumber) => {
-          setReview(null);
           handleInboundOrderAccepted(router, salesOrderId, soNumber);
         }}
         onRejected={() => {
-          setReview(null);
           toast.success('PO ignored');
         }}
         onDelete={review ? () => void confirmDeletePo(review) : undefined}
       />
+
+      {Platform.OS === 'web' ? (
+        <MailroomWorkflowBusyOverlay visible={inboundWorkflowBusy} message={INBOUND_WORKFLOW_BUSY_MESSAGE} />
+      ) : (
+        <Modal transparent visible={inboundWorkflowBusy} animationType="fade" statusBarTranslucent>
+          <MailroomWorkflowBusyOverlay visible={inboundWorkflowBusy} message={INBOUND_WORKFLOW_BUSY_MESSAGE} />
+        </Modal>
+      )}
     </View>
   );
 }

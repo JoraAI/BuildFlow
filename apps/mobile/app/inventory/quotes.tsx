@@ -22,6 +22,7 @@ import { NewQuoteModal } from '@/components/inventory/TransactionModals';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import { inventorySalesHref } from '@/utils/navigation-paths';
@@ -69,18 +70,19 @@ export default function InventoryQuotesScreen() {
 
   const allQuotes = useMemo(() => quotes.data ?? [], [quotes.data]);
 
-  const filteredQuotes = useMemo(
-    () =>
-      allQuotes.filter(
-        (item: Quote) =>
-          matchesStatus(item.status, filters.status) &&
+  const filteredQuotes = useMemo(() => {
+    if (filters.isSearchReloading) return [];
+    const q = filters.apiSearchQuery;
+    return allQuotes.filter(
+      (item: Quote) =>
+        matchesStatus(item.status, filters.status) &&
+        (!q ||
           matchesText(
             [item.quoteNumber, item.customerName, item.notes, ...item.lines.map((l) => l.itemName)],
-            filters.debouncedQuery,
-          ),
-      ),
-    [allQuotes, filters.status, filters.debouncedQuery],
-  );
+            q,
+          )),
+    );
+  }, [allQuotes, filters.status, filters.apiSearchQuery, filters.isSearchReloading]);
 
   const { listRef, focusedClassName } = useFocusedRow<Quote>({
     focusId: filters.focusId,
@@ -350,6 +352,11 @@ export default function InventoryQuotesScreen() {
         resultCount={{ shown: filteredQuotes.length, total: allQuotes.length }}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
       />
     </>
   );

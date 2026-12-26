@@ -19,7 +19,7 @@ import {
 import {
   useCustomers, useCreateCustomer, useUpdateCustomer, useDeleteCustomer,
   useVendors, useCreateVendor, useUpdateVendor, useDeleteVendor,
-  useCustomerLedger, useVendorLedger,
+  useCustomerLedger, useVendorLedger, downloadPartyLedgerExcel,
   type PartyRow, type PartyInput, type PartyLedger, type LedgerEntry,
 } from '@/services/party.queries';
 import { confirmAsync } from '@/utils/confirm';
@@ -31,7 +31,10 @@ import { InventoryScreenList } from '@/components/inventory/InventoryScreenList'
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { SegmentedTabsInline } from '@/components/inventory/SegmentedTabs';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
+import { formatINR, formatDate } from '@/utils/format';
+import { Ionicons } from '@expo/vector-icons';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import {
   useBuyers,
@@ -83,17 +86,16 @@ export default function InventoryPartiesScreen() {
   const allRows: PartyRow[] = kind === 'customer' ? (customers.data ?? []) : (vendors.data ?? []);
   const loading = kind === 'customer' ? customers.isLoading : vendors.isLoading;
 
-  const rows = useMemo(
-    () =>
-      allRows.filter(
-        (p) =>
-          matchesText(
-            [p.name, p.businessName, p.phone, p.email, p.gstin],
-            filters.debouncedQuery,
-          ) && matchesStatus(p.isActive ? 'ACTIVE' : 'INACTIVE', filters.status),
-      ),
-    [allRows, filters.debouncedQuery, filters.status],
-  );
+  const rows = useMemo(() => {
+    if (filters.isSearchReloading) return [];
+    const q = filters.apiSearchQuery;
+    return allRows.filter(
+      (p) =>
+        (!q ||
+          matchesText([p.name, p.businessName, p.phone, p.email, p.gstin], q)) &&
+        matchesStatus(p.isActive ? 'ACTIVE' : 'INACTIVE', filters.status),
+    );
+  }, [allRows, filters.apiSearchQuery, filters.status, filters.isSearchReloading]);
 
   const { listRef, focusedClassName } = useFocusedRow<PartyRow>({
     focusId: filters.focusId,
@@ -303,6 +305,11 @@ export default function InventoryPartiesScreen() {
         resultCount={{ shown: rows.length, total: allRows.length }}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
       />
     </>
   );
@@ -441,6 +448,68 @@ export default function InventoryPartiesScreen() {
   );
 }
 
+type LedgerDocumentGroup = {
+  refNumber: string;
+  date: string;
+  docType: 'INVOICE' | 'BILL';
+  gross: number;
+  paid: number;
+  balance: number;
+};
+
+type LedgerNoteGroup = { entry: LedgerEntry };
+
+type LedgerGroup = { kind: 'document'; doc: LedgerDocumentGroup } | { kind: 'note'; note: LedgerNoteGroup };
+
+/** Collapse invoice/bill + payment lines into one statement card per document. */
+function groupLedgerEntries(entries: LedgerEntry[]): LedgerGroup[] {
+  const out: LedgerGroup[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.type === 'INVOICE' || e.type === 'BILL') {
+      const next = entries[i + 1];
+      const hasPay =
+        next?.type === 'PAYMENT' && next.refNumber === e.refNumber;
+      const paid = hasPay ? Math.abs(next.amount) : 0;
+      const balance = hasPay ? next.balance : e.balance;
+      out.push({
+        kind: 'document',
+        doc: {
+          refNumber: e.refNumber,
+          date: e.date,
+          docType: e.type,
+          gross: e.amount,
+          paid,
+          balance,
+        },
+      });
+      if (hasPay) i += 1;
+    } else {
+      out.push({ kind: 'note', note: { entry: e } });
+    }
+  }
+  return out;
+}
+
+function ledgerTotals(entries: LedgerEntry[]) {
+  let charged = 0;
+  let payments = 0;
+  let adjustments = 0;
+  for (const e of entries) {
+    if (e.type === 'INVOICE' || e.type === 'BILL') charged += e.amount;
+    else if (e.type === 'PAYMENT') payments += Math.abs(e.amount);
+    else adjustments += Math.abs(e.amount);
+  }
+  return { charged, payments, adjustments };
+}
+
+function docStatus(balance: number, paid: number): { label: string; color: 'success' | 'warning' | 'neutral' } {
+  if (balance <= 0.01 && paid > 0) return { label: 'Settled', color: 'success' };
+  if (paid > 0 && balance > 0.01) return { label: 'Part paid', color: 'warning' };
+  if (balance > 0.01) return { label: 'Open', color: 'warning' };
+  return { label: 'Open', color: 'neutral' };
+}
+
 /** INVENTORY_HORIZONTAL_PLATFORM (Phase 5.3): responsive party ledger modal. */
 function PartyLedgerModal({
   kind,
@@ -456,16 +525,31 @@ function PartyLedgerModal({
   const vendorLedger = useVendorLedger(kind === 'vendor' ? party.id : '');
   const ledger: PartyLedger | undefined = kind === 'customer' ? customerLedger.data : vendorLedger.data;
   const loading = kind === 'customer' ? customerLedger.isLoading : vendorLedger.isLoading;
+  const [exporting, setExporting] = useState(false);
 
-  const typeLabel = (t: LedgerEntry['type']): string => {
-    switch (t) {
-      case 'INVOICE': return 'Invoice';
-      case 'BILL': return 'Bill';
-      case 'PAYMENT': return 'Payment';
-      case 'CREDIT_NOTE': return 'Credit note';
-      case 'DEBIT_NOTE': return 'Debit note';
-    }
+  const isCustomer = kind === 'customer';
+
+  const onDownloadExcel = () => {
+    void (async () => {
+      setExporting(true);
+      try {
+        await downloadPartyLedgerExcel(kind, party.id, party.name);
+      } finally {
+        setExporting(false);
+      }
+    })();
   };
+  const groups = useMemo(
+    () => (ledger?.entries?.length ? groupLedgerEntries(ledger.entries) : []),
+    [ledger?.entries],
+  );
+  const totals = useMemo(
+    () => (ledger?.entries?.length ? ledgerTotals(ledger.entries) : null),
+    [ledger?.entries],
+  );
+
+  const noteLabel = (t: LedgerEntry['type']) =>
+    t === 'CREDIT_NOTE' ? 'Credit note' : 'Debit note';
 
   return (
     <Modal visible transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={onClose}>
@@ -475,45 +559,187 @@ function PartyLedgerModal({
       >
         <Pressable
           onPress={(e) => e.stopPropagation()}
-          className={`bg-card w-full ${isPhone ? 'rounded-t-2xl max-h-[92%] p-4' : 'rounded-2xl max-w-lg max-h-[85%] p-4'}`}
+          className={`bg-card w-full ${isPhone ? 'rounded-t-2xl max-h-[92%]' : 'rounded-2xl max-w-lg max-h-[85%]'}`}
         >
-          <Text className="text-lg font-bold text-text mb-1">{party.name} · Ledger</Text>
-          <Text className="text-sm text-muted mb-3">
-            {kind === 'customer' ? 'Customer receivables (AR)' : 'Vendor payables (AP)'}
-          </Text>
-          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
+          <View className="px-4 pt-4 pb-2 flex-row items-start justify-between gap-2 border-b border-border">
+            <View className="flex-1 min-w-0">
+              <Text className="text-lg font-bold text-text" numberOfLines={2}>
+                {party.name}
+              </Text>
+              <View className="flex-row items-center gap-2 mt-1">
+                <Badge
+                  color={isCustomer ? 'primary' : 'accent'}
+                  label={isCustomer ? 'Receivables (AR)' : 'Payables (AP)'}
+                />
+                <Text className="text-xs text-muted">Account statement</Text>
+              </View>
+            </View>
+            <Pressable onPress={onClose} hitSlop={8} accessibilityRole="button" accessibilityLabel="Close ledger">
+              <Ionicons name="close" size={22} color="#64748B" />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            className="px-4"
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ paddingTop: 12, paddingBottom: 16 }}
+          >
             {loading ? (
               <View className="gap-2">
-                {[1, 2, 3].map((i) => <LoadingSkeleton key={i} className="rounded-xl h-14" />)}
+                {[1, 2, 3].map((i) => (
+                  <LoadingSkeleton key={i} className="rounded-xl h-24" />
+                ))}
               </View>
             ) : ledger && ledger.entries.length > 0 ? (
               <>
-                <View className="flex-row flex-wrap items-center justify-between gap-2 mb-3 p-3 rounded-xl bg-surface border border-border">
-                  <Text className="text-sm font-bold text-text">Outstanding</Text>
-                  <Text className="text-lg font-bold text-primary">₹{ledger.outstanding.toFixed(2)}</Text>
-                </View>
-                {ledger.entries.map((e, i) => (
-                  <View key={i} className="p-3 mb-2 rounded-xl bg-surface border border-border">
-                    <View className="flex-row items-center justify-between gap-2">
-                      <View className="flex-1 min-w-0">
-                        <Text className="text-sm font-semibold text-text">{typeLabel(e.type)}</Text>
-                        <Text className="text-xs text-muted">{e.refNumber} · {e.date}</Text>
-                      </View>
-                      <Text className={`text-sm font-bold ${e.amount < 0 ? 'text-success' : 'text-text'}`}>
-                        {e.amount < 0 ? '−' : '+'}₹{Math.abs(e.amount).toFixed(2)}
+                <View className="rounded-xl border border-border overflow-hidden mb-4">
+                  <View className="bg-surface px-4 py-3 border-b border-border">
+                    <Text className="text-xs font-semibold text-muted uppercase tracking-wide">
+                      Balance due
+                    </Text>
+                    <Text
+                      className={`text-2xl font-bold mt-0.5 ${
+                        ledger.outstanding > 0.01 ? 'text-primary' : 'text-success'
+                      }`}
+                    >
+                      {formatINR(ledger.outstanding)}
+                    </Text>
+                    {ledger.outstanding <= 0.01 ? (
+                      <Text className="text-xs text-muted mt-1">Nothing outstanding on this account.</Text>
+                    ) : (
+                      <Text className="text-xs text-muted mt-1">
+                        {isCustomer
+                          ? 'Amount still to collect from this customer.'
+                          : 'Amount still to pay this vendor.'}
                       </Text>
-                    </View>
-                    <Text className="text-[11px] text-muted mt-1">Balance ₹{e.balance.toFixed(2)}</Text>
+                    )}
                   </View>
-                ))}
+                  {totals ? (
+                    <View className="flex-row flex-wrap px-3 py-2 gap-2">
+                      <View className="flex-1 min-w-[100px] px-2 py-1.5">
+                        <Text className="text-[10px] font-semibold text-muted uppercase">
+                          {isCustomer ? 'Invoiced' : 'Billed'}
+                        </Text>
+                        <Text className="text-sm font-semibold text-text">{formatINR(totals.charged)}</Text>
+                      </View>
+                      <View className="flex-1 min-w-[100px] px-2 py-1.5">
+                        <Text className="text-[10px] font-semibold text-muted uppercase">
+                          {isCustomer ? 'Received' : 'Paid'}
+                        </Text>
+                        <Text className="text-sm font-semibold text-success">{formatINR(totals.payments)}</Text>
+                      </View>
+                      {totals.adjustments > 0.01 ? (
+                        <View className="flex-1 min-w-[100px] px-2 py-1.5">
+                          <Text className="text-[10px] font-semibold text-muted uppercase">Adjustments</Text>
+                          <Text className="text-sm font-semibold text-text">
+                            {formatINR(totals.adjustments)}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+
+                <Button
+                  label={exporting ? 'Preparing Excel…' : 'Download Excel statement'}
+                  variant="accent"
+                  size="sm"
+                  fullWidth
+                  loading={exporting}
+                  disabled={exporting}
+                  onPress={onDownloadExcel}
+                  className="mb-4"
+                />
+                <Text className="text-[11px] text-muted mb-3 -mt-2">
+                  Excel includes every payment date, PO/GRN links on bills, partial payments, and a
+                  running balance.
+                </Text>
+
+                <Text className="text-xs font-bold text-muted uppercase tracking-wide mb-2">
+                  Documents ({groups.length})
+                </Text>
+
+                {groups.map((g, i) => {
+                  if (g.kind === 'note') {
+                    const e = g.note.entry;
+                    return (
+                      <View
+                        key={`note-${e.refNumber}-${i}`}
+                        className="mb-3 rounded-xl border border-border bg-surface p-3"
+                      >
+                        <View className="flex-row items-center justify-between gap-2 mb-2">
+                          <Badge color="neutral" label={noteLabel(e.type)} />
+                          <Text className="text-xs text-muted">{formatDate(e.date)}</Text>
+                        </View>
+                        <Text className="text-sm font-mono font-semibold text-text">{e.refNumber}</Text>
+                        <View className="flex-row justify-between mt-2 pt-2 border-t border-border/60">
+                          <Text className="text-xs text-muted">Reduces balance</Text>
+                          <Text className="text-sm font-bold text-success">−{formatINR(Math.abs(e.amount))}</Text>
+                        </View>
+                      </View>
+                    );
+                  }
+
+                  const d = g.doc;
+                  const status = docStatus(d.balance, d.paid);
+                  const docTitle = d.docType === 'INVOICE' ? 'Sales invoice' : 'Vendor bill';
+                  const grossLabel = d.docType === 'INVOICE' ? 'Invoice total' : 'Bill total';
+                  const paidLabel = isCustomer ? 'Payment received' : 'Payment made';
+
+                  return (
+                    <View
+                      key={`doc-${d.refNumber}-${i}`}
+                      className="mb-3 rounded-xl border border-border bg-card overflow-hidden"
+                    >
+                      <View className="flex-row items-center justify-between gap-2 px-3 py-2.5 bg-surface border-b border-border">
+                        <View className="flex-1 min-w-0">
+                          <Text className="text-[11px] font-semibold text-muted uppercase">{docTitle}</Text>
+                          <Text className="text-sm font-mono font-bold text-text" numberOfLines={1}>
+                            {d.refNumber}
+                          </Text>
+                        </View>
+                        <Badge color={status.color} label={status.label} />
+                      </View>
+                      <View className="px-3 py-2 gap-2">
+                        <Text className="text-xs text-muted">{formatDate(d.date)}</Text>
+                        <View className="flex-row justify-between items-center">
+                          <Text className="text-sm text-muted">{grossLabel}</Text>
+                          <Text className="text-sm font-semibold text-text">{formatINR(d.gross)}</Text>
+                        </View>
+                        {d.paid > 0.01 ? (
+                          <View className="flex-row justify-between items-center">
+                            <Text className="text-sm text-muted">{paidLabel}</Text>
+                            <Text className="text-sm font-semibold text-success">−{formatINR(d.paid)}</Text>
+                          </View>
+                        ) : null}
+                        <View className="flex-row justify-between items-center pt-2 mt-1 border-t border-border/60">
+                          <Text className="text-sm font-bold text-text">
+                            {d.balance <= 0.01 ? 'Closed' : 'Still due'}
+                          </Text>
+                          <Text
+                            className={`text-base font-bold ${
+                              d.balance <= 0.01 ? 'text-success' : 'text-primary'
+                            }`}
+                          >
+                            {formatINR(Math.max(0, d.balance))}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
               </>
             ) : (
               <EmptyState
                 title="No transactions yet"
-                description="Invoices/bills, payments and issued credit/debit notes appear here."
+                description={
+                  isCustomer
+                    ? 'Sent invoices, payments received and issued credit notes show here. Draft invoices are not included until you confirm them.'
+                    : 'Approved vendor bills, payments made and debit notes show here. PO/GRN alone does not post to this ledger.'
+                }
               />
             )}
-            <Button label="Close" variant="secondary" onPress={onClose} fullWidth />
+            <Button label="Close" variant="secondary" onPress={onClose} fullWidth className="mt-2" />
           </ScrollView>
         </Pressable>
       </Pressable>

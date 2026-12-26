@@ -35,6 +35,8 @@ export const createPurchaseOrderSchema = z.object({
   // Prefill suggested PO-YYYY-NNNN; omit/blank = server generates. User may override.
   poNumber: optionalDocNumber,
   vendorName: z.string().min(1).max(200),
+  /** When set, server fills vendorName/GSTIN from the saved party. */
+  vendorId: z.string().uuid().optional(),
   requisitionId: z.string().uuid().optional(),
   lines: z.array(
     z.object({

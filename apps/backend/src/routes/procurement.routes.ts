@@ -7,8 +7,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import * as procurementController from '../controllers/procurement.controller';
 import * as signatureService from '../services/signature.service';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireRole } from '../middleware/auth';
 import { requirePermission } from '../middleware/permission';
+import { Role } from '@buildflow/shared';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../utils/async-handler';
 import { ok } from '../utils/response';
@@ -172,6 +173,12 @@ procurementRouter.post(
   requirePermission('stock.manage'),
   validate({ params: projectIdParams, body: issueStockSchema }),
   asyncHandler(procurementController.issueStock),
+);
+procurementRouter.post(
+  '/:id/procurement/stock/checkout-mailroom',
+  requireRole(Role.OWNER, Role.INVENTORY_MANAGER),
+  validate({ params: projectIdParams, body: issueStockSchema }),
+  asyncHandler(procurementController.confirmCheckoutMailroom),
 );
 procurementRouter.get(
   '/:id/procurement/stock',

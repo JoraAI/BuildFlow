@@ -142,6 +142,7 @@ export function ProjectInvoicesList({
   status: controlledStatus,
   onStatusChange,
   query = '',
+  searchReloading = false,
   focusId = null,
   stickyFilters = false,
   listChrome,
@@ -157,6 +158,8 @@ export function ProjectInvoicesList({
   onStatusChange?: (next: string) => void;
   /** Free-text search over invoice # / client. */
   query?: string;
+  /** Hide rows while inventory search debounce is in flight. */
+  searchReloading?: boolean;
   focusId?: string | null;
   /** When true, filter pills are not rendered inside the list (parent owns sticky bar). */
   stickyFilters?: boolean;
@@ -184,15 +187,17 @@ export function ProjectInvoicesList({
     returnTo ?? (embedded ? `/accounting/project/${projectId}?tab=invoices` : DISMISS.accounting);
 
   const q = query.trim().toLowerCase();
-  const filtered = (invoices ?? []).filter((inv: Invoice) => {
-    if (filter !== 'ALL' && inv.status !== filter) return false;
-    if (!q) return true;
-    return [inv.invoiceNumber, inv.clientName, inv.clientPhone]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q));
-  });
+  const filtered = searchReloading
+    ? []
+    : (invoices ?? []).filter((inv: Invoice) => {
+        if (filter !== 'ALL' && inv.status !== filter) return false;
+        if (!q) return true;
+        return [inv.invoiceNumber, inv.clientName, inv.clientPhone]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
 
-  if (isLoading) {
+  if (isLoading || searchReloading) {
     return (
       <View className={embedded ? 'flex-1 min-h-0' : undefined}>
         {listChrome}
@@ -292,6 +297,7 @@ export function ProjectBillsList({
   status: controlledStatus,
   onStatusChange,
   query = '',
+  searchReloading = false,
   focusId = null,
   stickyFilters = false,
   listChrome,
@@ -304,6 +310,7 @@ export function ProjectBillsList({
   status?: string;
   onStatusChange?: (next: string) => void;
   query?: string;
+  searchReloading?: boolean;
   focusId?: string | null;
   stickyFilters?: boolean;
   listChrome?: React.ReactNode;
@@ -331,15 +338,17 @@ export function ProjectBillsList({
     returnTo ?? (embedded ? `/accounting/project/${projectId}?tab=bills` : DISMISS.accounting);
 
   const q = query.trim().toLowerCase();
-  const filtered = (bills ?? []).filter((b: Bill) => {
-    if (filter !== 'ALL' && b.status !== filter) return false;
-    if (!q) return true;
-    return [b.billNumber, b.vendorName, b.category]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q));
-  });
+  const filtered = searchReloading
+    ? []
+    : (bills ?? []).filter((b: Bill) => {
+        if (filter !== 'ALL' && b.status !== filter) return false;
+        if (!q) return true;
+        return [b.billNumber, b.vendorName, b.category]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q));
+      });
 
-  if (isLoading) {
+  if (isLoading || searchReloading) {
     return (
       <View className={embedded ? 'flex-1 min-h-0' : undefined}>
         {listChrome}
