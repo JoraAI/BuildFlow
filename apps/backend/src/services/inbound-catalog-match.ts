@@ -39,6 +39,8 @@ export type CatalogMatchResult = {
   matchBand?: InboundMatchBand;
   matchedViaAlias?: boolean;
   specConflict?: boolean;
+  /** ACTIVE alias row used for this match (ingest reuse telemetry). */
+  matchedAliasId?: string;
 };
 
 export type CatalogMatchOptions = {
@@ -151,6 +153,8 @@ export type InboundAliasLookup = {
   customerByDescription: Map<string, string>;
   customerBySku: Map<string, string>;
   aliasSpecByKey: Map<string, ProductSpecSnapshot | null>;
+  /** Keys: `customer:desc:*`, `customer:sku:*`, `company:desc:*`, `company:sku:*`. */
+  aliasIdByKey: Map<string, string>;
 };
 
 /** @deprecated use InboundAliasLookup — kept for unit tests */
@@ -166,6 +170,7 @@ export function emptyInboundAliasLookup(): InboundAliasLookup {
     customerByDescription: new Map(),
     customerBySku: new Map(),
     aliasSpecByKey: new Map(),
+    aliasIdByKey: new Map(),
   };
 }
 
@@ -325,30 +330,42 @@ export function resolveAliasResourceId(
   lookup: InboundAliasLookup,
   customerId?: string | null,
   lineNorm?: NormalizedPoLine,
-): { resourceId: string | null; method: InboundMatchMethod | null; aliasKey: string | null } {
+): {
+  resourceId: string | null;
+  method: InboundMatchMethod | null;
+  aliasKey: string | null;
+  aliasId: string | null;
+} {
   const norm = lineNorm ?? normalizeLineForScoring(line);
   const descKey = norm.descKey;
   const skuRaw = line.sku?.trim();
   const skuKey = norm.skuKey;
   const skuRawText = skuRaw ?? '';
 
+  const aliasIdFor = (scope: 'customer' | 'company', aliasKey: string | null) =>
+    aliasKey ? lookup.aliasIdByKey.get(`${scope}:${aliasKey}`) ?? null : null;
+
   if (customerId) {
     if (skuKey) {
       const skuHit = lookupAliasMap(lookup.customerBySku, skuKey, skuRawText);
       if (skuHit) {
+        const aliasKey = `sku:${skuHit.matchedKey}`;
         return {
           resourceId: skuHit.resourceId,
           method: 'CUSTOMER_ALIAS',
-          aliasKey: `sku:${skuHit.matchedKey}`,
+          aliasKey,
+          aliasId: aliasIdFor('customer', aliasKey),
         };
       }
     }
     const descHit = lookupAliasMap(lookup.customerByDescription, descKey, line.description);
     if (descHit) {
+      const aliasKey = `desc:${descHit.matchedKey}`;
       return {
         resourceId: descHit.resourceId,
         method: 'CUSTOMER_ALIAS',
-        aliasKey: `desc:${descHit.matchedKey}`,
+        aliasKey,
+        aliasId: aliasIdFor('customer', aliasKey),
       };
     }
   }
@@ -356,22 +373,26 @@ export function resolveAliasResourceId(
   if (skuKey) {
     const skuHit = lookupAliasMap(lookup.companyBySku, skuKey, skuRawText);
     if (skuHit) {
+      const aliasKey = `sku:${skuHit.matchedKey}`;
       return {
         resourceId: skuHit.resourceId,
         method: 'COMPANY_ALIAS',
-        aliasKey: `sku:${skuHit.matchedKey}`,
+        aliasKey,
+        aliasId: aliasIdFor('company', aliasKey),
       };
     }
   }
   const descHit = lookupAliasMap(lookup.companyByDescription, descKey, line.description);
   if (descHit) {
+    const aliasKey = `desc:${descHit.matchedKey}`;
     return {
       resourceId: descHit.resourceId,
       method: 'COMPANY_ALIAS',
-      aliasKey: `desc:${descHit.matchedKey}`,
+      aliasKey,
+      aliasId: aliasIdFor('company', aliasKey),
     };
   }
-  return { resourceId: null, method: null, aliasKey: null };
+  return { resourceId: null, method: null, aliasKey: null, aliasId: null };
 }
 
 function bandFromScore(score: number, method: InboundMatchMethod): InboundMatchBand {
@@ -441,22 +462,6 @@ export function matchLineToCatalogTopK(
       ? aliases
       : aliasLookupFromLegacy(aliases as InboundAliasMaps | undefined);
 
-  if (lineNorm.skuKey) {
-    const exactId = index.codeToId.get(lineNorm.skuKey);
-    const exact = exactId ? index.idToRow.get(exactId) : undefined;
-    if (exact) {
-      return {
-        resourceId: exact.id,
-        resourceName: exact.name,
-        confidence: 1,
-        unmatchedReason: null,
-        catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, false, 8),
-        matchMethod: 'EXACT_SKU',
-        matchBand: 'HIGH',
-      };
-    }
-  }
-
   const aliasHit = resolveAliasResourceId(line, lookup, customerId, lineNorm);
   if (aliasHit.resourceId && aliasHit.method) {
     const catalog = index.idToRow.get(aliasHit.resourceId);
@@ -486,6 +491,23 @@ export function matchLineToCatalogTopK(
         matchMethod: aliasHit.method,
         matchBand: 'HIGH',
         matchedViaAlias: true,
+        matchedAliasId: aliasHit.aliasId ?? undefined,
+      };
+    }
+  }
+
+  if (lineNorm.skuKey) {
+    const exactId = index.codeToId.get(lineNorm.skuKey);
+    const exact = exactId ? index.idToRow.get(exactId) : undefined;
+    if (exact) {
+      return {
+        resourceId: exact.id,
+        resourceName: exact.name,
+        confidence: 1,
+        unmatchedReason: null,
+        catalogCandidates: suggestionsForMatch(lineNorm, index, suggestionMode, false, 8),
+        matchMethod: 'EXACT_SKU',
+        matchBand: 'HIGH',
       };
     }
   }

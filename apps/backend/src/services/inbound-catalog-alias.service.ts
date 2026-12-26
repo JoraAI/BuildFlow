@@ -9,12 +9,44 @@ import { ApiError } from '../utils/errors';
 import {
   normalizeKey,
   emptyInboundAliasLookup,
+  buildCatalogMatchIndex,
+  matchLineToCatalogTopK,
+  type CatalogRow,
   type InboundAliasLookup,
 } from './inbound-catalog-match';
 import { parseProductSpecs, productSpecsConflict } from './product-spec-parse';
 import { randomUUID } from 'crypto';
 
 const EMPTY_LOOKUP = emptyInboundAliasLookup();
+
+/** Distinct customers that must independently verify the same mapping before auto-promotion. */
+export const DISTINCT_CUSTOMERS_FOR_AUTO_COMPANY_PROMOTION = 2;
+
+export function filterLinesForAliasLearning(
+  lines: InboundOrderLine[],
+  learnMode: 'PATCH' | 'ACCEPT',
+  ctx?: {
+    catalogResources: CatalogRow[];
+    aliasLookup: InboundAliasLookup;
+    customerId?: string | null;
+  },
+): InboundOrderLine[] {
+  const mapped = lines.filter((line) => line.keep !== false && !!line.resourceId);
+  if (learnMode === 'ACCEPT') return mapped;
+  if (!ctx?.catalogResources.length) return mapped.filter((line) => line.mappingVerified === true);
+  const index = buildCatalogMatchIndex(ctx.catalogResources);
+  return mapped.filter((line) => {
+    if (line.mappingVerified) return true;
+    const auto = matchLineToCatalogTopK(
+      line,
+      ctx.catalogResources,
+      ctx.aliasLookup,
+      ctx.customerId,
+      { index, suggestions: 'when_needed' },
+    );
+    return auto.resourceId !== line.resourceId;
+  });
+}
 
 function isInboundAliasTableMissing(err: unknown): boolean {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
@@ -36,6 +68,7 @@ export async function loadInboundCatalogAliasMaps(
     const rows = await prisma.inboundCatalogAlias.findMany({
       where: { companyId, status: 'ACTIVE' },
       select: {
+        id: true,
         customerScopeKey: true,
         normalizedKey: true,
         skuKey: true,
@@ -55,20 +88,24 @@ export async function loadInboundCatalogAliasMaps(
         if (isCompany) {
           lookup.companyByDescription.set(row.normalizedKey, row.resourceId);
           lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
+          lookup.aliasIdByKey.set(`company:desc:${row.normalizedKey}`, row.id);
         }
         if (isForCustomer) {
           lookup.customerByDescription.set(row.normalizedKey, row.resourceId);
           lookup.aliasSpecByKey.set(`desc:${row.normalizedKey}`, spec);
+          lookup.aliasIdByKey.set(`customer:desc:${row.normalizedKey}`, row.id);
         }
       }
       if (row.skuKey) {
         if (isCompany) {
           lookup.companyBySku.set(row.skuKey, row.resourceId);
           lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
+          lookup.aliasIdByKey.set(`company:sku:${row.skuKey}`, row.id);
         }
         if (isForCustomer) {
           lookup.customerBySku.set(row.skuKey, row.resourceId);
           lookup.aliasSpecByKey.set(`sku:${row.skuKey}`, spec);
+          lookup.aliasIdByKey.set(`customer:sku:${row.skuKey}`, row.id);
         }
       }
     }
@@ -120,6 +157,27 @@ async function recordAliasEvent(
   }
 }
 
+/** Bump usage for aliases matched during ingest (one transaction, deduped IDs). */
+export async function recordInboundAliasReuseBatch(
+  companyId: string,
+  aliasIds: Array<string | null | undefined>,
+): Promise<void> {
+  const unique = [...new Set(aliasIds.filter((id): id is string => Boolean(id)))];
+  if (unique.length === 0) return;
+  try {
+    await prisma.$transaction(
+      unique.map((aliasId) =>
+        prisma.inboundCatalogAlias.updateMany({
+          where: { id: aliasId, companyId, status: 'ACTIVE' },
+          data: { usageCount: { increment: 1 }, lastUsedAt: new Date() },
+        }),
+      ),
+    );
+  } catch {
+    /* Usage telemetry must not block PO processing. */
+  }
+}
+
 export async function recordInboundAliasReuse(
   companyId: string,
   aliasId: string,
@@ -146,7 +204,147 @@ export type LearnAliasFromLineOpts = {
   /** Prefer customer-specific aliases when customer is known. */
   scope?: 'CUSTOMER' | 'COMPANY';
   source?: 'INBOUND_PO_ACCEPT' | 'MANUAL' | 'ADMIN_UI';
+  learnMode?: 'PATCH' | 'ACCEPT';
+  catalogResources?: CatalogRow[];
+  aliasLookup?: InboundAliasLookup;
 };
+
+async function maybeAutoPromoteCompanyAliasFromCustomerConsensus(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  userId: string | null,
+  keys: { normalizedKey: string; skuKey: string | null; resourceId: string },
+): Promise<void> {
+  const customerRows = await tx.inboundCatalogAlias.findMany({
+    where: {
+      companyId,
+      scope: 'CUSTOMER',
+      status: 'ACTIVE',
+      normalizedKey: keys.normalizedKey,
+      resourceId: keys.resourceId,
+    },
+    select: { customerId: true },
+    distinct: ['customerId'],
+  });
+  const distinctCustomerIds = customerRows.map((r) => r.customerId).filter(Boolean);
+  if (distinctCustomerIds.length < DISTINCT_CUSTOMERS_FOR_AUTO_COMPANY_PROMOTION) return;
+
+  const conflicting = await tx.inboundCatalogAlias.findFirst({
+    where: {
+      companyId,
+      scope: 'CUSTOMER',
+      status: 'ACTIVE',
+      normalizedKey: keys.normalizedKey,
+      resourceId: { not: keys.resourceId },
+    },
+    select: { id: true, resourceId: true },
+  });
+  if (conflicting) {
+    await tx.inboundCatalogAliasEvent.create({
+      data: {
+        id: randomUUID(),
+        companyId,
+        aliasId: conflicting.id,
+        eventType: 'SPEC_CONFLICT',
+        payload: {
+          conflictKey: 'CROSS_CUSTOMER_PROMOTION_BLOCKED',
+          normalizedKey: keys.normalizedKey,
+          attemptedResourceId: keys.resourceId,
+          existingResourceId: conflicting.resourceId,
+        } as Prisma.InputJsonValue,
+        actorUserId: userId,
+      },
+    });
+    return;
+  }
+
+  if (keys.skuKey) {
+    const skuOwner = await tx.inboundCatalogAlias.findFirst({
+      where: {
+        companyId,
+        scope: 'COMPANY',
+        skuKey: keys.skuKey,
+        status: { in: ['ACTIVE', 'PENDING_REVIEW'] },
+      },
+      select: { id: true, resourceId: true },
+    });
+    if (skuOwner && skuOwner.resourceId !== keys.resourceId) {
+      return;
+    }
+  }
+
+  const existingCompany = await tx.inboundCatalogAlias.findUnique({
+    where: {
+      companyId_customerScopeKey_normalizedKey: {
+        companyId,
+        customerScopeKey: 'COMPANY',
+        normalizedKey: keys.normalizedKey,
+      },
+    },
+  });
+  if (existingCompany) {
+    if (existingCompany.resourceId === keys.resourceId) return;
+    await tx.inboundCatalogAliasEvent.create({
+      data: {
+        id: randomUUID(),
+        companyId,
+        aliasId: existingCompany.id,
+        eventType: 'SPEC_CONFLICT',
+        payload: {
+          conflictKey: 'COMPANY_ALIAS_RESOURCE_MISMATCH',
+          normalizedKey: keys.normalizedKey,
+          attemptedResourceId: keys.resourceId,
+          existingResourceId: existingCompany.resourceId,
+        } as Prisma.InputJsonValue,
+        actorUserId: userId,
+      },
+    });
+    return;
+  }
+
+  const sample = await tx.inboundCatalogAlias.findFirst({
+    where: {
+      companyId,
+      scope: 'CUSTOMER',
+      status: 'ACTIVE',
+      normalizedKey: keys.normalizedKey,
+      resourceId: keys.resourceId,
+    },
+  });
+  if (!sample) return;
+
+  const pending = await tx.inboundCatalogAlias.create({
+    data: {
+      companyId,
+      customerScopeKey: 'COMPANY',
+      scope: 'COMPANY',
+      status: 'PENDING_REVIEW',
+      normalizedKey: keys.normalizedKey,
+      skuKey: keys.skuKey,
+      displayDescription: sample.displayDescription,
+      customerProductCode: sample.customerProductCode,
+      resourceId: keys.resourceId,
+      specSnapshot: sample.specSnapshot ?? undefined,
+      source: 'INBOUND_PO_ACCEPT',
+      createdByUserId: userId,
+      updatedByUserId: userId,
+    },
+  });
+  await tx.inboundCatalogAliasEvent.create({
+    data: {
+      id: randomUUID(),
+      companyId,
+      aliasId: pending.id,
+      eventType: 'PROMOTED_COMPANY',
+      payload: {
+        autoPromotion: true,
+        distinctCustomers: distinctCustomerIds,
+        normalizedKey: keys.normalizedKey,
+      } as Prisma.InputJsonValue,
+      actorUserId: userId,
+    },
+  });
+}
 
 /** Persist verified mappings from human-approved lines (customer scope when customerId set). */
 export async function upsertInboundCatalogAliasesFromLines(
@@ -156,7 +354,8 @@ export async function upsertInboundCatalogAliasesFromLines(
 ): Promise<void> {
   const customerId = opts?.customerId ?? null;
   const userId = opts?.userId ?? null;
-  const source = opts?.source ?? 'INBOUND_PO_ACCEPT';
+  const defaultSource = opts?.source ?? 'INBOUND_PO_ACCEPT';
+  const learnMode = opts?.learnMode ?? 'ACCEPT';
   const scope = opts?.scope ?? (customerId ? 'CUSTOMER' : 'COMPANY');
   if (scope === 'CUSTOMER' && !customerId) {
     throw ApiError.badRequest('Customer is required for customer-scoped catalog aliases');
@@ -169,7 +368,11 @@ export async function upsertInboundCatalogAliasesFromLines(
     if (!customer) throw ApiError.badRequest('Invalid customer for catalog alias scope');
   }
   const scopeKey = scope === 'CUSTOMER' ? customerId! : 'COMPANY';
-  const accepted = lines.filter((line) => line.keep !== false && !!line.resourceId);
+  const accepted = filterLinesForAliasLearning(lines, learnMode, {
+    catalogResources: opts?.catalogResources ?? [],
+    aliasLookup: opts?.aliasLookup ?? EMPTY_LOOKUP,
+    customerId,
+  });
   if (accepted.length === 0) return;
 
   try {
@@ -182,8 +385,10 @@ export async function upsertInboundCatalogAliasesFromLines(
       const catalogNameById = new Map(catalogRows.map((row) => [row.id, row.name]));
 
       for (const line of accepted) {
+        const source = line.mappingVerified ? 'MANUAL' : defaultSource;
         const catalogName = catalogNameById.get(line.resourceId!);
-        if (catalogName && productSpecsConflict(line.description, catalogName)) {
+        if (!catalogName) continue;
+        if (productSpecsConflict(line.description, catalogName)) {
           await tx.inboundCatalogAliasEvent.create({
             data: {
               id: randomUUID(),
@@ -373,10 +578,19 @@ export async function upsertInboundCatalogAliasesFromLines(
               customerId,
               scopeKey,
               source,
+              mappingVerified: line.mappingVerified ?? false,
             } as Prisma.InputJsonValue,
             actorUserId: userId,
           },
         });
+
+        if (scope === 'CUSTOMER' && useDescriptionKey) {
+          await maybeAutoPromoteCompanyAliasFromCustomerConsensus(tx, companyId, userId, {
+            normalizedKey: descKey,
+            skuKey: skuKey.length >= 1 ? skuKey : null,
+            resourceId: line.resourceId!,
+          });
+        }
       }
     });
   } catch (err) {

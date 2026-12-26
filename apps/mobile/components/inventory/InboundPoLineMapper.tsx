@@ -31,6 +31,14 @@ function lineBadges(line: InboundOrderLine): { label: string; color: 'warning' |
     } else {
       badges.push({ label: 'Not in master', color: 'warning' });
     }
+  } else if (line.matchMethod === 'CUSTOMER_ALIAS') {
+    badges.push({ label: 'Customer alias', color: 'neutral' });
+  } else if (line.matchMethod === 'COMPANY_ALIAS') {
+    badges.push({ label: 'Company alias', color: 'neutral' });
+  } else if (line.matchMethod === 'EXACT_SKU' || line.matchMethod === 'NORMALIZED_NAME') {
+    badges.push({ label: 'Catalog match', color: 'neutral' });
+  } else if (line.matchMethod === 'FUZZY' && (line.confidence ?? 0) >= 0.9) {
+    badges.push({ label: 'Auto matched', color: 'neutral' });
   }
   if (line.quantityMismatch) {
     badges.push({ label: 'Qty mismatch', color: 'danger' });
@@ -169,6 +177,7 @@ export function InboundPoLineMapper({
             unit: l.unit || r.unit,
             keep: true,
             unmatchedReason: null,
+            mappingVerified: true,
           };
         }),
       );

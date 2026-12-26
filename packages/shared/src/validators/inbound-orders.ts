@@ -36,6 +36,20 @@ export const inboundOrderLineSchema = z.object({
   unmatchedReason: z.string().max(300).nullable().optional(),
   keep: z.boolean().optional().default(true),
   catalogCandidates: z.array(inboundCatalogCandidateSchema).optional(),
+  /** Set during ingest/reconcile for provenance; not used for fuzzy scoring. */
+  matchMethod: z
+    .enum([
+      'EXACT_SKU',
+      'CUSTOMER_ALIAS',
+      'COMPANY_ALIAS',
+      'NORMALIZED_NAME',
+      'FUZZY',
+      'UNMATCHED',
+    ])
+    .nullable()
+    .optional(),
+  /** True when the user explicitly picked or changed the catalogue mapping in review UI. */
+  mappingVerified: z.boolean().optional(),
   docQuantity: z.coerce.number().positive().nullable().optional(),
   quantityMismatch: z.boolean().optional(),
   lineNotes: z.string().max(500).nullable().optional(),

@@ -25,6 +25,7 @@ import {
 } from './inbound-catalog-match';
 import {
   loadInboundCatalogAliasMaps,
+  recordInboundAliasReuseBatch,
   upsertInboundCatalogAliasesFromLines,
 } from './inbound-catalog-alias.service';
 import {
@@ -121,12 +122,29 @@ function isValidIsoDate(v: string): boolean {
   return !Number.isNaN(d.getTime()) && /^\d{4}-\d{2}-\d{2}/.test(v);
 }
 
+async function loadInboundMaterialCatalog(companyId: string): Promise<CatalogRow[]> {
+  return prisma.resource.findMany({
+    where: { companyId, isDeleted: false, type: ResourceType.MATERIAL },
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      itemCode: true,
+      barcode: true,
+      unit: true,
+      rate: true,
+      gstRate: true,
+    },
+  }) as Promise<CatalogRow[]>;
+}
+
 function applyCatalogAndValidation(
   parsed: Record<string, unknown>,
   resources: CatalogRow[],
   aliases?: Awaited<ReturnType<typeof loadInboundCatalogAliasMaps>>,
   customerId?: string | null,
   catalogIndex?: CatalogMatchIndex,
+  companyId?: string,
 ): InboundOrderExtract {
   const extract = asExtract(parsed);
   const validationWarnings: string[] = [];
@@ -146,6 +164,17 @@ function applyCatalogAndValidation(
     index,
     { suggestions: 'when_needed' },
   );
+  if (companyId) {
+    void recordInboundAliasReuseBatch(
+      companyId,
+      matchResults.map((m) => m.matchedAliasId),
+    ).catch((e) => {
+      logger.warn('inbound catalog alias reuse telemetry failed', {
+        error: String(e),
+        companyId,
+      });
+    });
+  }
   extract.lines = extract.lines.map((line: InboundOrderLine, lineIndex: number) => {
     const match = matchResults[lineIndex]!;
     const catalog = match.resourceId ? index.idToRow.get(match.resourceId) ?? null : null;
@@ -158,6 +187,7 @@ function applyCatalogAndValidation(
       resourceName: match.resourceName,
       confidence: match.confidence,
       unmatchedReason: match.unmatchedReason,
+      matchMethod: match.matchMethod ?? null,
       catalogCandidates: match.catalogCandidates,
       quantityMismatch: quantityMismatch || undefined,
       unit: line.unit || catalog?.unit || line.unit,
@@ -797,6 +827,7 @@ export async function processInboundMessage(
       aliases,
       customerIdEarly,
       catalogIndex,
+      msg.companyId,
     );
     const matchBatchMs = performance.now() - matchBatchStart;
 
@@ -1010,9 +1041,16 @@ export async function patchInboundOrder(
     msg.salesOrderId,
   );
 
+  const [catalogResources, aliasLookup] = await Promise.all([
+    loadInboundMaterialCatalog(companyId),
+    loadInboundCatalogAliasMaps(companyId, extract.customerId),
+  ]);
   await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
     customerId: extract.customerId,
     userId,
+    learnMode: 'PATCH',
+    catalogResources,
+    aliasLookup,
   }).catch((e) => {
     logger.warn('inbound catalog alias upsert failed on patch', { error: String(e), companyId });
   });
@@ -1219,6 +1257,7 @@ export async function acceptInboundOrder(companyId: string, userId: string, role
   await upsertInboundCatalogAliasesFromLines(companyId, extract.lines, {
     customerId: extract.customerId,
     userId,
+    learnMode: 'ACCEPT',
   }).catch((e) => {
     logger.warn('inbound catalog alias upsert failed on accept', { error: String(e), companyId });
   });

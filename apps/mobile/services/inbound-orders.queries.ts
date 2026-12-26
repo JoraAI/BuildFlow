@@ -62,6 +62,15 @@ export type InboundOrderLine = {
   resourceName?: string | null;
   confidence?: number | null;
   unmatchedReason?: string | null;
+  matchMethod?:
+    | 'EXACT_SKU'
+    | 'CUSTOMER_ALIAS'
+    | 'COMPANY_ALIAS'
+    | 'NORMALIZED_NAME'
+    | 'FUZZY'
+    | 'UNMATCHED'
+    | null;
+  mappingVerified?: boolean;
   keep?: boolean;
   catalogCandidates?: InboundCatalogCandidate[];
   docQuantity?: number | null;
