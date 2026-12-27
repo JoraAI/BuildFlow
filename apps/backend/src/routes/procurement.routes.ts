@@ -31,6 +31,13 @@ export const procurementRouter = Router();
 procurementRouter.use(authenticateToken);
 
 procurementRouter.get(
+  '/projects/:id/procurement/stock/balances',
+  requirePermission('procurement.view'),
+  validate({ params: projectIdParams }),
+  asyncHandler(procurementController.getStockBalancesLite),
+);
+
+procurementRouter.get(
   '/projects/:id/procurement/stock/summary',
   requirePermission('procurement.view'),
   validate({ params: projectIdParams }),
@@ -141,6 +148,13 @@ procurementRouter.post(
   validate({ params: projectIdParams, body: createGrnSchema }),
   asyncHandler(procurementController.createGRN),
 );
+procurementRouter.get(
+  '/:id/procurement/stock/balances',
+  requirePermission('stock.view'),
+  validate({ params: projectIdParams }),
+  asyncHandler(procurementController.getStockBalancesLite),
+);
+
 procurementRouter.get(
   '/:id/procurement/stock/summary',
   requirePermission('stock.view'),

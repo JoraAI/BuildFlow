@@ -18,7 +18,7 @@ import {
   type InvoiceLineItem,
   type BillLineItem,
 } from '@/services/accounting.queries';
-import { useStockSummary } from '@/services/expansion.queries';
+import { useStockBalancesLite, type StockBalanceLiteRow } from '@/services/expansion.queries';
 import { useSalesOrders, useValidateReturnScan, type DeliveryChallan } from '@/services/sales.queries';
 import { useWarehouses, type Warehouse } from '@/services/warehouse.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
@@ -231,11 +231,16 @@ function partyOptions(customers: PartyRow[] | undefined) {
   }));
 }
 
-function useProjectStockBalances(locationId?: string) {
+function useProjectStockBalances(locationId?: string, enabled = true) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data } = useStockSummary(projectId, locationId);
-  const rows: Array<{ resourceId: string; balance: number }> = data ?? [];
-  return useMemo(() => new Map(rows.map((r) => [r.resourceId, r.balance])), [rows]);
+  const { data } = useStockBalancesLite(projectId, { locationId, enabled: enabled && !!projectId });
+  return useMemo<Map<string, number>>(
+    () =>
+      new Map(
+        (data ?? []).map((r: StockBalanceLiteRow) => [r.resourceId, Number(r.balance) || 0]),
+      ),
+    [data],
+  );
 }
 
 export type InvoiceDraftLine = DraftLine;
@@ -694,7 +699,7 @@ export function NewSalesOrderModal({
   const { data: customersRaw } = useCustomers();
   const customers = asParties(customersRaw);
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: CatalogResource[] = Array.isArray(resourceData)
     ? resourceData
     : (resourceData?.data ?? []);
@@ -876,7 +881,7 @@ export function NewChallanModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const balances = useProjectStockBalances(locationId);
+  const balances = useProjectStockBalances(locationId, open);
 
   useEffect(() => {
     if (!open) return;
@@ -1074,7 +1079,7 @@ export function NewQuoteModal({
   const { data: customersRaw } = useCustomers();
   const customers = asParties(customersRaw);
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: CatalogResource[] = Array.isArray(resourceData)
     ? resourceData
     : (resourceData?.data ?? []);
@@ -1357,7 +1362,7 @@ export function ChallanReturnModal({
 }) {
   const { isPhone } = useViewport();
   const { data: warehouses } = useWarehouses();
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null }> =
     Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
@@ -1661,7 +1666,7 @@ export function SalesReturnModal({
   }) => Promise<void>;
 }) {
   const { data: invoices } = useInvoices(projectId);
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null }> =
     Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
@@ -2041,7 +2046,7 @@ export function PurchaseReturnModal({
   }) => Promise<void>;
 }) {
   const { data: bills } = useBills(projectId);
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: Array<{ id: string; name: string; unit: string; barcode?: string | null; sku?: string | null; rate?: number | string | null; gstRate?: number | string | null }> =
     Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 

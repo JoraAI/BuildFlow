@@ -14,7 +14,8 @@ import { useViewport } from '@/hooks/useViewport';
 import { dismissTo, DISMISS } from '@/utils/navigation';
 import { alertAsync } from '@/utils/confirm';
 import {
-  useResources,
+  useMaterials,
+  MATERIALS_PAGE_SIZE,
   useRateAnalysis,
   useCreateRateAnalysis,
   useUpdateRateAnalysis,
@@ -49,7 +50,7 @@ export default function RateAnalysisEditorScreen() {
   const { isDesktop } = useViewport();
   const isEdit = !!id && id !== 'new';
 
-  const { data: resourcesData } = useResources();
+  const { data: resourcesData } = useMaterials({ type: 'ALL', limit: MATERIALS_PAGE_SIZE });
   const { data: existing } = useRateAnalysis(isEdit ? id! : '');
   const createMut = useCreateRateAnalysis();
   const updateMut = useUpdateRateAnalysis(isEdit ? id! : '');

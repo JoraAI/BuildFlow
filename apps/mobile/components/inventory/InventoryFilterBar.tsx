@@ -23,6 +23,7 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
   resultCount,
   onClear,
   isFiltered,
+  searchHint,
 }: {
   query: string;
   onQueryChange: (next: string) => void;
@@ -38,6 +39,7 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
   resultCount?: { shown: number; total: number };
   onClear?: () => void;
   isFiltered?: boolean;
+  searchHint?: string;
 }) {
   const { isPhone } = useViewport();
   const showStatus = Boolean(statusTabs?.length && status != null && onStatusChange);
@@ -64,6 +66,10 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
     </View>
   );
 
+  const searchHintRow = searchHint ? (
+    <Text className="text-xs text-muted">{searchHint}</Text>
+  ) : null;
+
   const kindRow =
     showKind && kindTabs && kind != null && onKindChange ? (
       <SegmentedTabsInline tabs={kindTabs} value={kind} onChange={onKindChange} className="gap-2" />
@@ -79,15 +85,19 @@ export function InventoryFilterBar<S extends string, K extends string = string>(
       {isPhone ? (
         <>
           {searchRow}
+          {searchHintRow}
           {kindRow}
           {statusRow}
         </>
       ) : (
-        <View className="flex-row flex-wrap items-center gap-3">
-          <View className="flex-1 min-w-[220px]">{searchRow}</View>
-          {kindRow}
-          {statusRow}
-        </View>
+        <>
+          <View className="flex-row flex-wrap items-center gap-3">
+            <View className="flex-1 min-w-[220px]">{searchRow}</View>
+            {kindRow}
+            {statusRow}
+          </View>
+          {searchHintRow}
+        </>
       )}
       <View className="flex-row items-center justify-between gap-2">
         {resultCount ? (

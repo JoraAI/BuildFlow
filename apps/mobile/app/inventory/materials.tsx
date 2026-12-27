@@ -11,7 +11,8 @@ import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOv
 import { pickImage } from '@/utils/pick-image';
 import { ApiError } from '@/lib/api-client';
 import {
-  useResources,
+  useMaterialsInfinite,
+  MATERIALS_PAGE_SIZE,
   useCreateResource,
   useUpdateResource,
   useDeleteResource,
@@ -21,9 +22,9 @@ import {
 import { useSetB2bPublished } from '@/services/ice-cream.queries';
 import {
   useQuickVendorReceipt,
-  useStockSummary,
+  useStockBalancesLitePerMaterialPages,
   useImportOpeningStock,
-  type StockSummaryRow,
+  type StockBalanceLiteRow,
 } from '@/services/expansion.queries';
 import { formatINR } from '@/utils/format';
 import { confirmAsync } from '@/utils/confirm';
@@ -47,7 +48,8 @@ import { useRouter } from 'expo-router';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
-import { matchesStatus, matchesText } from '@/utils/inventory-filters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
+import { matchesStatus, matchesInventoryResourceSearch } from '@/utils/inventory-filters';
 import { inventoryProcurementHref } from '@/utils/navigation-paths';
 import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useIceCreamVertical';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
@@ -108,7 +110,7 @@ type MaterialRow = {
   unit: string;
   category: string | null;
   resource: Resource;
-  stock: StockSummaryRow | null;
+  stock: StockBalanceLiteRow | null;
   /** Derived from balance vs reorder point - drives the stock status chips. */
   stockState: 'OK' | 'LOW' | 'OUT';
 };
@@ -127,7 +129,22 @@ export default function InventoryMaterialsScreen() {
   const router = useRouter();
   const user = useAuthStore((s) => s.user);
   const taxCode = getGstTaxCodeLabels(user?.inventoryVertical, user?.inventoryProfile);
-  const { data, isLoading, refetch } = useResources();
+  const filters = useInventoryListFilters({ searchMode: 'server' });
+  const {
+    data: materialsInfinite,
+    isLoading,
+    isFetchingNextPage,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useMaterialsInfinite({
+    limit: MATERIALS_PAGE_SIZE,
+    type: 'MATERIAL',
+    search: filters.apiSearchQuery,
+    enabled: !filters.isSearchReloading,
+  });
+  const catalogTotal = materialsInfinite?.pages[0]?.meta.total ?? 0;
+  const hasLoadedPages = (materialsInfinite?.pages.length ?? 0) > 0;
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
@@ -139,7 +156,6 @@ export default function InventoryMaterialsScreen() {
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [skuLibraryOpen, setSkuLibraryOpen] = useState(false);
-  const filters = useInventoryListFilters();
   const [kindFilter, setKindFilter] = useState<MaterialKindFilter>('ALL');
   const [editing, setEditing] = useState<Resource | null>(null);
   const [receiving, setReceiving] = useState<Resource | null>(null);
@@ -161,7 +177,12 @@ export default function InventoryMaterialsScreen() {
   const [b2bLocal, setB2bLocal] = useState<Record<string, boolean>>({});
   const isB2bPublished = (r: Resource) =>
     b2bLocal[r.id] !== undefined ? b2bLocal[r.id]! : Boolean(r.b2bPublished);
-  const { data: stock } = useStockSummary(user?.defaultProjectId ?? '');
+  const projectId = user?.defaultProjectId ?? '';
+  const { stock, refetchAll: refetchStockBalances } = useStockBalancesLitePerMaterialPages(
+    projectId,
+    materialsInfinite?.pages,
+    { enabled: hasLoadedPages && !filters.isSearchReloading },
+  );
 
   const stockByResourceId = useMemo(() => {
     const map = new Map<string, number>();
@@ -211,11 +232,15 @@ export default function InventoryMaterialsScreen() {
     });
   };
 
-  const materials = (data?.data ?? []).filter((r: Resource) => r.type === 'MATERIAL' || !r.type);
+  const materials = useMemo(() => {
+    if (filters.isSearchReloading) return [];
+    const flat = materialsInfinite?.pages.flatMap((p) => p.data) ?? [];
+    return flat.filter((r: Resource) => r.type === 'MATERIAL' || !r.type);
+  }, [materialsInfinite, filters.isSearchReloading]);
 
   const allRows = useMemo<MaterialRow[]>(() => {
-    const stockByResource = new Map<string, StockSummaryRow>(
-      (stock ?? []).map((s: StockSummaryRow) => [s.resourceId, s]),
+    const stockByResource = new Map<string, StockBalanceLiteRow>(
+      (stock ?? []).map((s: StockBalanceLiteRow) => [s.resourceId, s]),
     );
     return materials.map((item: Resource) => {
       const rowStock = stockByResource.get(item.id) ?? null;
@@ -238,19 +263,20 @@ export default function InventoryMaterialsScreen() {
   const rows = useMemo<MaterialRow[]>(
     () =>
       allRows.filter((row) => {
-        const textOk = matchesText(
-          [
-            row.name,
-            row.category,
-            row.resource.sku,
-            row.resource.itemCode,
-            row.resource.barcode,
-            row.resource.brandOrSpec,
-            row.resource.hsnSacCode,
-            row.key,
-          ],
-          filters.debouncedQuery,
-        );
+        const textOk =
+          !filters.apiSearchQuery ||
+          matchesInventoryResourceSearch(
+            {
+              name: row.name,
+              category: row.category,
+              sku: row.resource.sku,
+              itemCode: row.resource.itemCode,
+              barcode: row.resource.barcode,
+              brandOrSpec: row.resource.brandOrSpec,
+              hsnSacCode: row.resource.hsnSacCode,
+            },
+            filters.apiSearchQuery,
+          );
         const statusOk = matchesStatus(row.stockState, filters.status);
         const kindOk =
           !isManufacturer ||
@@ -258,7 +284,7 @@ export default function InventoryMaterialsScreen() {
           (row.resource.manufactureItemKind ?? 'MATERIAL') === kindFilter;
         return textOk && statusOk && kindOk;
       }),
-    [allRows, filters.debouncedQuery, filters.status, isManufacturer, kindFilter],
+    [allRows, filters.apiSearchQuery, filters.status, isManufacturer, kindFilter],
   );
 
   const onDelete = async (item: Resource) => {
@@ -328,7 +354,12 @@ export default function InventoryMaterialsScreen() {
           }
           filters.setStatus(next);
         }}
-        resultCount={{ shown: rows.length, total: allRows.length }}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
+        resultCount={{ shown: rows.length, total: catalogTotal || allRows.length }}
         isFiltered={
           filters.isFiltered || (isManufacturer && kindFilter !== 'ALL')
         }
@@ -349,6 +380,10 @@ export default function InventoryMaterialsScreen() {
       />
       <InventoryScreenList
         className="flex-1"
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage && !filters.isSearchReloading) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.35}
         hasScreenFab={isPhone}
         chrome={pageChrome}
         data={isLoading ? [] : rows}
@@ -360,7 +395,9 @@ export default function InventoryMaterialsScreen() {
             refreshing={pullRefreshing}
             onRefresh={() => {
               setPullRefreshing(true);
-              void refetch().finally(() => setPullRefreshing(false));
+              void Promise.all([refetch(), refetchStockBalances()]).finally(() =>
+                setPullRefreshing(false),
+              );
             }}
             tintColor="#1E3A5F"
           />
@@ -596,9 +633,6 @@ export default function InventoryMaterialsScreen() {
                     <Text className="text-[11px] text-muted mt-0.5">
                       {translate('inventory.materials.earliestExpiry', 'Earliest expiry')}{' '}
                       {new Date(row.stock.nextExpiryAt).toLocaleDateString('en-IN')}
-                      {row.stock.activeBatchCount
-                        ? ` · ${row.stock.activeBatchCount} ${translate('inventory.materials.activeBatches', 'active batches')}`
-                        : ''}
                     </Text>
                   ) : null}
                 </View>

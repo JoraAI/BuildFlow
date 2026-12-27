@@ -55,7 +55,13 @@ import { MaterialPicker, type ProjectMaterial } from '@/components/materials/Mat
 import { type Resource } from '@/services/estimate.queries';
 import { useBoq, type BoqItem } from '@/services/boq.queries';
 import { useCreateReport, useUploadReportPhoto } from '@/services/report.queries';
-import { useStockSummary, useWorkOrders, type WorkOrder } from '@/services/expansion.queries';
+import {
+  useStockBalancesLite,
+  useStockSummaryInfinite,
+  STOCK_SUMMARY_PAGE_SIZE,
+  useWorkOrders,
+  type WorkOrder,
+} from '@/services/expansion.queries';
 import type { Weather, SiteStatus } from '@buildflow/shared';
 
 interface MaterialRow {
@@ -335,7 +341,35 @@ export default function CreateReportScreen() {
   const uploadMut = useUploadReportPhoto();
   const { data: projectTasks } = useTasks(projectId);
   const { data: projectBoq } = useBoq(projectId);
-  const { data: stockSummary } = useStockSummary(projectId);
+  const { data: balancesLite } = useStockBalancesLite(projectId);
+  const { data: stockPages } = useStockSummaryInfinite(projectId, { limit: STOCK_SUMMARY_PAGE_SIZE });
+  const stockSummary = useMemo(() => {
+    const nameRows = stockPages?.pages.flatMap((p) => p.data) ?? [];
+    const nameById = new Map(nameRows.map((r) => [r.resourceId, r]));
+    const boqItems = projectBoq?.items ?? [];
+    const map = new Map<string, { resourceId: string; name: string; unit: string; balance: number }>();
+    for (const lite of balancesLite ?? []) {
+      const row = nameById.get(lite.resourceId);
+      const boq = boqItems.find((b: { resourceId?: string | null }) => b.resourceId === lite.resourceId);
+      map.set(lite.resourceId, {
+        resourceId: lite.resourceId,
+        name: row?.name ?? boq?.description ?? 'Material',
+        unit: row?.unit ?? boq?.unit ?? '',
+        balance: lite.balance,
+      });
+    }
+    for (const row of nameRows) {
+      if (map.has(row.resourceId)) continue;
+      if (row.received <= 0 && row.issued <= 0 && row.balance <= 0) continue;
+      map.set(row.resourceId, {
+        resourceId: row.resourceId,
+        name: row.name,
+        unit: row.unit,
+        balance: row.balance,
+      });
+    }
+    return Array.from(map.values());
+  }, [balancesLite, stockPages, projectBoq]);
 
   React.useEffect(() => {
     if (projectTasks?.length) {

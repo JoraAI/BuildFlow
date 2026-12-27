@@ -2,8 +2,15 @@
  * BuildFlow - React Query hooks for platform expansion features:
  * change orders, procurement, subcontract, portal, report schedules.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { apiFetch, apiFetchList, type ApiListMeta } from '@/lib/api-client';
 import { API_BASE_URL } from '@/constants';
 import {
   invalidateChangeOrderImpact,
@@ -43,6 +50,11 @@ export const expansionKeys = {
   nextNumbers: (projectId: string) => ['procurement', 'next-numbers', projectId] as const,
   stock: (projectId: string) => ['procurement', 'stock', projectId] as const,
   stockSummary: (projectId: string) => ['procurement', 'stock', 'summary', projectId] as const,
+  stockSummaryInfinite: (
+    projectId: string,
+    params: { search?: string; limit?: number; locationId?: string },
+  ) => ['procurement', 'stock', 'summary', 'infinite', projectId, params] as const,
+  stockBalancesLite: (projectId: string) => ['procurement', 'stock', 'balances', projectId] as const,
   stockMovements: (projectId: string, resourceId: string) =>
     ['procurement', 'stock', 'movements', projectId, resourceId] as const,
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.2): batch / expiry surfaces.
@@ -649,15 +661,147 @@ export function useStock(projectId: string) {
   });
 }
 
-export function useStockSummary(projectId: string, locationId?: string) {
+export interface StockBalanceLiteRow {
+  resourceId: string;
+  balance: number;
+  reorderPoint: number;
+  nextExpiryAt: string | null;
+}
+
+export type StockBalancesLiteOpts = {
+  locationId?: string;
+  enabled?: boolean;
+  resourceIds?: string[];
+};
+
+function stockBalancesLitePath(projectId: string, opts?: StockBalancesLiteOpts): string {
+  const qs = new URLSearchParams();
+  if (opts?.locationId) qs.set('locationId', opts.locationId);
+  const ids = opts?.resourceIds?.filter(Boolean);
+  if (ids?.length) qs.set('resourceIds', ids.join(','));
+  const q = qs.toString();
+  return `/projects/${projectId}/procurement/stock/balances${q ? `?${q}` : ''}`;
+}
+
+/** Full balance map, or a subset when `resourceIds` is set (max 100 per request). */
+export function useStockBalancesLite(projectId: string, opts?: StockBalancesLiteOpts) {
+  const locationId = opts?.locationId;
+  const resourceIds = opts?.resourceIds;
+  const enabled = opts?.enabled !== false;
+  const idsKey = resourceIds?.length ? resourceIds.join(',') : 'all';
+  return useQuery({
+    queryKey: [...expansionKeys.stockBalancesLite(projectId), locationId ?? 'all', idsKey],
+    queryFn: () =>
+      apiFetch<StockBalanceLiteRow[]>(stockBalancesLitePath(projectId, { locationId, resourceIds })),
+    enabled: !!projectId && enabled && (!resourceIds || resourceIds.length > 0),
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+/** One balances request per loaded materials page (50 SKUs) as the user scrolls. */
+export function useStockBalancesLitePerMaterialPages(
+  projectId: string,
+  pages: Array<{ data: Array<{ id: string }> }> | undefined,
+  opts?: { locationId?: string; enabled?: boolean },
+) {
+  const locationId = opts?.locationId;
+  const listEnabled = opts?.enabled !== false && !!projectId;
+  const queries = useQueries({
+    queries: (pages ?? []).map((page, pageIndex) => {
+      const resourceIds = page.data.map((r) => r.id);
+      return {
+        queryKey: [
+          ...expansionKeys.stockBalancesLite(projectId),
+          locationId ?? 'all',
+          'material-page',
+          pageIndex,
+          resourceIds.join(','),
+        ],
+        queryFn: () =>
+          apiFetch<StockBalanceLiteRow[]>(
+            stockBalancesLitePath(projectId, { locationId, resourceIds }),
+          ),
+        enabled: listEnabled && resourceIds.length > 0,
+        staleTime: 5 * 60 * 1000,
+      };
+    }),
+  });
+  const stock = queries.flatMap((q) => q.data ?? []);
+  const isLoading = queries.some((q) => q.isLoading);
+  const refetchAll = async () => {
+    await Promise.all(queries.map((q) => q.refetch()));
+  };
+  return { stock, isLoading, refetchAll };
+}
+
+export function useStockSummary(
+  projectId: string,
+  locationId?: string,
+  opts?: { enabled?: boolean },
+) {
+  const enabled = opts?.enabled !== false && !!projectId;
   return useQuery({
     queryKey: [...expansionKeys.stockSummary(projectId), locationId ?? 'all'],
     queryFn: () =>
       apiFetch<StockSummaryRow[]>(
         `/projects/${projectId}/procurement/stock/summary${locationId ? `?locationId=${locationId}` : ''}`,
       ),
-    enabled: !!projectId,
+    enabled,
     ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+export const STOCK_SUMMARY_PAGE_SIZE = 50;
+
+export type StockSummaryPage = { data: StockSummaryRow[]; meta: ApiListMeta };
+
+/** Stock home list: one `stock/summary` request per 50 rows when the user scrolls. */
+export function useStockSummaryInfinite(
+  projectId: string,
+  opts?: {
+    locationId?: string;
+    search?: string;
+    limit?: number;
+    enabled?: boolean;
+  },
+) {
+  const pageSize = Math.min(opts?.limit ?? STOCK_SUMMARY_PAGE_SIZE, 100);
+  const search = opts?.search?.trim() ?? '';
+  const locationId = opts?.locationId;
+
+  return useInfiniteQuery<
+    StockSummaryPage,
+    Error,
+    InfiniteData<StockSummaryPage>,
+    ReturnType<typeof expansionKeys.stockSummaryInfinite>,
+    number
+  >({
+    queryKey: expansionKeys.stockSummaryInfinite(projectId, {
+      search,
+      limit: pageSize,
+      locationId: locationId ?? 'all',
+    }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: String(pageSize),
+      });
+      if (locationId) qs.set('locationId', locationId);
+      if (search) qs.set('search', search);
+      const { data, meta } = await apiFetchList<StockSummaryRow>(
+        `/projects/${projectId}/procurement/stock/summary?${qs}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      const { page, totalPages } = lastPage.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: opts?.enabled !== false && !!projectId,
   });
 }
 

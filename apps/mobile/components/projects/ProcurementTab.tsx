@@ -24,7 +24,9 @@ import {
   useCreatePurchaseOrder,
   useCreateGRN,
   useNextProcurementNumbers,
-  useStockSummary,
+  useStockSummaryInfinite,
+  STOCK_SUMMARY_PAGE_SIZE,
+  useStockBalancesLite,
   useStockMovements,
   useBoqShortfalls,
   useGenerateIndentsFromBoq,
@@ -34,7 +36,7 @@ import {
   type StockMovementRow,
   type PurchaseOrderSummary,
 } from '@/services/expansion.queries';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useMaterials, MATERIALS_PAGE_SIZE, type Resource } from '@/services/estimate.queries';
 import { useBoq } from '@/services/boq.queries';
 import {
   IndentDraftLineCard,
@@ -221,12 +223,12 @@ function IndentsSection({
   const approveReq = useApproveRequisition(projectId);
   const createPO = useCreatePurchaseOrder(projectId);
   const createGRN = useCreateGRN(projectId);
-  const { data: materialsData } = useMaterials({ limit: 200 });
-  const materials: Resource[] = materialsData?.data ?? [];
   const { data: boq } = useBoq(projectId);
   const boqItems = boq?.items ?? [];
 
   const [reqModal, setReqModal] = useState(false);
+  const { data: materialsData } = useMaterials({ limit: MATERIALS_PAGE_SIZE, enabled: reqModal });
+  const materials: Resource[] = materialsData?.data ?? [];
   const [poModal, setPoModal] = useState<Requisition | null>(null);
   const [grnModal, setGrnModal] = useState<{
     poId: string;
@@ -271,16 +273,26 @@ function IndentsSection({
   const shortfallsQ = useBoqShortfalls(projectId, reqModal);
   const shortfalls = shortfallsQ.data ?? [];
 
-  // Stock summary - build a map of resourceId → on-hand balance for
-  // showing per-material stock info on exploded lines.
-  const stockSummaryQ = useStockSummary(projectId);
+  const indentResourceIds = useMemo(
+    () =>
+      [
+        ...new Set(
+          draftLines.map((l) => l.resourceId).filter((id): id is string => Boolean(id)),
+        ),
+      ].slice(0, 100),
+    [draftLines],
+  );
+  const { data: indentBalances } = useStockBalancesLite(projectId, {
+    resourceIds: indentResourceIds,
+    enabled: reqModal && indentResourceIds.length > 0,
+  });
   const stockByResource = useMemo(() => {
     const map = new Map<string, number>();
-    for (const row of stockSummaryQ.data ?? []) {
+    for (const row of indentBalances ?? []) {
       map.set(row.resourceId, row.balance);
     }
     return map;
-  }, [stockSummaryQ.data]);
+  }, [indentBalances]);
 
   const draftTotal = useMemo(
     () => draftLines.reduce((sum, l) => sum + indentLineTotal(l), 0),
@@ -870,11 +882,14 @@ function IndentCard({
 
 function StockSection({ projectId }: { projectId: string }) {
   const { isDesktop } = useViewport();
-  const stockSummaryQ = useStockSummary(projectId);
+  const stockSummaryQ = useStockSummaryInfinite(projectId, { limit: STOCK_SUMMARY_PAGE_SIZE });
   const [stockHistoryResource, setStockHistoryResource] = useState<StockSummaryRow | null>(null);
   const movementsQ = useStockMovements(projectId, stockHistoryResource?.resourceId);
 
-  const stockSummary = stockSummaryQ.data ?? [];
+  const stockSummary = useMemo(() => {
+    const rows = stockSummaryQ.data?.pages.flatMap((p) => p.data) ?? [];
+    return rows.filter((r) => r.received > 0 || r.issued > 0 || r.balance > 0);
+  }, [stockSummaryQ.data]);
 
   if (stockSummaryQ.isLoading) return <LoadingSkeleton className="h-24 rounded-xl" />;
 
@@ -910,6 +925,17 @@ function StockSection({ projectId }: { projectId: string }) {
               </View>
             </Pressable>
           ))}
+          {stockSummaryQ.hasNextPage ? (
+            <View className="py-3 px-2">
+              <Button
+                label={stockSummaryQ.isFetchingNextPage ? 'Loading…' : 'Load more materials'}
+                variant="ghost"
+                size="sm"
+                disabled={stockSummaryQ.isFetchingNextPage}
+                onPress={() => void stockSummaryQ.fetchNextPage()}
+              />
+            </View>
+          ) : null}
         </Card>
       )}
 

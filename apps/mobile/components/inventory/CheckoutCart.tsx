@@ -112,7 +112,7 @@ export function CheckoutCart({
   const keyboardOpen = useKeyboardOpen();
   const { data: customers } = useCustomers();
   const { data: company } = useCompany();
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
   const resourcesById = useMemo(() => {
     const map = new Map<string, Resource>();
