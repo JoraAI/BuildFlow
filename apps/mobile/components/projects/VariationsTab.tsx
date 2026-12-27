@@ -48,7 +48,8 @@ import { useRouter } from 'expo-router';
 import { useBoq, type BoqItem } from '@/services/boq.queries';
 import { useTasks, type TaskRow } from '@/services/project.queries';
 import {
-  useResources,
+  useMaterials,
+  MATERIALS_PAGE_SIZE,
   type Resource,
   type RateAnalysis,
 } from '@/services/estimate.queries';
@@ -230,8 +231,6 @@ export function VariationsTab({ projectId, highlightChangeOrderId }: { projectId
   const { data: boq } = useBoq(projectId);
   const { data: tasks } = useTasks(projectId);
   const { data: workOrders } = useWorkOrders(projectId);
-  const { data: resourcesRaw } = useResources();
-  const materialResources: Resource[] = (resourcesRaw?.data ?? []).filter((r: Resource) => r.type === 'MATERIAL');
   const boqItems = boq?.items ?? [];
   const taskList = tasks ?? [];
   const woList = workOrders ?? [];
@@ -241,6 +240,8 @@ export function VariationsTab({ projectId, highlightChangeOrderId }: { projectId
   const rejectCo = useRejectChangeOrder(projectId);
   const convertCo = useConvertChangeOrderToBoq(projectId);
   const [modalOpen, setModalOpen] = useState(false);
+  const { data: resourcesRaw } = useMaterials({ type: 'MATERIAL', limit: MATERIALS_PAGE_SIZE, enabled: modalOpen });
+  const materialResources: Resource[] = resourcesRaw?.data ?? [];
   const [number, setNumber] = useState('');
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');

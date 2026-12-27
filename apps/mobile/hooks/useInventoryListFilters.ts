@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { inventoryListHref } from '@/utils/navigation-paths';
 
 function firstParam(v: string | string[] | undefined): string {
@@ -28,6 +29,8 @@ function sanitizeSearchText(value: string): string {
 export function useInventoryListFilters(opts?: {
   defaultTab?: string;
   defaultStatus?: string;
+  /** When `server`, search uses min chars + 2s debounce for API-backed lists. */
+  searchMode?: 'client' | 'server';
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -61,7 +64,10 @@ export function useInventoryListFilters(opts?: {
     lastApplied.current = next;
   }, [paramQ, paramStatus, paramTab, paramFocus]);
 
-  const debouncedQuery = useDebouncedValue(query, 300);
+  const debouncedClient = useDebouncedValue(query, 300);
+  const serverSearch = useInventoryServerSearch(query);
+  const useServerSearch = opts?.searchMode === 'server';
+  const debouncedQuery = useServerSearch ? serverSearch.debouncedQuery : debouncedClient;
 
   const writeParams = useCallback(
     (patch: { q?: string; status?: string; tab?: string; focus?: string | null }) => {
@@ -159,6 +165,10 @@ export function useInventoryListFilters(opts?: {
     query: safeQuery,
     setQuery,
     debouncedQuery: safeDebouncedQuery,
+    apiSearchQuery: useServerSearch ? serverSearch.apiSearchQuery : safeDebouncedQuery,
+    isSearchDebouncePending: useServerSearch ? serverSearch.isSearchDebouncePending : false,
+    isSearchBelowMin: useServerSearch ? serverSearch.isSearchBelowMin : false,
+    isSearchReloading: useServerSearch ? serverSearch.isSearchReloading : false,
     status,
     setStatus,
     tab,

@@ -439,6 +439,42 @@ describe('Procurement (integration)', () => {
     expect(movRes.status).toBe(200);
   });
 
+  it('paginated stock summary returns meta and balances lite can scope resourceIds', async () => {
+    const page1 = await authGet(
+      token,
+      `/api/projects/${projectId}/procurement/stock/summary?page=1&limit=2`,
+    );
+    expect(page1.status).toBe(200);
+    expect(page1.body.meta?.page).toBe(1);
+    expect(page1.body.meta?.limit).toBe(2);
+    expect(typeof page1.body.meta?.total).toBe('number');
+    expect(Array.isArray(page1.body.data)).toBe(true);
+    expect(page1.body.data.length).toBeLessThanOrEqual(2);
+
+    const page2 = await authGet(
+      token,
+      `/api/projects/${projectId}/procurement/stock/summary?page=2&limit=2`,
+    );
+    expect(page2.status).toBe(200);
+    if (page1.body.meta.total > 2) {
+      const ids1 = (page1.body.data as Array<{ resourceId: string }>).map((r) => r.resourceId);
+      const ids2 = (page2.body.data as Array<{ resourceId: string }>).map((r) => r.resourceId);
+      expect(ids1.some((id) => ids2.includes(id))).toBe(false);
+    }
+
+    const scopedId = page1.body.data[0]?.resourceId as string | undefined;
+    if (scopedId) {
+      const lite = await authGet(
+        token,
+        `/api/projects/${projectId}/procurement/stock/balances?resourceIds=${scopedId}`,
+      );
+      expect(lite.status).toBe(200);
+      const rows = lite.body.data as Array<{ resourceId: string }>;
+      expect(rows.length).toBeLessThanOrEqual(1);
+      if (rows.length === 1) expect(rows[0].resourceId).toBe(scopedId);
+    }
+  });
+
   it('stock summary issued increases after daily report with deductStock', async () => {
     const cementId = await getCementResourceId(token);
 

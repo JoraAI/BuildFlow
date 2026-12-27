@@ -32,7 +32,9 @@ import {
   useMaterialIssues,
   useIssueMaterial,
   useRecoverMaterial,
-  useStockSummary,
+  useStockBalancesLite,
+  useStockSummaryInfinite,
+  STOCK_SUMMARY_PAGE_SIZE,
   type SubcontractorMaterialIssue,
   type Measurement,
   type Subcontractor,
@@ -848,12 +850,16 @@ function MaterialsPanel({
   const canManage = user?.role === 'OWNER' || user?.role === 'PM' || user?.role === 'STORE_INCHARGE';
 
   const { data: issues, isLoading } = useMaterialIssues(projectId, workOrderId);
-  const { data: stockSummary } = useStockSummary(projectId);
   const { data: boq } = useBoq(projectId);
   const issueMat = useIssueMaterial(projectId, workOrderId);
   const recoverMat = useRecoverMaterial(projectId, workOrderId);
 
   const [issueModal, setIssueModal] = useState(false);
+  const { data: balancesLite } = useStockBalancesLite(projectId, { enabled: issueModal });
+  const { data: stockPages } = useStockSummaryInfinite(projectId, {
+    limit: STOCK_SUMMARY_PAGE_SIZE,
+    enabled: issueModal,
+  });
   const [selectedResource, setSelectedResource] = useState<{ id: string; name: string; unit: string; rate?: string } | null>(null);
   const [selectedBoqItemId, setSelectedBoqItemId] = useState<string | null>(null);
   useEffect(() => {
@@ -869,9 +875,24 @@ function MaterialsPanel({
   // SUB-UX1c: Build projectMaterials from stock + BOQ union (daily-report pattern)
   const projectMaterials = useMemo<ProjectMaterial[]>(() => {
     const map = new Map<string, ProjectMaterial>();
-    const stock = stockSummary ?? [];
+    const summaryRows = stockPages?.pages.flatMap((p) => p.data) ?? [];
+    const nameById = new Map(summaryRows.map((s) => [s.resourceId, s]));
     const boqItems = (boq?.items ?? []) as Array<{ resourceId?: string | null; description: string; unit: string; section?: string | null }>;
-    for (const s of stock) {
+    for (const lite of balancesLite ?? []) {
+      const row = nameById.get(lite.resourceId);
+      const boqItem = boqItems.find((b) => b.resourceId === lite.resourceId);
+      map.set(lite.resourceId, {
+        id: lite.resourceId,
+        name: row?.name ?? boqItem?.description ?? 'Material',
+        unit: row?.unit ?? boqItem?.unit ?? '',
+        type: 'MATERIAL',
+        balance: lite.balance,
+        category: boqItem?.section,
+      });
+    }
+    for (const s of summaryRows) {
+      if (map.has(s.resourceId)) continue;
+      if (s.received <= 0 && s.issued <= 0 && s.balance <= 0) continue;
       const boqItem = boqItems.find((b) => b.resourceId === s.resourceId);
       map.set(s.resourceId, {
         id: s.resourceId,
@@ -894,7 +915,7 @@ function MaterialsPanel({
       }
     }
     return Array.from(map.values());
-  }, [stockSummary, boq]);
+  }, [balancesLite, stockPages, boq]);
 
   // SUB-UX1c: onHand for selected material
   const selectedOnHand = selectedResource ? projectMaterials.find((m) => m.id === selectedResource.id)?.balance : undefined;

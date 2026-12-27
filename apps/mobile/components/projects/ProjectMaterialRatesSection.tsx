@@ -18,7 +18,7 @@ import {
   type ProjectMaterialRateRow,
   type RateRegionRow,
 } from '@/services/rate-region.queries';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useMaterials, MATERIALS_PAGE_SIZE, type Resource } from '@/services/estimate.queries';
 import { useUpdateProject, useProject } from '@/services/project.queries';
 import { alertAsync } from '@/utils/confirm';
 import { formatINR } from '@/utils/format';
@@ -30,15 +30,17 @@ export function ProjectMaterialRatesSection({ projectId }: { projectId: string }
   const { data: project, refetch: refetchProject } = useProject(projectId);
   const { data: regions } = useRateRegions();
   const ratesQ = useProjectMaterialRates(projectId);
-  const { data: materialsData } = useMaterials({ limit: 200 });
+  const [editResourceId, setEditResourceId] = useState('');
+  const { data: materialsData } = useMaterials({
+    limit: MATERIALS_PAGE_SIZE,
+    enabled: canEdit && Boolean(editResourceId),
+  });
   const materials: Resource[] = materialsData?.data ?? [];
 
   const updateProject = useUpdateProject(projectId);
   const upsertRates = useUpsertProjectMaterialRates(projectId);
   const copyFromRegion = useCopyProjectRatesFromRegion(projectId);
   const copyFromEstimate = useCopyProjectRatesFromEstimate(projectId);
-
-  const [editResourceId, setEditResourceId] = useState('');
   const [editRate, setEditRate] = useState('');
   const [editNotes, setEditNotes] = useState('');
 

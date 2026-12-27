@@ -187,7 +187,7 @@ export function TransferModal({
   warehouses: Warehouse[];
 }) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data: summary } = useStockSummary(projectId);
+  const { data: summary } = useStockSummary(projectId, undefined, { enabled: open });
   const rows: StockSummaryRow[] = summary ?? [];
 
   const [fromId, setFromId] = useState('');
@@ -389,7 +389,7 @@ export function CountModal({
   warehouses: Warehouse[];
 }) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data: summary } = useStockSummary(projectId);
+  const { data: summary } = useStockSummary(projectId, undefined, { enabled: open });
   const rows: StockSummaryRow[] = summary ?? [];
 
   const [locationId, setLocationId] = useState('');

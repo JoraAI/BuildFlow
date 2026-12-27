@@ -1,7 +1,14 @@
 /**
  * BuildFlow - React Query hooks for Resources, Rate Analysis & Estimates.
  */
-import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  useInfiniteQuery,
+  type QueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
 import { apiFetch, apiDownload, apiFetchList, type ApiListMeta } from '@/lib/api-client';
 import { invalidateConvertToBoqImpact } from '@/lib/project-query-invalidation';
 import type { CreateResourceInput, UpdateResourceInput } from '@buildflow/shared';
@@ -245,10 +252,14 @@ export interface MaterialsListResult {
 /** Resource kinds the catalog picker can fetch. 'ALL' drops the type filter. */
 export type ResourceKindFilter = 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'ALL';
 
+export const MATERIALS_PAGE_SIZE = 50;
+
 export const materialKeys = {
   all: ['materials'] as const,
   list: (params: { search?: string; page?: number; limit?: number; type?: ResourceKindFilter }) =>
     ['materials', params] as const,
+  infinite: (params: { search?: string; limit?: number; type?: ResourceKindFilter }) =>
+    ['materials', 'infinite', params] as const,
 };
 
 function buildMaterialsPath(params: {
@@ -270,18 +281,36 @@ function buildMaterialsPath(params: {
   return `/resources?${qs}`;
 }
 
+function isMaterialsInfiniteData(
+  value: MaterialsListResult | InfiniteData<MaterialsListResult>,
+): value is InfiniteData<MaterialsListResult> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'pages' in value &&
+    Array.isArray((value as InfiniteData<MaterialsListResult>).pages)
+  );
+}
+
 function patchMaterialsCaches(qc: QueryClient, patch: (prev: MaterialsListResult) => MaterialsListResult) {
   // Only material-bearing lists are patched (labour/equipment/subcontract lists
   // refetch via the invalidateQueries each caller issues right after).
-  qc.setQueriesData<MaterialsListResult>(
+  qc.setQueriesData<MaterialsListResult | InfiniteData<MaterialsListResult>>(
     {
       queryKey: materialKeys.all,
       predicate: (q: { queryKey: readonly unknown[] }) => {
+        if (q.queryKey[1] === 'infinite') return true;
         const t = (q.queryKey[1] as { type?: ResourceKindFilter } | undefined)?.type;
         return t === undefined || t === 'MATERIAL' || t === 'ALL';
       },
     },
-    (prev: MaterialsListResult | undefined) => (prev ? patch(prev) : prev),
+    (prev: MaterialsListResult | InfiniteData<MaterialsListResult> | undefined) => {
+      if (!prev) return prev;
+      if (isMaterialsInfiniteData(prev)) {
+        return { ...prev, pages: prev.pages.map((page) => patch(page)) };
+      }
+      return patch(prev);
+    },
   );
 }
 
@@ -303,15 +332,17 @@ export function useMaterials(opts?: {
   type?: ResourceKindFilter;
 }) {
   const page = opts?.page ?? 1;
-  const limit = opts?.limit ?? 200;
+  const limit = opts?.limit ?? MATERIALS_PAGE_SIZE;
   const search = opts?.search?.trim() ?? '';
   const type = opts?.type ?? 'MATERIAL';
 
   return useQuery({
     queryKey: materialKeys.list({ search, page, limit, type }),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const pageSize = Math.min(limit, 500);
       const { data, meta } = await apiFetchList<Resource>(
-        buildMaterialsPath({ search, page, limit, type }),
+        buildMaterialsPath({ search, page, limit: pageSize, type }),
+        { signal },
       );
       return { data, meta };
     },
@@ -320,14 +351,55 @@ export function useMaterials(opts?: {
   });
 }
 
-export function useResources() {
-  return useQuery({
-    queryKey: ['resources', 'MATERIAL'] as const,
-    queryFn: async () => {
-      const { data } = await apiFetchList<Resource>(buildMaterialsPath({ limit: 200, type: 'MATERIAL' }));
-      return { data };
+/** Item master: 50 rows per API page; call `fetchNextPage` at list end. */
+export function useMaterialsInfinite(opts?: {
+  search?: string;
+  limit?: number;
+  enabled?: boolean;
+  type?: ResourceKindFilter;
+}) {
+  const pageSize = Math.min(opts?.limit ?? MATERIALS_PAGE_SIZE, 500);
+  const search = opts?.search?.trim() ?? '';
+  const type = opts?.type ?? 'MATERIAL';
+
+  return useInfiniteQuery<
+    MaterialsListResult,
+    Error,
+    InfiniteData<MaterialsListResult>,
+    ReturnType<typeof materialKeys.infinite>,
+    number
+  >({
+    queryKey: materialKeys.infinite({ search, limit: pageSize, type }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<Resource>(
+        buildMaterialsPath({ search, page, limit: pageSize, type }),
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => {
+      const { page, totalPages } = lastPage.meta;
+      return page < totalPages ? page + 1 : undefined;
     },
     staleTime: 5 * 60 * 1000,
+    enabled: opts?.enabled !== false,
+  });
+}
+
+/** First catalog page for pickers that do not server-search yet. */
+export function useResources(opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['resources', 'picker-page'] as const,
+    queryFn: async () => {
+      const { data, meta } = await apiFetchList<Resource>(
+        buildMaterialsPath({ type: 'MATERIAL', page: 1, limit: MATERIALS_PAGE_SIZE }),
+      );
+      return { data, meta };
+    },
+    staleTime: 5 * 60 * 1000,
+    enabled: opts?.enabled !== false,
   });
 }
 

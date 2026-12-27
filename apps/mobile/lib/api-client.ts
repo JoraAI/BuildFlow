@@ -204,6 +204,8 @@ export interface ApiListMeta {
   limit: number;
   total: number;
   totalPages: number;
+  /** Stock summary page 1: aggregate on-hand units across warehouses. */
+  totalOnHandUnits?: number;
 }
 
 /**

@@ -10,7 +10,8 @@ import { formatINR } from '@/utils/format';
 import { alertAsync } from '@/utils/confirm';
 import {
   useRateAnalyses,
-  useResources,
+  useMaterials,
+  MATERIALS_PAGE_SIZE,
   useCreateResource,
   type RateAnalysis,
   type Resource,
@@ -44,7 +45,6 @@ interface Props {
 
 export function TenderReviewPanel({ result, loading, onConfirm, onDiscard }: Props) {
   const { data: analyses = [] } = useRateAnalyses();
-  const { data: resources = [] } = useResources();
   const createResource = useCreateResource();
 
   const [rows, setRows] = useState<ReviewItem[]>(() =>
@@ -53,6 +53,13 @@ export function TenderReviewPanel({ result, loading, onConfirm, onDiscard }: Pro
   const [rematchIdx, setRematchIdx] = useState<number | null>(null);
   const [rematchQuery, setRematchQuery] = useState('');
   const [createIdx, setCreateIdx] = useState<number | null>(null);
+  const catalogOpen = rematchIdx != null || createIdx != null;
+  const { data: resourcesEnvelope } = useMaterials({
+    limit: MATERIALS_PAGE_SIZE,
+    type: 'ALL',
+    enabled: catalogOpen,
+  });
+  const resources: Resource[] = resourcesEnvelope?.data ?? [];
   const [newResourceName, setNewResourceName] = useState('');
   const [newResourceUnit, setNewResourceUnit] = useState('nos');
   const [newResourceRate, setNewResourceRate] = useState('');
