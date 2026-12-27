@@ -60,7 +60,7 @@ import { MailroomColumnResizeHandle } from '@/components/inventory/MailroomColum
 import { mailroomDragTransitionAllowed } from '@/components/inventory/mailroom-queue-lanes';
 import { mailroomLineIdsForPoDrag } from '@/components/inventory/mailroom-line-ids';
 import {
-  DEFAULT_MAILROOM_BOARD_FILTERS,
+  defaultMailroomBoardFilters,
   MailroomBoardFilterBar,
   isMailroomBoardFiltered,
   mailroomBoardFiltersToApi,
@@ -86,7 +86,7 @@ import {
 import { MailroomFreeBoardCanvas } from '@/components/inventory/MailroomFreeBoardCanvas';
 import { MailroomColumnBodyResizeHandle } from '@/components/inventory/MailroomColumnBodyResizeHandle';
 import { countVisibleMailroomCards } from '@/components/inventory/mailroom-board-client-filters';
-import { downloadMailroomBoardCsv } from '@/services/report-download';
+import { downloadMailroomBoardCsv, downloadMailroomBoardXlsx } from '@/services/report-download';
 import {
   mailroomColumnHeaderStats,
   type MailroomColumnHeaderStats,
@@ -108,7 +108,10 @@ import {
   mailroomDockStationCopy,
   mailroomIncomingReviewDockCopy,
 } from '@/components/inventory/mailroom-dock-ui';
-import { mailroomStageAfterTransition } from '@/components/inventory/mailroom-mobile-stage-focus';
+import {
+  mailroomRouteStageSelection,
+  mailroomStageAfterTransition,
+} from '@/components/inventory/mailroom-mobile-stage-focus';
 import { transitionWorkflowDockState, type WorkflowDockState } from '@/components/inventory/workflow-dock-state';
 import { portalMailroomMobileWorkflow } from '@/components/inventory/mailroom-mobile-workflow-portal';
 import { MailroomWorkflowBusyOverlay } from '@/components/inventory/MailroomWorkflowBusyOverlay';
@@ -171,11 +174,9 @@ export function PoMailroomBoard() {
   const phoneSectionWidth = Math.max(280, viewportWidth - 32);
   const phoneSectionMinHeight = Dimensions.get('window').height * 0.6;
   const { stage: stageParam } = useLocalSearchParams<{ stage?: string }>();
-  const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() => ({
-    ...DEFAULT_MAILROOM_BOARD_FILTERS,
-    // Compact/mobile mailroom starts on the PO inbox; the Stage dropdown controls the visible lane.
-    stage: mailroomCompactStages ? 'po' : 'all',
-  }));
+  const [boardFilters, setBoardFilters] = useState<MailroomBoardFilterState>(() =>
+    defaultMailroomBoardFilters(mailroomCompactStages),
+  );
 
   const {
     apiSearchQuery,
@@ -286,20 +287,30 @@ export function PoMailroomBoard() {
     if (!raw) return;
     if (!(MAILROOM_STAGE_PARAMS as readonly string[]).includes(raw)) return;
     const stage = raw as MailroomColumnId;
-    setBoardFilters((prev) => (prev.stage === stage ? prev : { ...prev, stage }));
-    setMobileStage(stage);
-  }, [stageParam]);
+    const { mobileStage: nextMobileStage, boardFilterStage } = mailroomRouteStageSelection(
+      stage,
+      mailroomCompactStages,
+    );
+    setMobileStage(nextMobileStage);
+    setBoardFilters((prev) =>
+      prev.stage === boardFilterStage ? prev : { ...prev, stage: boardFilterStage },
+    );
+  }, [stageParam, mailroomCompactStages]);
 
   useEffect(() => {
     if (boardFilters.stage !== 'all') {
       setMobileStage(boardFilters.stage);
       return;
     }
+    if (mailroomCompactStages) {
+      setMobileStage('po');
+      return;
+    }
     setMobileStage((prev) => {
       if (orderedColumnMetas.some((c) => c.column === prev)) return prev;
       return orderedColumnMetas[0]?.column ?? 'po';
     });
-  }, [boardFilters.stage, orderedColumnMetas]);
+  }, [boardFilters.stage, orderedColumnMetas, mailroomCompactStages]);
   const visibleMailroomColumns = useMemo(() => {
     let cols = orderedColumnMetas;
     if (boardFilters.stage !== 'all') {
@@ -533,10 +544,11 @@ export function PoMailroomBoard() {
       }
 
       if (destColumn === 'partial_dispatched') {
-        const lineIds =
-          moveKind === 'po'
-            ? dispatchCard.lines.map((l) => l.salesOrderLineId)
-            : payload.lineIds;
+        const lineIds = moveKind === 'po' ? dispatchMove.lineIds : payload.lineIds;
+        if (lineIds.length === 0) {
+          toast.error('No lines to move');
+          return 'failed';
+        }
         pendingMailroomMoveSource.current = srcColumn;
         mobilePendingDockTarget.current = destColumn;
         setPartialModalKey((k) => k + 1);
@@ -1575,7 +1587,7 @@ export function PoMailroomBoard() {
       <MailroomBoardFilterBar
         value={boardFilters}
         onChange={setBoardFilters}
-        onClear={() => setBoardFilters(DEFAULT_MAILROOM_BOARD_FILTERS)}
+        onClear={() => setBoardFilters(defaultMailroomBoardFilters(mailroomCompactStages))}
         searchHint={inventorySearchHint(boardFilters.q, isSearchBelowMin, isSearchReloading)}
         resultCount={{ shown: filteredPoCardCount, total: totalPoCardCount }}
         customerOptions={boardData?.filterOptions?.customers ?? []}
@@ -1586,6 +1598,9 @@ export function PoMailroomBoard() {
         }
         showLayoutToggle={!isPhone}
         onOpenDispatchStock={() => setDispatchStockOpen(true)}
+        onDownloadAll={() =>
+          void downloadMailroomBoardXlsx(apiBoardFilters as unknown as Record<string, unknown>)
+        }
       />
       {(board.hasMoreAccepted || board.hasMoreIncoming || boardData?.meta?.truncated) ? (
         <View className="mx-1 mb-2 gap-2 rounded-xl border border-border bg-card px-3 py-2">

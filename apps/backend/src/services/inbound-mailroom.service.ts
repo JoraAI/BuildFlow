@@ -1142,6 +1142,123 @@ function csvCell(value: unknown): string {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+const MAILROOM_EXPORT_HEADERS = [
+  'Section',
+  'PO Number',
+  'Sales Order',
+  'Customer',
+  'Received At',
+  'Item',
+  'Ordered Qty',
+  'Dispatched Qty',
+  'Outstanding Qty',
+  'Unit',
+  'PO Unit Price',
+  'Ship By',
+  'Partial Reason',
+  'Partial Note',
+] as const;
+
+type MailroomBoardExportSheet = { sheetName: string; rows: unknown[][] };
+
+function filterMailroomIncomingExportRows(
+  needsReview: Awaited<ReturnType<typeof getMailroomBoard>>['needsReview'],
+  filters?: MailroomBoardQueryInput,
+) {
+  return needsReview.filter((row) => {
+    if (filters?.channel && filters.channel !== 'ALL' && row.channel !== filters.channel) return false;
+    const receivedDate = row.receivedAt.slice(0, 10);
+    if (filters?.receivedFrom && receivedDate < filters.receivedFrom) return false;
+    if (filters?.receivedTo && receivedDate > filters.receivedTo) return false;
+    if (filters?.customers?.length) {
+      const customer = (row.customerName ?? '').toLocaleLowerCase();
+      if (!filters.customers.some((name) => name.toLocaleLowerCase() === customer)) return false;
+    }
+    const q = filters?.q?.trim().toLocaleLowerCase();
+    if (q) {
+      const haystack = [
+        row.customerName,
+        row.externalPoNumber,
+        row.subject,
+        ...(row.itemPreview ?? []),
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function mailroomCardLineExportRows(section: string, cards: BoardCard[]): unknown[][] {
+  const out: unknown[][] = [];
+  for (const card of cards) {
+    for (const line of card.lines) {
+      out.push([
+        section,
+        card.externalPoNumber ?? '',
+        card.soNumber,
+        card.customerName,
+        card.receivedAt,
+        line.itemName,
+        line.orderedQty,
+        line.deliveredQty,
+        line.remainingQty,
+        line.unit,
+        line.rate,
+        line.shipBy,
+        line.partialHold?.reasonCategory ?? '',
+        line.partialHold?.explanation ?? '',
+      ]);
+    }
+  }
+  return out;
+}
+
+/** Build export rows for one or all mailroom lanes (server filters; optional single-stage scope). */
+export function buildMailroomBoardExportSheets(
+  board: Awaited<ReturnType<typeof getMailroomBoard>>,
+  filters?: MailroomBoardQueryInput,
+  opts?: { allStages?: boolean },
+): MailroomBoardExportSheet[] {
+  const stage = opts?.allStages ? undefined : filters?.stage;
+  const sheets: MailroomBoardExportSheet[] = [];
+
+  const pushLane = (sheetName: string, sectionLabel: string, stageKey: string, cards: BoardCard[]) => {
+    if (stage && stage !== stageKey) return;
+    sheets.push({ sheetName, rows: mailroomCardLineExportRows(sectionLabel, cards) });
+  };
+
+  pushLane('To be dispatched', 'To be Dispatched', 'to_be_dispatched', board.openPos);
+  pushLane('Packing', 'Packing', 'packing', board.yetToDispatch);
+  pushLane('Outstanding items', 'Outstanding items', 'partial_dispatched', board.partialDispatched);
+  pushLane('Dispatched', 'Dispatched', 'dispatched', board.dispatched);
+
+  if (!stage || stage === 'po') {
+    const incoming = filterMailroomIncomingExportRows(board.needsReview, filters);
+    const rows: unknown[][] = incoming.map((row) => [
+      'PO',
+      row.externalPoNumber ?? '',
+      '',
+      row.customerName ?? '',
+      row.receivedAt,
+      (row.itemPreview ?? []).join('; '),
+      row.lineCount ?? '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+    ]);
+    sheets.unshift({ sheetName: 'PO inbox', rows });
+  }
+
+  return sheets;
+}
+
 /** Export the same filtered board data shown in the UI, optionally scoped to one stage. */
 export async function exportMailroomBoardCsv(
   companyId: string,
@@ -1150,57 +1267,32 @@ export async function exportMailroomBoardCsv(
   query?: MailroomBoardQueryInput,
 ): Promise<string> {
   const board = await getMailroomBoard(companyId, userId, role, query);
-  const filters = query;
-  const rows: unknown[][] = [[
-    'Section', 'PO Number', 'Sales Order', 'Customer', 'Received At',
-    'Item', 'Ordered Qty', 'Dispatched Qty', 'Outstanding Qty', 'Unit',
-    'PO Unit Price', 'Ship By', 'Partial Reason', 'Partial Note',
-  ]];
-
-  const appendCards = (section: string, cards: BoardCard[]) => {
-    for (const card of cards) {
-      for (const line of card.lines) {
-        rows.push([
-          section, card.externalPoNumber ?? '', card.soNumber, card.customerName,
-          card.receivedAt, line.itemName, line.orderedQty, line.deliveredQty,
-          line.remainingQty, line.unit, line.rate, line.shipBy,
-          line.partialHold?.reasonCategory ?? '', line.partialHold?.explanation ?? '',
-        ]);
-      }
-    }
-  };
-  const stage = filters?.stage;
-  if (!stage || stage === 'to_be_dispatched') appendCards('To be Dispatched', board.openPos);
-  if (!stage || stage === 'packing') appendCards('Packing', board.yetToDispatch);
-  if (!stage || stage === 'partial_dispatched') appendCards('Outstanding items', board.partialDispatched);
-  if (!stage || stage === 'dispatched') appendCards('Dispatched', board.dispatched);
-  if (!stage || stage === 'po') {
-    const incoming = board.needsReview.filter((row) => {
-      if (filters?.channel && filters.channel !== 'ALL' && row.channel !== filters.channel) return false;
-      const receivedDate = row.receivedAt.slice(0, 10);
-      if (filters?.receivedFrom && receivedDate < filters.receivedFrom) return false;
-      if (filters?.receivedTo && receivedDate > filters.receivedTo) return false;
-      if (filters?.customers?.length) {
-        const customer = (row.customerName ?? '').toLocaleLowerCase();
-        if (!filters.customers.some((name) => name.toLocaleLowerCase() === customer)) return false;
-      }
-      const q = filters?.q?.trim().toLocaleLowerCase();
-      if (q) {
-        const haystack = [
-          row.customerName,
-          row.externalPoNumber,
-          row.subject,
-          ...(row.itemPreview ?? []),
-        ].filter(Boolean).join(' ').toLocaleLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-    for (const row of incoming) {
-      rows.push(['PO', row.externalPoNumber ?? '', '', row.customerName ?? '', row.receivedAt, (row.itemPreview ?? []).join('; '), row.lineCount ?? '', '', '', '', '', '', '', '']);
-    }
+  const rows: unknown[][] = [[...MAILROOM_EXPORT_HEADERS]];
+  for (const sheet of buildMailroomBoardExportSheets(board, query)) {
+    rows.push(...sheet.rows);
   }
   return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
+
+/** Multi-sheet workbook — one tab per mailroom lane (current server filters, all stages). */
+export async function exportMailroomBoardXlsx(
+  companyId: string,
+  userId: string,
+  role: string,
+  query?: MailroomBoardQueryInput,
+): Promise<Buffer> {
+  const board = await getMailroomBoard(companyId, userId, role, query);
+  const sheets = buildMailroomBoardExportSheets(board, query, { allStages: true });
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'BuildFlow';
+  for (const { sheetName, rows } of sheets) {
+    const ws = wb.addWorksheet(sheetName.slice(0, 31));
+    ws.addRow([...MAILROOM_EXPORT_HEADERS]);
+    ws.getRow(1).font = { bold: true };
+    for (const row of rows) ws.addRow(row);
+  }
+  return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
 export type PatchMailroomLaneResult = {
@@ -1971,16 +2063,45 @@ export async function getMailroomPoDetail(
       salesOrder: { include: { lines: true } },
     },
   });
-  if (!inbound?.salesOrder) throw ApiError.notFound('PO not found on mailroom board');
+
+  let salesOrder = inbound?.salesOrder ?? null;
+  let channel: string = inbound?.channel ?? 'MANUAL';
+  let inboundId = inbound?.id ?? '';
+  let receivedAt: Date | null = inbound?.receivedAt ?? null;
+
+  if (!salesOrder) {
+    salesOrder = await prisma.salesOrder.findFirst({
+      where: { id: salesOrderId, companyId },
+      include: { lines: true },
+    });
+    if (!salesOrder || !salesOrderVisibleOnMailroomBoard(salesOrder)) {
+      throw ApiError.notFound('PO not found on mailroom board');
+    }
+    if (salesOrder.notes?.includes(CHECKOUT_MAILROOM_NOTES_MARKER)) {
+      channel = 'CHECKOUT';
+    } else {
+      const linked = await prisma.inboundOrderMessage.findFirst({
+        where: { companyId, salesOrderId },
+        orderBy: { receivedAt: 'desc' },
+        select: { id: true, channel: true, receivedAt: true },
+      });
+      if (linked) {
+        inboundId = linked.id;
+        channel = linked.channel;
+        receivedAt = linked.receivedAt;
+      }
+    }
+    receivedAt = receivedAt ?? salesOrder.orderDate ?? salesOrder.createdAt;
+  }
 
   const openLines = await listOpenShipments(companyId, userId, role);
   const openByLineId = new Map(openLines.map((l) => [l.salesOrderLineId, l]));
   const holds = await prisma.salesOrderLinePartialHold.findMany({
-    where: { companyId, salesOrderLineId: { in: inbound.salesOrder.lines.map((l) => l.id) } },
+    where: { companyId, salesOrderLineId: { in: salesOrder.lines.map((l) => l.id) } },
     orderBy: { createdAt: 'desc' },
   });
   const audits = await prisma.mailroomPartialReasonAudit.findMany({
-    where: { salesOrderLineId: { in: inbound.salesOrder.lines.map((l) => l.id) } },
+    where: { salesOrderLineId: { in: salesOrder.lines.map((l) => l.id) } },
     orderBy: { createdAt: 'desc' },
     take: 50,
   });
@@ -2007,7 +2128,7 @@ export async function getMailroomPoDetail(
   });
 
   const today = todayDateOnly();
-  const lines = inbound.salesOrder.lines.map((sol) => {
+  const lines = salesOrder.lines.map((sol) => {
     const open = openByLineId.get(sol.id);
     const orderedQty = Number(sol.quantity);
     const deliveredQtyLine = Number(sol.deliveredQty);
@@ -2036,12 +2157,12 @@ export async function getMailroomPoDetail(
   });
 
   return {
-    inboundId: inbound.id,
+    inboundId,
     salesOrderId,
-    soNumber: inbound.salesOrder.soNumber,
-    customerName: inbound.salesOrder.customerName,
-    channel: inbound.channel,
-    receivedAt: inbound.receivedAt.toISOString(),
+    soNumber: salesOrder.soNumber,
+    customerName: salesOrder.customerName,
+    channel,
+    receivedAt: (receivedAt ?? salesOrder.createdAt).toISOString(),
     lines,
     dispatchHistory: docs.map((d) => ({
       documentId: d.id,

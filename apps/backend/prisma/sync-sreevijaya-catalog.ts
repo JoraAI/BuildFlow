@@ -33,6 +33,20 @@ const CREATE_MISSING = !process.argv.includes('--no-create-missing');
 const UPDATE_BATCH = 50;
 const CREATE_BATCH = 100;
 
+function catalogLimitFromArgv(): number | undefined {
+  const flag = process.argv.find((a) => a.startsWith('--limit='));
+  if (flag) {
+    const n = Number.parseInt(flag.slice('--limit='.length), 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  const env = process.env.SREE_VIJAYA_CATALOG_LIMIT;
+  if (env) {
+    const n = Number.parseInt(env, 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
+}
+
 async function ensureReachableDatabaseUrl(): Promise<void> {
   const raw = process.env.DATABASE_URL;
   if (!raw) throw new Error('DATABASE_URL is required');
@@ -57,7 +71,12 @@ async function ensureReachableDatabaseUrl(): Promise<void> {
 async function main(): Promise<void> {
   await ensureReachableDatabaseUrl();
   const catalogPath = join(__dirname, 'data/sree-vijaya-catalog.json');
-  const catalog = JSON.parse(readFileSync(catalogPath, 'utf8')) as CatalogItem[];
+  const allItems = JSON.parse(readFileSync(catalogPath, 'utf8')) as CatalogItem[];
+  const limit = catalogLimitFromArgv();
+  const catalog = limit ? allItems.slice(0, limit) : allItems;
+  if (limit) {
+    console.log(`Catalog limited to first ${catalog.length} of ${allItems.length} SKUs`);
+  }
   const prisma = new PrismaClient();
   const started = Date.now();
 

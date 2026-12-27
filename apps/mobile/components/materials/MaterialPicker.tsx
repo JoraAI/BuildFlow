@@ -13,7 +13,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/ui';
-import { useMaterials, type Resource, type ResourceKindFilter } from '@/services/estimate.queries';
+import {
+  useMaterials,
+  MATERIALS_PAGE_SIZE,
+  type Resource,
+  type ResourceKindFilter,
+} from '@/services/estimate.queries';
 import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
 import { MaterialThumbnail } from './MaterialThumbnail';
 
@@ -83,7 +88,7 @@ export function MaterialPicker({
 
   const { data, isLoading, isFetching } = useMaterials({
     search: apiSearchQuery,
-    limit: 200,
+    limit: MATERIALS_PAGE_SIZE,
     type: kind,
     // Only fetch catalog when it is visible (searching, expanded, or a kind chosen).
     enabled: showCatalogSection && !isSearchReloading,

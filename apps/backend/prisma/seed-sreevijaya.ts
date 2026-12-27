@@ -314,14 +314,32 @@ type CatalogItem = {
   reorderPoint: number;
 };
 
-function loadCatalog(): CatalogItem[] {
+function catalogLimitFromArgv(): number | undefined {
+  const flag = process.argv.find((a) => a.startsWith('--limit='));
+  if (flag) {
+    const n = Number.parseInt(flag.slice('--limit='.length), 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  const env = process.env.SREE_VIJAYA_CATALOG_LIMIT;
+  if (env) {
+    const n = Number.parseInt(env, 10);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
+}
+
+function loadCatalog(limit?: number): CatalogItem[] {
   const catalogPath = join(__dirname, 'data/sree-vijaya-catalog.json');
   const items = JSON.parse(readFileSync(catalogPath, 'utf8')) as CatalogItem[];
   if (!items.length) throw new Error(`Empty catalog at ${catalogPath}`);
-  return items;
+  const slice = limit ? items.slice(0, limit) : items;
+  if (limit) {
+    console.log(`Catalog limited to first ${slice.length} of ${items.length} SKUs`);
+  }
+  return slice;
 }
 
-const CATALOG: CatalogItem[] = loadCatalog();
+const CATALOG: CatalogItem[] = loadCatalog(catalogLimitFromArgv());
 
 async function ensureDemoFleet(companyId: string): Promise<void> {
   const demos = [

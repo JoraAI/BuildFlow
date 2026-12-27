@@ -1,4 +1,24 @@
-import { mailroomStageAfterTransition } from '@/components/inventory/mailroom-mobile-stage-focus';
+import {
+  mailroomRouteStageSelection,
+  mailroomStageAfterTransition,
+} from '@/components/inventory/mailroom-mobile-stage-focus';
+
+describe('mailroomRouteStageSelection', () => {
+  it('narrows stage filter on compact mailroom (checkout redirect)', () => {
+    expect(mailroomRouteStageSelection('to_be_dispatched', true)).toEqual({
+      mobileStage: 'to_be_dispatched',
+      boardFilterStage: 'to_be_dispatched',
+    });
+  });
+
+  it('keeps all stages visible on desktop when route has ?stage=', () => {
+    expect(mailroomRouteStageSelection('to_be_dispatched', false)).toEqual({
+      mobileStage: 'to_be_dispatched',
+      boardFilterStage: 'all',
+    });
+  });
+});
+
 
 describe('mailroomStageAfterTransition', () => {
   it('lands on packing after open PO queue moves to packing', () => {

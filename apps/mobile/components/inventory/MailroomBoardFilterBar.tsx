@@ -49,6 +49,14 @@ export const DEFAULT_MAILROOM_BOARD_FILTERS: MailroomBoardFilterState = {
   reasonCategory: '',
 };
 
+/** Compact mailroom defaults to PO inbox lane, not “all stages”. */
+export function defaultMailroomBoardFilters(compactStages: boolean): MailroomBoardFilterState {
+  return {
+    ...DEFAULT_MAILROOM_BOARD_FILTERS,
+    stage: compactStages ? 'po' : 'all',
+  };
+}
+
 const STAGE_OPTIONS: SelectOption[] = [
   { value: 'all', title: 'All stages' },
   ...MAILROOM_COLUMNS.map((c) => ({ value: c.column, title: c.title, subtitle: c.subtitle })),
@@ -150,6 +158,7 @@ export function MailroomBoardFilterBar({
   onBoardFlowChange,
   showLayoutToggle = true,
   onOpenDispatchStock,
+  onDownloadAll,
   searchHint,
 }: {
   value: MailroomBoardFilterState;
@@ -162,6 +171,8 @@ export function MailroomBoardFilterBar({
   onBoardFlowChange?: (flow: MailroomBoardFlow, seedStack?: 'vertical' | 'horizontal' | 'auto') => void;
   showLayoutToggle?: boolean;
   onOpenDispatchStock?: () => void;
+  /** Excel workbook — one sheet per mailroom lane (server filters). */
+  onDownloadAll?: () => void;
   searchHint?: string;
 }) {
   const { isPhone, isDesktop } = useViewport();
@@ -212,6 +223,18 @@ export function MailroomBoardFilterBar({
       {filtered ? <View className="w-2 h-2 rounded-full bg-primary" /> : null}
     </Pressable>
   );
+
+  const downloadAllButton = onDownloadAll ? (
+    <Pressable
+      onPress={onDownloadAll}
+      className="flex-row items-center gap-1 px-3 py-2 rounded-xl border border-border bg-card shrink-0"
+      accessibilityRole="button"
+      accessibilityLabel="Download filtered PO mailroom workbook"
+    >
+      <Ionicons name="download-outline" size={18} color="#64748b" />
+      <Text className="text-xs font-semibold text-text">Download</Text>
+    </Pressable>
+  ) : null;
 
   const toggleUrgency = (key: 'dueSoonOnly' | 'overdueOnly' | 'partialAgingOnly') => {
     onChange({ ...value, [key]: !value[key] });
@@ -291,6 +314,7 @@ export function MailroomBoardFilterBar({
                   }
                 />
               </View>
+              {downloadAllButton}
               {filtersToggle}
             </View>
           </View>
@@ -329,6 +353,7 @@ export function MailroomBoardFilterBar({
                 }
               />
             </View>
+            {downloadAllButton}
             {filtersToggle}
             {showLayoutToggle ? layoutToggle : null}
             {onResetLayout ? (
@@ -505,6 +530,7 @@ export function MailroomBoardFilterBar({
             onChange={(customers) => onChange({ ...value, customers })}
           />
         </View>
+        {downloadAllButton}
         {filtersToggle}
         {layoutToggle}
         {onResetLayout ? (

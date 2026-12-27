@@ -1514,10 +1514,14 @@ export async function getWhatsAppBridgeStatus(companyId: string, userId: string,
     Object.keys(authState as object).length > 0;
   const { normalizeWhatsAppBridgeStatus } = await import('./whatsapp-bridge-state');
   status = normalizeWhatsAppBridgeStatus({ status, hasAuth: Boolean(hasAuth) });
+  const worker = await import('./whatsapp-bridge.worker');
   // Re-open only when the socket is actually missing/stale — never compete with an in-flight 515 reconnect.
   if (sessionActive && status !== 'QR') {
-    const { nudgeWhatsAppBridgeIfStale } = await import('./whatsapp-bridge.worker');
-    void nudgeWhatsAppBridgeIfStale(companyId).catch(() => undefined);
+    void worker.nudgeWhatsAppBridgeIfStale(companyId).catch(() => undefined);
+  }
+  // Pairing truth is the live socket; DB can lag RECONNECTING during 515 or brief 440 handoffs.
+  if (sessionActive && worker.whatsAppBridgeSocketOpen(companyId)) {
+    status = 'CONNECTED';
   }
   const storedQr = (s.qr as string) || null;
   const qr =

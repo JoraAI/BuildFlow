@@ -300,6 +300,8 @@ export async function nudgeWhatsAppBridgeIfStale(companyId: string): Promise<voi
   const status = (s.status as string) || 'DISCONNECTED';
   const connectingSinceMs =
     typeof s.connectingSince === 'string' ? Date.parse(s.connectingSince) : null;
+  const lastSyncAtMs =
+    typeof s.lastSyncAt === 'string' ? Date.parse(s.lastSyncAt) : null;
   const force = shouldForceWhatsAppBridgeReconnect({
     status,
     enabled: s.enabled as boolean | undefined,
@@ -308,6 +310,7 @@ export async function nudgeWhatsAppBridgeIfStale(companyId: string): Promise<voi
     socketOpen: whatsAppBridgeSocketOpen(companyId),
     bridgeStartedAtMs: bridgeStartedAt.get(companyId) ?? null,
     connectingSinceMs: Number.isFinite(connectingSinceMs) ? connectingSinceMs! : null,
+    lastSyncAtMs: Number.isFinite(lastSyncAtMs) ? lastSyncAtMs! : null,
     nowMs: Date.now(),
     reconnectPending: hasWhatsAppReconnectScheduled(companyId) || bridgeStartInFlight.has(companyId),
   });
@@ -452,6 +455,10 @@ export async function ensureWhatsAppBridgeForCompany(
         logger.info('WhatsApp bridge connected', { companyId, phone });
       }
       if (update.connection === 'close') {
+        // A replaced socket's late `close` must not evict the newer live connection.
+        if (sockets.get(companyId) !== sock) {
+          return;
+        }
         sockets.delete(companyId);
         socketOpen.set(companyId, false);
         if (intentionalClose.has(companyId)) {

@@ -12,8 +12,12 @@ export function shouldForceWhatsAppBridgeReconnect(args: {
   connectingSinceMs: number | null;
   nowMs: number;
   reconnectPending?: boolean;
+  /** When DB status is CONNECTED but the in-memory socket map is empty (e.g. right after open). */
+  lastSyncAtMs?: number | null;
   /** After this many ms without an open socket, recreate the Baileys socket. */
   staleMs?: number;
+  /** Do not reopen immediately after a successful `connection.open`. */
+  connectedGraceMs?: number;
 }): boolean {
   if (args.enabled === false) return false;
   const staleMs = args.staleMs ?? 45_000;
@@ -32,7 +36,16 @@ export function shouldForceWhatsAppBridgeReconnect(args: {
   }
 
   if (status === 'CONNECTED') {
-    if (!args.hasSocket) return true;
+    const connectedGraceMs = args.connectedGraceMs ?? 45_000;
+    if (!args.hasSocket) {
+      if (
+        args.lastSyncAtMs != null &&
+        args.nowMs - args.lastSyncAtMs < connectedGraceMs
+      ) {
+        return false;
+      }
+      return true;
+    }
     if (!args.socketOpen && args.hasSocket) {
       const anchor = args.bridgeStartedAtMs ?? args.nowMs;
       return args.nowMs - anchor >= staleMs;

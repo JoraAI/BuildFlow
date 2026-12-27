@@ -1489,7 +1489,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
         <Text className="text-[11px] text-muted mb-2">
           {waReconnectingLong
             ? 'Still reconnecting after a minute — tap Retry connect below. If it keeps failing, Disconnect here and remove the device under WhatsApp → Linked devices, then Connect and scan QR again.'
-            : 'Finishing link with WhatsApp… this is normal after scanning QR. Status should become CONNECTED within about a minute.'}
+            : 'Finishing link with WhatsApp. Status should become CONNECTED within about a minute.'}
         </Text>
       ) : null}
       {waStatus === 'CONNECTED' ? (
@@ -1506,7 +1506,7 @@ function InboundChannelsCard({ isOwner }: { isOwner: boolean }) {
             <QRCode value={wa.data.qr} size={220} bgColor="#FFFFFF" fgColor="#111111" />
           </View>
           <Text className="text-[10px] text-muted mt-2 text-center">
-            After scan, WhatsApp briefly restarts the link — wait for CONNECTED
+            After scan, WhatsApp briefly restarts the link - wait for CONNECTED
           </Text>
         </View>
       ) : null}

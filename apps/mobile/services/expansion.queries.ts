@@ -424,14 +424,19 @@ export function useStockBalancesLitePerMaterialPages(
   return { stock, isLoading, refetchAll };
 }
 
-export function useStockSummary(projectId: string, locationId?: string) {
+export function useStockSummary(
+  projectId: string,
+  locationId?: string,
+  opts?: { enabled?: boolean },
+) {
+  const enabled = opts?.enabled !== false && !!projectId;
   return useQuery({
     queryKey: [...expansionKeys.stockSummary(projectId), locationId ?? 'all'],
     queryFn: () =>
       apiFetch<StockSummaryRow[]>(
         `/projects/${projectId}/procurement/stock/summary${locationId ? `?locationId=${locationId}` : ''}`,
       ),
-    enabled: !!projectId,
+    enabled,
     ...inventoryStockQueryOptions(),
   });
 }

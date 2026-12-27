@@ -3,7 +3,7 @@
  * (matches Creamy Kulfi mockup Home screen). Responsive: 2-col KPIs on phone,
  * 4-col on tablet/desktop; action grid wraps; content capped on wide screens.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, ScrollView, Pressable, RefreshControl, type DimensionValue } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -12,7 +12,6 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useManufacturerVertical } from '@/hooks/useInventoryVertical';
 import { useViewport } from '@/hooks/useViewport';
 import { useInventoryDashboard } from '@/services/inventory-analytics.queries';
-import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
 import { useDailySalesSummary } from '@/services/b2b-buyer.queries';
 import { formatINR } from '@/utils/format';
 import { INVENTORY_ACCENT, INVENTORY_ACCENT_SOFT } from '@/components/navigation/InventoryTabBar';
@@ -38,20 +37,11 @@ export default function InventoryHomeScreen() {
   const { isPhone, isDesktop } = useViewport();
   const projectId = user?.defaultProjectId ?? '';
   const { data: dashboard, isLoading, refetch } = useInventoryDashboard();
-  const { data: stock, refetch: refetchStock } = useStockSummary(projectId);
   const date = todayISO();
   const summaryQ = useDailySalesSummary(date, true);
   const [pullRefreshing, setPullRefreshing] = useState(false);
 
-  const lowStock = useMemo(() => {
-    return (stock ?? [])
-      .filter((r: StockSummaryRow) => {
-        const bal = Number(r.balance ?? 0);
-        const rp = Number(r.reorderPoint ?? 0);
-        return rp > 0 && bal <= rp;
-      })
-      .slice(0, 8);
-  }, [stock]);
+  const lowStockCount = dashboard?.lowStockCount ?? 0;
 
   const cashInHand = summaryQ.data?.cash?.closing ?? null;
   const expenses = summaryQ.data?.cash?.expenses ?? null;
@@ -85,7 +75,7 @@ export default function InventoryHomeScreen() {
           refreshing={pullRefreshing}
           onRefresh={() => {
             setPullRefreshing(true);
-            void Promise.all([refetch(), refetchStock(), summaryQ.refetch()]).finally(() =>
+            void Promise.all([refetch(), summaryQ.refetch()]).finally(() =>
               setPullRefreshing(false),
             );
           }}
@@ -176,29 +166,20 @@ export default function InventoryHomeScreen() {
           </Text>
         </Pressable>
       </View>
-      {lowStock.length === 0 ? (
+      {lowStockCount === 0 ? (
         <View className="rounded-2xl border border-border bg-card p-4 mb-4">
           <Text className="text-sm text-muted">No low-stock items right now.</Text>
         </View>
       ) : (
-        <View className="rounded-2xl border border-border bg-card overflow-hidden mb-4">
-          {lowStock.map((row: StockSummaryRow, i: number) => (
-            <Pressable
-              key={row.resourceId}
-              onPress={() => router.push(`/inventory/stock/${row.resourceId}` as never)}
-              className={`flex-row items-center justify-between px-4 py-3 ${
-                i > 0 ? 'border-t border-border/60' : ''
-              }`}
-            >
-              <Text className="text-sm font-medium text-text flex-1 mr-2" numberOfLines={1}>
-                {row.name}
-              </Text>
-              <Text className="text-sm font-bold text-danger">
-                {Number(row.balance)} {row.unit}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <Pressable
+          onPress={() => router.push('/inventory/on-hand' as never)}
+          className="rounded-2xl border border-border bg-card p-4 mb-4 active:opacity-90"
+        >
+          <Text className="text-sm font-semibold text-danger">
+            {lowStockCount} item{lowStockCount === 1 ? '' : 's'} at or below reorder point
+          </Text>
+          <Text className="text-xs text-muted mt-1">Open Stock to review and reorder.</Text>
+        </Pressable>
       )}
 
       <Pressable
@@ -209,7 +190,7 @@ export default function InventoryHomeScreen() {
       >
         <Text className="text-[11px] text-muted">
           Inventory value {formatINR(dashboard?.inventoryValue ?? 0)} · Low stock{' '}
-          {dashboard?.lowStockCount ?? lowStock.length}
+          {lowStockCount}
         </Text>
       </Pressable>
     </ScrollView>

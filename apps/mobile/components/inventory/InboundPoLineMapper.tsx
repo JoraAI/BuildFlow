@@ -12,9 +12,17 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { InboundOrderLine } from '@/services/inbound-orders.queries';
-import { useMaterials, useResource, type Resource } from '@/services/estimate.queries';
+import {
+  useMaterialsInfinite,
+  useResource,
+  MATERIALS_PAGE_SIZE,
+  type Resource,
+} from '@/services/estimate.queries';
 import { useViewport } from '@/hooks/useViewport';
-import { useInventoryServerSearch } from '@/hooks/useInventoryServerSearch';
+import {
+  useInventoryServerSearch,
+  INVENTORY_SERVER_SEARCH_MIN_CHARS,
+} from '@/hooks/useInventoryServerSearch';
 import { Badge } from '@/components/ui';
 
 const ROW_H = 72;
@@ -117,11 +125,16 @@ export function InboundPoLineMapper({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lines read for first-unmapped scan
   }, [lineCount]);
 
-  const materialsQ = useMaterials({
+  const catalogQueryEnabled =
+    editable &&
+    !isSearchReloading &&
+    apiSearchQuery.length >= INVENTORY_SERVER_SEARCH_MIN_CHARS;
+
+  const materialsQ = useMaterialsInfinite({
     type: 'MATERIAL',
-    limit: 500,
+    limit: MATERIALS_PAGE_SIZE,
     search: apiSearchQuery || undefined,
-    enabled: true,
+    enabled: catalogQueryEnabled,
   });
 
   const extrasById = useMemo(() => {
@@ -151,7 +164,8 @@ export function InboundPoLineMapper({
     resolvedActiveResource == null;
 
   const catalogRows = useMemo(() => {
-    const fetched: Resource[] = materialsQ.data?.data ?? [];
+    const fetched: Resource[] =
+      materialsQ.data?.pages.flatMap((p) => p.data) ?? [];
     const ids = new Set(fetched.map((r: Resource) => r.id));
     const merged = [...fetched];
     if (resolvedActiveResource && !ids.has(resolvedActiveResource.id)) {
@@ -171,7 +185,7 @@ export function InboundPoLineMapper({
       }
     }
     return merged;
-  }, [materialsQ.data?.data, extrasById, resolvedActiveResource, activeLine?.resourceId]);
+  }, [materialsQ.data, extrasById, resolvedActiveResource, activeLine?.resourceId]);
 
   const suggestedIds = useMemo(
     () => new Set((activeLine?.catalogCandidates ?? []).map((c) => c.id)),
@@ -480,9 +494,18 @@ export function InboundPoLineMapper({
             animated: true,
           });
         }}
+        onEndReached={() => {
+          if (materialsQ.hasNextPage && !materialsQ.isFetchingNextPage) void materialsQ.fetchNextPage();
+        }}
+        onEndReachedThreshold={0.4}
         ListEmptyComponent={
           materialsQ.isLoading ? (
             <Text className="text-xs text-muted p-3">Loading catalog…</Text>
+          ) : !catalogQueryEnabled ? (
+            <Text className="text-xs text-muted p-3">
+              Type {INVENTORY_SERVER_SEARCH_MIN_CHARS}+ characters to search the master, or use suggested
+              matches above.
+            </Text>
           ) : (
             <Text className="text-xs text-muted p-3">No items match your search.</Text>
           )

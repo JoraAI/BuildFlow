@@ -43,13 +43,9 @@ export async function downloadReportPdf(apiPath: string, filename: string): Prom
   }
 }
 
-/** Download a filtered PO mailroom section as CSV. */
-export async function downloadMailroomBoardCsv(
-  filters: Record<string, unknown>,
-  stage: string,
-): Promise<void> {
+function mailroomExportQueryString(filters: Record<string, unknown>, stage?: string): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries({ ...filters, stage })) {
+  for (const [key, value] of Object.entries(filters)) {
     if (value == null || value === '') continue;
     if (typeof value === 'boolean') {
       if (value) params.set(key, 'true');
@@ -61,7 +57,38 @@ export async function downloadMailroomBoardCsv(
       params.set(key, String(value));
     }
   }
-  const qs = params.toString();
+  if (stage) params.set('stage', stage);
+  return params.toString();
+}
+
+/** Download all mailroom lanes as one workbook (five sheets, current server filters). */
+export async function downloadMailroomBoardXlsx(filters: Record<string, unknown>): Promise<void> {
+  const qs = mailroomExportQueryString(filters);
+  try {
+    toast.info('Preparing PO mailroom workbook…');
+    const uri = await apiDownload(
+      `/inventory/inbound-orders/mailroom-board/export.xlsx${qs ? `?${qs}` : ''}`,
+      'po-mailroom.xlsx',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    if (uri && (await Sharing.isAvailableAsync())) {
+      await Sharing.shareAsync(uri, {
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        UTI: 'com.microsoft.excel.xlsx',
+      });
+    }
+    toast.success(Platform.OS === 'web' ? 'Workbook download started' : 'Workbook saved to device');
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : 'Could not download PO mailroom workbook');
+  }
+}
+
+/** Download a filtered PO mailroom section as CSV. */
+export async function downloadMailroomBoardCsv(
+  filters: Record<string, unknown>,
+  stage: string,
+): Promise<void> {
+  const qs = mailroomExportQueryString(filters, stage);
   try {
     toast.info('Preparing PO mailroom CSV…');
     const uri = await apiDownload(

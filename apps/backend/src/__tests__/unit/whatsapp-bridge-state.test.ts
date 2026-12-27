@@ -91,9 +91,26 @@ describe('whatsapp-bridge-state', () => {
         socketOpen: false,
         bridgeStartedAtMs: null,
         connectingSinceMs: null,
+        lastSyncAtMs: now - 120_000,
         nowMs: now,
       }),
     ).toBe(true);
+  });
+
+  it('does not force CONNECTED without socket during post-open grace', () => {
+    expect(
+      shouldForceWhatsAppBridgeReconnect({
+        status: 'CONNECTED',
+        enabled: true,
+        hasAuth: true,
+        hasSocket: false,
+        socketOpen: false,
+        bridgeStartedAtMs: null,
+        connectingSinceMs: null,
+        lastSyncAtMs: now - 5_000,
+        nowMs: now,
+      }),
+    ).toBe(false);
   });
 
   it('normalizes CONNECTING with auth to RECONNECTING for UI', () => {

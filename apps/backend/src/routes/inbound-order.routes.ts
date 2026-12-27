@@ -56,6 +56,12 @@ inboundOrderRouter.get(
   ctrl.exportMailroomBoard,
 );
 inboundOrderRouter.get(
+  '/mailroom-board/export.xlsx',
+  canManage,
+  validate({ query: mailroomBoardQuerySchema.partial() }),
+  ctrl.exportMailroomBoardWorkbook,
+);
+inboundOrderRouter.get(
   '/mailroom-board',
   canManage,
   validate({ query: mailroomBoardQuerySchema.partial() }),

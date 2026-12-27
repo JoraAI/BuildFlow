@@ -361,7 +361,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
           // Dispatch already saved — never block success on optimistic cache.
         }
       }
-      toast.success('Dispatched — stock updated');
+      toast.success('Dispatched stock');
       approveInFlightRef.current = false;
       setApproveSubmitting(false);
       onClose();
@@ -795,8 +795,7 @@ export function MailroomDispatchConfirmModal({ visible, preset, onClose, onSucce
                         Reason for outstanding
                       </Text>
                       <Text className="text-[11px] text-muted mb-3">
-                        Unchecked lines, partial quantities, or items not on this truck stay on the PO (including
-                        other checkout lines) — pick one reason for everything left outstanding.
+                        Unchecked lines, partial quantities, or items not on this ride move to outstanding.
                       </Text>
                       <MailroomPartialReasonCategoryGrid
                         reasonCategory={partialReasonCategory}

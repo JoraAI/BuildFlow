@@ -188,7 +188,7 @@ export function useMaterials(opts?: {
   type?: ResourceKindFilter;
 }) {
   const page = opts?.page ?? 1;
-  const limit = opts?.limit ?? 200;
+  const limit = opts?.limit ?? MATERIALS_PAGE_SIZE;
   const search = opts?.search?.trim() ?? '';
   const type = opts?.type ?? 'MATERIAL';
 
@@ -253,7 +253,7 @@ export function useResources() {
     queryKey: ['resources', 'picker-page'] as const,
     queryFn: async () => {
       const { data, meta } = await apiFetchList<Resource>(
-        buildMaterialsPath({ type: 'MATERIAL', page: 1, limit: 500 }),
+        buildMaterialsPath({ type: 'MATERIAL', page: 1, limit: MATERIALS_PAGE_SIZE }),
       );
       return { data, meta };
     },

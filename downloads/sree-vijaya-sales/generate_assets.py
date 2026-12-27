@@ -174,7 +174,7 @@ def write_master_xlsx(path: Path):
     meta["B2"] = GSTIN
     meta["A3"] = "Source"
     meta["B3"] = (
-        "QA fixture: PO-01 / PO-02 master SKUs only "
+        f"Rows: {len(CATALOG)} SKUs "
         "(full Astral list in prisma/data/sree-vijaya-catalog.json)"
     )
     ws.freeze_panes = "A2"
@@ -341,10 +341,10 @@ def _windows_downloads_out() -> Path | None:
     return roots[0] / "sree-vijaya-sales"
 
 
-def generate_into(out: Path, catalog: list[dict]) -> None:
+def generate_into(out: Path, catalog: list[dict], *, full_master: bool = False) -> None:
     global OUT, CATALOG
     OUT = out
-    CATALOG = qa_master_catalog(catalog)
+    CATALOG = catalog if full_master else qa_master_catalog(catalog)
     out.mkdir(parents=True, exist_ok=True)
     po_master_only, po_mixed = build_po_fixtures(catalog)
 
@@ -373,12 +373,20 @@ def main() -> int:
         type=Path,
         help="Output directory (default: Windows Downloads/sree-vijaya-sales on WSL, else this folder)",
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Use first N SKUs from catalog for item master (matches Neon seed --limit=N)",
+    )
     args = parser.parse_args()
 
     catalog = json.loads(_catalog_json_path().read_text(encoding="utf-8"))
+    if args.limit is not None and args.limit > 0:
+        catalog = catalog[: args.limit]
     repo_out = Path(__file__).resolve().parent
     primary = args.out or _windows_downloads_out() or repo_out
-    generate_into(primary, catalog)
+    generate_into(primary, catalog, full_master=args.limit is not None and args.limit > 0)
 
     if primary.resolve() != repo_out.resolve():
         repo_out.mkdir(parents=True, exist_ok=True)

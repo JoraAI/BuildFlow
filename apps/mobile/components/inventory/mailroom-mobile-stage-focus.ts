@@ -1,5 +1,15 @@
 import type { MailroomColumnId } from '@/services/inbound-orders.queries';
 
+/** `?stage=` from checkout / confirm — narrow the board filter only on compact mailroom. */
+export function mailroomRouteStageSelection(
+  stage: MailroomColumnId,
+  compactStages: boolean,
+): { mobileStage: MailroomColumnId; boardFilterStage: MailroomColumnId | 'all' } {
+  return compactStages
+    ? { mobileStage: stage, boardFilterStage: stage }
+    : { mobileStage: stage, boardFilterStage: 'all' };
+}
+
 /** After a completed drag/move, which stage should compact mailroom show? */
 export function mailroomStageAfterTransition(
   source: MailroomColumnId,

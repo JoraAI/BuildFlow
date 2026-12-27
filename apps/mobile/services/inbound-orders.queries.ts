@@ -879,7 +879,8 @@ export function useWhatsAppBridgeStatus(poll = false) {
   return useQuery({
     queryKey: [...KEY, 'whatsapp'],
     queryFn: () => apiFetch<WhatsAppBridgeStatus>('/inventory/inbound-orders/whatsapp'),
-    refetchInterval: poll ? 2500 : false,
+    // Frequent polls + server nudge used to fight in-flight Baileys reconnects (440 loop).
+    refetchInterval: poll ? INBOUND_PO_POLL_MS : false,
   });
 }
 

@@ -9,6 +9,7 @@ import {
   buildDispatchInvoiceMatchRows,
   buildMailroomBoardCardsForLaneForTest,
   buildAllMailroomBoardColumnsForTest,
+  buildMailroomBoardExportSheets,
   invoiceLineMatchScore,
   mailroomIncomingPreviewFromExtract,
   mergeInvoiceExtractLines,
@@ -465,6 +466,24 @@ describe('mailroom board SLA buckets', () => {
     const backInPacking = { mailroomLane: 'PACKAGING' as const, deliveredQty: 2 };
     expect(mailroomLineInBoardColumn('PACKAGING', backInPacking, 8)).toBe(true);
     expect(mailroomLineInBoardColumn('PARTIAL_DISPATCHED', backInPacking, 8)).toBe(false);
+  });
+
+  it('builds five export sheets for workbook download', () => {
+    const board = {
+      openPos: [],
+      yetToDispatch: [],
+      partialDispatched: [],
+      dispatched: [],
+      needsReview: [],
+    } as Parameters<typeof buildMailroomBoardExportSheets>[0];
+    const sheets = buildMailroomBoardExportSheets(board, {}, { allStages: true });
+    expect(sheets.map((s) => s.sheetName)).toEqual([
+      'PO inbox',
+      'To be dispatched',
+      'Packing',
+      'Outstanding items',
+      'Dispatched',
+    ]);
   });
 
   it('round-trips mailroom board pagination cursors', () => {

@@ -25,6 +25,7 @@ import {
   directVehicleDispatch as directVehicleDispatchService,
   getMailroomBoard,
   exportMailroomBoardCsv,
+  exportMailroomBoardXlsx,
   patchMailroomPartialReason as patchMailroomPartialReasonService,
   getMailroomPoDetail,
   patchMailroomLane as patchMailroomLaneService,
@@ -221,6 +222,21 @@ export async function exportMailroomBoard(req: Request, res: Response, next: Nex
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="po-mailroom.csv"');
     res.status(200).send(csv);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportMailroomBoardWorkbook(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    const buffer = await exportMailroomBoardXlsx(companyId, userId, role, req.query as never);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="po-mailroom.xlsx"');
+    res.status(200).send(buffer);
   } catch (err) {
     next(err);
   }
