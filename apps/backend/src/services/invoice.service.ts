@@ -418,7 +418,7 @@ export interface InvoiceListItem {
   project: { id: string; name: string };
 }
 
-function toNum(d: Decimal | null | undefined): number {
+function toNum(d: Decimal | null | undefined | unknown): number {
   return d ? Number(d) : 0;
 }
 
@@ -539,24 +539,59 @@ async function getCompanyState(companyId: string): Promise<string> {
   return company.state;
 }
 
-export async function listInvoices(
+export async function listInvoicesPaginated(
   companyId: string,
   access: ProjectAccessCtx,
-  projectId?: string,
-  status?: string,
-): Promise<InvoiceListItem[]> {
+  opts: { projectId?: string; status?: string; search?: string; page: number; limit: number },
+): Promise<{ rows: InvoiceListItem[]; total: number; page: number; limit: number }> {
   const where: Record<string, unknown> = { companyId };
-  if ((await applyProjectListScope(companyId, access, where, projectId)) === 'empty') {
-    return [];
+  if ((await applyProjectListScope(companyId, access, where, opts.projectId)) === 'empty') {
+    return { rows: [], total: 0, page: opts.page, limit: opts.limit };
   }
-  if (status) where.status = status;
+  if (opts.status) where.status = opts.status;
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { invoiceNumber: { contains: search, mode: 'insensitive' } },
+      { clientName: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(100, Math.max(1, opts.limit));
+  const [invoices, total] = await Promise.all([
+    prisma.invoice.findMany({
+      where,
+      orderBy: { invoiceDate: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: { project: { select: { id: true, name: true } } },
+    }),
+    prisma.invoice.count({ where }),
+  ]);
+  const rows = invoices.map((i) => mapInvoiceListItem(i));
+  return { rows, total, page, limit };
+}
 
-  const invoices = await prisma.invoice.findMany({
-    where,
-    orderBy: { invoiceDate: 'desc' },
-    include: { project: { select: { id: true, name: true } } },
-  });
-  return invoices.map((i) => ({
+function mapInvoiceListItem(i: {
+  id: string;
+  invoiceNumber: string;
+  clientName: string;
+  invoiceDate: Date;
+  dueDate: Date;
+  status: string;
+  invoiceType: string;
+  raSequence: number | null;
+  retentionPct: unknown;
+  subtotal: unknown;
+  gstAmount: unknown;
+  tdsAmount: unknown;
+  total: unknown;
+  paidAmount?: unknown;
+  stockMovementId?: string | null;
+  salesOrderId?: string | null;
+  project: { id: string; name: string };
+}): InvoiceListItem {
+  return {
     id: i.id,
     invoiceNumber: i.invoiceNumber,
     clientName: i.clientName,
@@ -574,7 +609,27 @@ export async function listInvoices(
     stockMovementId: i.stockMovementId,
     salesOrderId: i.salesOrderId,
     project: i.project,
-  }));
+  };
+}
+
+export async function listInvoices(
+  companyId: string,
+  access: ProjectAccessCtx,
+  projectId?: string,
+  status?: string,
+): Promise<InvoiceListItem[]> {
+  const where: Record<string, unknown> = { companyId };
+  if ((await applyProjectListScope(companyId, access, where, projectId)) === 'empty') {
+    return [];
+  }
+  if (status) where.status = status;
+
+  const invoices = await prisma.invoice.findMany({
+    where,
+    orderBy: { invoiceDate: 'desc' },
+    include: { project: { select: { id: true, name: true } } },
+  });
+  return invoices.map((i) => mapInvoiceListItem(i));
 }
 
 export async function getInvoice(companyId: string, id: string, access: ProjectAccessCtx) {

@@ -60,6 +60,16 @@ function withLinesInclude() {
   };
 }
 
+/** Paginated SO list — challan status only; lines loaded via `GET …/sales-orders/:id`. */
+function withListSummaryInclude() {
+  return {
+    deliveryChallans: {
+      select: { id: true, dcNumber: true, status: true, salesOrderId: true },
+    },
+    _count: { select: { lines: true } },
+  };
+}
+
 export async function listSalesOrders(companyId: string, userId: string, role: string) {
   const projectId = await resolveDefaultProject(companyId, userId, role);
   await backfillStockIssueSalesOrders(companyId, projectId);
@@ -68,6 +78,42 @@ export async function listSalesOrders(companyId: string, userId: string, role: s
     orderBy: { createdAt: 'desc' },
     include: withLinesInclude(),
   });
+}
+
+export async function listSalesOrdersPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+): Promise<{ rows: Awaited<ReturnType<typeof prisma.salesOrder.findMany>>; total: number; page: number; limit: number }> {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(100, Math.max(1, opts.limit));
+  const where: Prisma.SalesOrderWhereInput = { companyId, projectId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumSalesOrderStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { soNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+      { notes: { contains: search, mode: 'insensitive' } },
+      { lines: { some: { itemName: { contains: search, mode: 'insensitive' } } } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.salesOrder.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: withListSummaryInclude(),
+    }),
+    prisma.salesOrder.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 export async function getSalesOrder(companyId: string, userId: string, role: string, id: string) {

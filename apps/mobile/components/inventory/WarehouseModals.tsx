@@ -9,7 +9,7 @@ import { Button, Input, Select, DateField } from '@/components/ui';
 import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
-import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
+import { useStockSummaryInfinite, STOCK_SUMMARY_PAGE_SIZE, type StockSummaryRow } from '@/services/expansion.queries';
 import type { Warehouse } from '@/services/warehouse.queries';
 
 function Sheet({
@@ -187,8 +187,11 @@ export function TransferModal({
   warehouses: Warehouse[];
 }) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data: summary } = useStockSummary(projectId, undefined, { enabled: open });
-  const rows: StockSummaryRow[] = summary ?? [];
+  const { data: summaryPages } = useStockSummaryInfinite(projectId, {
+    enabled: open,
+    limit: STOCK_SUMMARY_PAGE_SIZE,
+  });
+  const rows: StockSummaryRow[] = summaryPages?.pages.flatMap((p) => p.data) ?? [];
 
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
@@ -389,8 +392,11 @@ export function CountModal({
   warehouses: Warehouse[];
 }) {
   const projectId = useAuthStore((s) => s.user?.defaultProjectId ?? '');
-  const { data: summary } = useStockSummary(projectId, undefined, { enabled: open });
-  const rows: StockSummaryRow[] = summary ?? [];
+  const { data: summaryPages } = useStockSummaryInfinite(projectId, {
+    enabled: open,
+    limit: STOCK_SUMMARY_PAGE_SIZE,
+  });
+  const rows: StockSummaryRow[] = summaryPages?.pages.flatMap((p) => p.data) ?? [];
 
   const [locationId, setLocationId] = useState('');
   const [countDate, setCountDate] = useState(new Date().toISOString().slice(0, 10));

@@ -29,7 +29,8 @@ import { useCommittedQuantities } from '@/services/sales.queries';
 import { DateField } from '@/components/ui/DateField';
 import { todayDateOnly } from '@/utils/date-field';
 import { useCompany } from '@/services/settings.queries';
-import { useResources, type Resource } from '@/services/estimate.queries';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { useMaterialsInfinite, MATERIALS_PAGE_SIZE, type Resource } from '@/services/estimate.queries';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 import { apiFetch } from '@/lib/api-client';
 import type { BarcodeItem } from '@/services/warehouse.queries';
@@ -112,20 +113,33 @@ export function CheckoutCart({
   const keyboardOpen = useKeyboardOpen();
   const { data: customers } = useCustomers();
   const { data: company } = useCompany();
-  const { data: resourceData } = useResources({ enabled: open });
+
+  const [lines, setLines] = useState<CartLine[]>([]);
+  const [search, setSearch] = useState('');
+  const debouncedCatalogSearch = useDebouncedValue(search, 300);
+  const { data: catalogPages } = useMaterialsInfinite({
+    search: debouncedCatalogSearch,
+    limit: MATERIALS_PAGE_SIZE,
+    enabled: open,
+    type: 'MATERIAL',
+  });
+  const catalogMaterials = useMemo(
+    () => catalogPages?.pages.flatMap((p) => p.data) ?? [],
+    [catalogPages?.pages],
+  );
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
   const resourcesById = useMemo(() => {
     const map = new Map<string, Resource>();
-    for (const r of resourceData?.data ?? []) map.set(r.id, r);
+    for (const r of catalogMaterials) map.set(r.id, r);
     return map;
-  }, [resourceData?.data]);
+  }, [catalogMaterials]);
   // Stock summary only lists items that have a balance or movement. For
   // "deliver later" orders we also need items that were never stocked, so add
   // zero-balance rows for the rest of the active material catalog.
   const allRows = useMemo<StockSummaryRow[]>(() => {
     const have = new Set(rows.map((r) => r.resourceId));
     const extra: StockSummaryRow[] = [];
-    for (const r of resourceData?.data ?? []) {
+    for (const r of catalogMaterials) {
       if (have.has(r.id) || r.type !== 'MATERIAL' || r.isActive === false) continue;
       extra.push({
         resourceId: r.id,
@@ -146,12 +160,9 @@ export function CheckoutCart({
       });
     }
     return extra.length > 0 ? [...rows, ...extra] : rows;
-  }, [rows, resourceData?.data]);
+  }, [rows, catalogMaterials]);
   const rowFor = (resourceId: string) => allRows.find((r) => r.resourceId === resourceId);
   const catalogFor = (resourceId: string) => resourcesById.get(resourceId);
-
-  const [lines, setLines] = useState<CartLine[]>([]);
-  const [search, setSearch] = useState('');
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.8 / UX polish M7.1): phone POS
   // uses two modes - Browse (full-height catalog) | Cart (lines + Charge).
   const [mode, setMode] = useState<'browse' | 'cart'>('browse');

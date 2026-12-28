@@ -39,7 +39,9 @@ inventoryGtmRouter.delete(
 );
 
 // 9.2 Quote → Sales Order.
+inventoryGtmRouter.get('/quotes/pipeline-summary', gtm.quotePipelineSummaryCtrl);
 inventoryGtmRouter.get('/quotes', gtm.listQuotesCtrl);
+inventoryGtmRouter.get('/quotes/:id', validate({ params: idParams }), gtm.getQuoteCtrl);
 inventoryGtmRouter.post('/quotes', canManage, validate({ body: createQuoteSchema }), gtm.createQuoteCtrl);
 inventoryGtmRouter.post(
   '/quotes/:id/action',

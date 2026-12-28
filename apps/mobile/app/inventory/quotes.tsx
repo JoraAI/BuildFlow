@@ -1,26 +1,42 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, useBusy } from '@/components/ui';
+import {
+  Card,
+  Badge,
+  EmptyState,
+  LoadingSkeleton,
+  toast,
+  BusyOverlay,
+  useBusy,
+  type OverflowMenuItem,
+} from '@/components/ui';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  useQuotes, useCreateQuote, useQuoteAction, useQuoteToSalesOrder, type Quote,
+  useQuotesInfinite,
+  useQuotePipelineSummary,
+  useCreateQuote,
+  useQuoteAction,
+  useQuoteToSalesOrder,
+  quoteLineCount,
+  type Quote,
 } from '@/services/inventory-gtm.queries';
+import { apiFetch } from '@/lib/api-client';
+import { QuoteLinesExpand } from '@/components/inventory/QuoteLinesExpand';
 import { NewQuoteModal } from '@/components/inventory/TransactionModals';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
-import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import { inventorySalesHref } from '@/utils/navigation-paths';
 import { downloadReportPdf } from '@/services/report-download';
 import { generateWhatsAppQuoteShare } from '@/utils/whatsapp-share';
 import { formatINR } from '@/utils/format';
 import { usesEventLightingCopy } from '@buildflow/shared';
 import { InventoryScreenList } from '@/components/inventory/InventoryScreenList';
-import { DocumentLines, ExpandHint, type PreviewLine } from '@/components/inventory/DocumentLinePreview';
 
 const QUOTE_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -52,26 +68,22 @@ export default function InventoryQuotesScreen() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const toggleExpanded = (id: string) => setExpandedId((cur) => (cur === id ? null : id));
 
-  const quotes = useQuotes();
+  const quotes = useQuotesInfinite({
+    search: filters.apiSearchQuery,
+    status: filters.status,
+    enabled: !filters.isSearchReloading,
+  });
   const createQuote = useCreateQuote();
   const quoteAction = useQuoteAction();
   const quoteToSO = useQuoteToSalesOrder();
 
-  const allQuotes = useMemo(() => quotes.data ?? [], [quotes.data]);
-
   const filteredQuotes = useMemo(() => {
     if (filters.isSearchReloading) return [];
-    const q = filters.apiSearchQuery;
-    return allQuotes.filter(
-      (item: Quote) =>
-        matchesStatus(item.status, filters.status) &&
-        (!q ||
-          matchesText(
-            [item.quoteNumber, item.customerName, item.notes, ...item.lines.map((l) => l.itemName)],
-            q,
-          )),
-    );
-  }, [allQuotes, filters.status, filters.apiSearchQuery, filters.isSearchReloading]);
+    return quotes.data?.pages.flatMap((p) => p.data) ?? [];
+  }, [quotes.data?.pages, filters.isSearchReloading]);
+
+  const quotesTotal = quotes.data?.pages[0]?.meta.total ?? filteredQuotes.length;
+  const pipeline = useQuotePipelineSummary();
 
   const { listRef, focusedClassName } = useFocusedRow<Quote>({
     focusId: filters.focusId,
@@ -80,26 +92,39 @@ export default function InventoryQuotesScreen() {
   });
 
   const metrics = useMemo(() => {
-    const totalCount = allQuotes.length;
-    const totalValue = allQuotes.reduce((acc: number, q: Quote) => acc + Number(q.total || 0), 0);
-    const acceptedValue = allQuotes
+    if (pipeline.data && !filters.isFiltered) {
+      return {
+        totalCount: pipeline.data.totalCount,
+        totalValue: pipeline.data.totalValue,
+        acceptedValue: pipeline.data.acceptedValue,
+        pendingValue: pipeline.data.pendingValue,
+      };
+    }
+    const totalCount = quotesTotal;
+    const totalValue = filteredQuotes.reduce((acc: number, q: Quote) => acc + Number(q.total || 0), 0);
+    const acceptedValue = filteredQuotes
       .filter((q: Quote) => q.status === 'ACCEPTED')
       .reduce((acc: number, q: Quote) => acc + Number(q.total || 0), 0);
-    const pendingValue = allQuotes
+    const pendingValue = filteredQuotes
       .filter((q: Quote) => q.status === 'SENT' || q.status === 'DRAFT')
       .reduce((acc: number, q: Quote) => acc + Number(q.total || 0), 0);
-
     return { totalCount, totalValue, acceptedValue, pendingValue };
-  }, [allQuotes]);
+  }, [filteredQuotes, quotesTotal, pipeline.data, filters.isFiltered]);
 
   const handleShareWhatsApp = (item: Quote) => {
-    generateWhatsAppQuoteShare({
+    void (async () => {
+      let lines = item.lines;
+      if (lines.length === 0) {
+        const full = await apiFetch<Quote>(`/inventory/quotes/${item.id}`);
+        lines = full.lines;
+      }
+      generateWhatsAppQuoteShare({
       quoteNumber: item.quoteNumber,
       customerName: item.customerName,
       eventName: item.notes,
       quoteDate: item.quoteDate,
       validUntil: item.validUntil,
-      items: item.lines.map((l) => ({
+      items: lines.map((l) => ({
         name: l.itemName,
         qty: Number(l.quantity),
         unit: l.unit,
@@ -109,25 +134,105 @@ export default function InventoryQuotesScreen() {
       total: Number(item.total),
       eventLighting: eventLightingCopy,
     });
+    })();
   };
 
-  const quoteLines = (item: Quote): PreviewLine[] =>
-    item.lines.map((l) => ({
-      key: l.id,
-      name: l.itemName,
-      qty: `${Number(l.quantity)} ${l.unit}`,
-      meta: formatINR(Number(l.amount)),
-    }));
-
-  const renderQuoteItem = ({ item }: { item: Quote }) => {
+  const quoteMenuItems = (item: Quote): OverflowMenuItem[] => {
     const isAccepted = item.status === 'ACCEPTED';
     const hasSalesOrder = Boolean(item.salesOrderId);
+    const items: OverflowMenuItem[] = [
+      {
+        key: 'whatsapp',
+        label: 'Share on WhatsApp',
+        icon: 'logo-whatsapp',
+        onPress: () => handleShareWhatsApp(item),
+      },
+      {
+        key: 'pdf',
+        label: 'Download PDF',
+        icon: 'download-outline',
+        onPress: () =>
+          void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`),
+      },
+    ];
+    if (item.status === 'DRAFT') {
+      items.push({
+        key: 'send',
+        label: 'Mark as sent',
+        icon: 'send-outline',
+        onPress: () =>
+          void run(async () => {
+            await quoteAction.mutateAsync({ id: item.id, action: 'send' });
+            toast.success(`Quote ${item.quoteNumber} marked as Sent`);
+          }),
+      });
+    }
+    if (item.status === 'SENT') {
+      items.push(
+        {
+          key: 'accept',
+          label: 'Accept quote',
+          icon: 'checkmark-circle-outline',
+          tone: 'accent',
+          onPress: () =>
+            void run(async () => {
+              await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
+              toast.success('Quote accepted! Ready to convert to sales order.');
+            }),
+        },
+        {
+          key: 'reject',
+          label: 'Reject quote',
+          icon: 'close-circle-outline',
+          tone: 'danger',
+          onPress: () =>
+            void run(async () => {
+              await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
+              toast.info('Quote rejected');
+            }),
+        },
+      );
+    }
+    if (isAccepted && !hasSalesOrder) {
+      items.push({
+        key: 'create-so',
+        label: 'Create sales order',
+        icon: 'add-circle-outline',
+        tone: 'accent',
+        onPress: () =>
+          void run(async () => {
+            const r = await quoteToSO.mutateAsync(item.id);
+            toast.success('Sales order created — confirm in Sales or PO inbox');
+            const soId =
+              r.quote?.salesOrderId ??
+              (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
+                ? String((r.salesOrder as { id: string }).id)
+                : undefined);
+            router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
+          }),
+      });
+    }
+    if (hasSalesOrder) {
+      items.push({
+        key: 'view-so',
+        label: 'View in Sales',
+        icon: 'open-outline',
+        onPress: () =>
+          router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never),
+      });
+    }
+    return items;
+  };
+
+  const renderQuoteItem = ({ item }: { item: Quote }) => {
     const expanded = expandedId === item.id;
     const linesPreview = (
-      <View className={tableMode ? 'px-4 pb-3' : 'mt-3 pt-2.5 border-t border-border/60'}>
-        <ExpandHint expanded={expanded} count={item.lines.length} onPress={() => toggleExpanded(item.id)} />
-        {expanded ? <DocumentLines lines={quoteLines(item)} /> : null}
-      </View>
+      <QuoteLinesExpand
+        quote={item}
+        expanded={expanded}
+        onToggle={() => toggleExpanded(item.id)}
+        className={tableMode ? 'px-4 pb-3' : 'mt-3 pt-2.5 border-t border-border/60'}
+      />
     );
 
     if (tableMode) {
@@ -151,85 +256,10 @@ export default function InventoryQuotesScreen() {
           </View>
           <View className="flex-1 items-end pr-2">
             <Text className="text-sm font-semibold text-text">{formatINR(Number(item.total))}</Text>
-            <Text className="text-[11px] text-muted mt-0.5">{item.lines.length} item(s)</Text>
+            <Text className="text-[11px] text-muted mt-0.5">{quoteLineCount(item)} item(s)</Text>
           </View>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            <Button
-              label="WhatsApp"
-              size="sm"
-              variant="secondary"
-              onPress={() => handleShareWhatsApp(item)}
-            />
-            <Button
-              label="PDF"
-              size="sm"
-              variant="ghost"
-              onPress={() => void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`)}
-            />
-            {item.status === 'DRAFT' ? (
-              <Button
-                label="Send"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'send' });
-                  toast.success(`Quote ${item.quoteNumber} marked as Sent`);
-                })}
-              />
-            ) : null}
-            {item.status === 'SENT' ? (
-              <>
-                <Button
-                  label="Accept"
-                  size="sm"
-                  variant="accent"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
-                    toast.success('Quote accepted! Ready to convert to sales order.');
-                  })}
-                />
-                <Button
-                  label="Reject"
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onPress={() => void run(async () => {
-                    await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
-                    toast.info('Quote rejected');
-                  })}
-                />
-              </>
-            ) : null}
-            {isAccepted && !hasSalesOrder ? (
-              <Button
-                label="Create SO"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  const r = await quoteToSO.mutateAsync(item.id);
-                  toast.success('Sales order created from quote!');
-                  const soId =
-                    r.quote?.salesOrderId ??
-                    (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
-                      ? String((r.salesOrder as { id: string }).id)
-                      : undefined);
-                  router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
-                })}
-              />
-            ) : null}
-            {hasSalesOrder ? (
-              <Button
-                label="View in Sales"
-                size="sm"
-                variant="secondary"
-                onPress={() =>
-                  router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never)
-                }
-              />
-            ) : null}
+          <View className="flex-[1.6] flex-row justify-end pl-2">
+            <RowActionsMenu items={quoteMenuItems(item)} title={item.quoteNumber} />
           </View>
         </View>
         {linesPreview}
@@ -259,90 +289,14 @@ export default function InventoryQuotesScreen() {
           </View>
           <View className="items-end">
             <Text className="text-base font-bold text-primary">{formatINR(Number(item.total))}</Text>
-            <Text className="text-xs text-muted">{item.lines.length} items</Text>
+            <Text className="text-xs text-muted">{quoteLineCount(item)} items</Text>
           </View>
         </View>
 
         {linesPreview}
 
-        {/* Actions Row */}
-        <View className="flex-row flex-wrap items-center gap-2 mt-3 pt-2.5 border-t border-border">
-          <Button
-            label="WhatsApp"
-            size="sm"
-            variant="secondary"
-            onPress={() => handleShareWhatsApp(item)}
-          />
-          <Button
-            label="PDF"
-            size="sm"
-            variant="ghost"
-            onPress={() => void downloadReportPdf(`/inventory/pdf/quote/${item.id}`, `quote-${item.quoteNumber}.pdf`)}
-          />
-          {item.status === 'DRAFT' ? (
-            <Button
-              label="Send"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                await quoteAction.mutateAsync({ id: item.id, action: 'send' });
-                toast.success('Quote marked as Sent');
-              })}
-            />
-          ) : null}
-          {item.status === 'SENT' ? (
-            <>
-              <Button
-                label="Accept"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'accept' });
-                  toast.success('Quote accepted! Ready to convert to sales order.');
-                })}
-              />
-              <Button
-                label="Reject"
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onPress={() => void run(async () => {
-                  await quoteAction.mutateAsync({ id: item.id, action: 'reject' });
-                  toast.info('Quote rejected');
-                })}
-              />
-            </>
-          ) : null}
-          {isAccepted && !hasSalesOrder ? (
-            <Button
-              label="Create Sales Order"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() => void run(async () => {
-                const r = await quoteToSO.mutateAsync(item.id);
-                toast.success('Sales order created from quote!');
-                const soId =
-                  r.quote?.salesOrderId ??
-                  (r.salesOrder && typeof r.salesOrder === 'object' && 'id' in r.salesOrder
-                    ? String((r.salesOrder as { id: string }).id)
-                    : undefined);
-                router.push(inventorySalesHref({ tab: 'orders', focus: soId }) as never);
-              })}
-            />
-          ) : null}
-          {hasSalesOrder ? (
-            <Button
-              label="Go to Sales"
-              size="sm"
-              variant="secondary"
-              onPress={() =>
-                router.push(inventorySalesHref({ tab: 'orders', focus: item.salesOrderId }) as never)
-              }
-            />
-          ) : null}
+        <View className="flex-row justify-end mt-3 pt-2.5 border-t border-border">
+          <RowActionsMenu items={quoteMenuItems(item)} title={item.quoteNumber} />
         </View>
       </Card>
     );
@@ -361,12 +315,17 @@ export default function InventoryQuotesScreen() {
               : 'Prepare itemized quotations for customers and convert accepted quotes directly to Sales Orders.'}
           </Text>
         </View>
-        <Button
-          label={eventLightingCopy ? '+ New Event Quote' : '+ New Quote'}
-          variant="accent"
-          size="sm"
-          disabled={busy}
-          onPress={() => setQuoteModalOpen(true)}
+        <RowActionsMenu
+          items={[
+            {
+              key: 'new-quote',
+              label: eventLightingCopy ? 'New event quote' : 'New quote',
+              icon: 'add-circle-outline',
+              tone: 'accent',
+              onPress: () => setQuoteModalOpen(true),
+            },
+          ]}
+          title="Quote actions"
         />
       </View>
 
@@ -399,7 +358,7 @@ export default function InventoryQuotesScreen() {
         statusTabs={QUOTE_STATUS_TABS}
         status={filters.status as StatusFilter}
         onStatusChange={filters.setStatus}
-        resultCount={{ shown: filteredQuotes.length, total: allQuotes.length }}
+        resultCount={{ shown: filteredQuotes.length, total: quotesTotal }}
         searchHint={inventorySearchHint(
           filters.query,
           filters.isSearchBelowMin,
@@ -422,6 +381,9 @@ export default function InventoryQuotesScreen() {
         data={quotes.isLoading ? [] : filteredQuotes}
         keyExtractor={(item) => item.id}
         renderItem={renderQuoteItem}
+        onEndReached={() => {
+          if (quotes.hasNextPage && !quotes.isFetchingNextPage) void quotes.fetchNextPage();
+        }}
         onScrollToIndexFailed={() => undefined}
         ListEmptyComponent={
           quotes.isLoading ? (

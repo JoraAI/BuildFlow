@@ -178,6 +178,15 @@ function defaultWarehouseId(warehouses: Warehouse[] | undefined): string {
   return (warehouses.find((w) => w.isDefault) ?? warehouses[0]).id;
 }
 
+function resourcesIncluding(
+  resources: CatalogResource[],
+  extra?: CatalogResource | Resource | null,
+): CatalogResource[] {
+  if (!extra) return resources;
+  if (resources.some((x) => x.id === extra.id)) return resources;
+  return [...resources, extra];
+}
+
 /** Walk-in / no party → customer ₹. Selected distributor → distributor ₹. Price list wins via overrides. */
 function resolveLineRate(
   resourceId: string,
@@ -188,7 +197,10 @@ function resolveLineRate(
 ): string {
   const override = rateOverrides?.[resourceId];
   const r = resources.find((x) => x.id === resourceId);
-  if (!r) return '';
+  if (!r) {
+    if (override != null && override > 0) return String(override);
+    return '';
+  }
   const n = resolveSellRate({
     resource: {
       unit: r.unit,
@@ -336,18 +348,25 @@ export function LineEditor({
     }
     return list;
   }, [lines, pickCache]);
-  const subtitleFor = (r: Resource) => {
-    if (returnMode) {
-      const cap = qtyCapByResourceId?.[r.id];
-      return `On doc ${cap ?? 0} ${r.unit || ''}`.trim();
-    }
-    const bal = balances.get(r.id);
-    return bal != null ? `On hand ${bal} ${r.unit || ''}`.trim() : r.sku ?? undefined;
-  };
-  const metaFor = (r: Resource) => {
-    const shown = resolveLineRate(r.id, resources, rateOverrides, buyerRole);
-    return shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined;
-  };
+  const subtitleFor = useCallback(
+    (r: Resource) => {
+      if (returnMode) {
+        const cap = qtyCapByResourceId?.[r.id];
+        return `On doc ${cap ?? 0} ${r.unit || ''}`.trim();
+      }
+      const bal = balances.get(r.id);
+      return bal != null ? `On hand ${bal} ${r.unit || ''}`.trim() : r.sku ?? undefined;
+    },
+    [returnMode, qtyCapByResourceId, balances],
+  );
+  const metaFor = useCallback(
+    (r: Resource) => {
+      const catalog = resourcesIncluding(resources, r);
+      const shown = resolveLineRate(r.id, catalog, rateOverrides, buyerRole);
+      return shown ? `₹${Number(shown).toLocaleString('en-IN')}` : undefined;
+    },
+    [resources, rateOverrides, buyerRole],
+  );
   const patch = (key: string, field: keyof DraftLine, value: string) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
 
@@ -360,7 +379,8 @@ export function LineEditor({
     if (picked) remember(picked);
     const r = picked ?? pickCache.get(resourceId);
     const unit = unitName || r?.unit || 'nos';
-    const nextRate = resolveLineRate(resourceId, resources, rateOverrides, buyerRole, unit);
+    const catalog = resourcesIncluding(resources, r);
+    const nextRate = resolveLineRate(resourceId, catalog, rateOverrides, buyerRole, unit);
     setLines((prev) =>
       prev.map((l) =>
         l.key === lineKey
@@ -381,27 +401,39 @@ export function LineEditor({
     setLines((prev) =>
       prev.map((l) => {
         if (l.key !== lineKey || !l.resourceId) return l;
+        const r = pickCache.get(l.resourceId);
+        const catalog = resourcesIncluding(resources, r);
         return {
           ...l,
           unit: unitName,
-          rate: resolveLineRate(l.resourceId, resources, rateOverrides, buyerRole, unitName),
+          rate: resolveLineRate(l.resourceId, catalog, rateOverrides, buyerRole, unitName),
         };
       }),
     );
   };
+
+  const clearLineItem = (lineKey: string) =>
+    setLines((prev) =>
+      prev.map((l) =>
+        l.key === lineKey
+          ? { ...l, resourceId: '', unit: '', rate: '', quantity: l.quantity }
+          : l,
+      ),
+    );
 
   useEffect(() => {
     if (!rateOverrides && buyerRole !== 'DISTRIBUTOR' && buyerRole !== 'CUSTOMER') return;
     setLines((prev) =>
       prev.map((l) => {
         if (!l.resourceId) return l;
-        const next = resolveLineRate(
-          l.resourceId,
-          resources,
-          rateOverrides,
-          buyerRole,
-          l.unit,
+        const r = pickCache.get(l.resourceId);
+        const catalog = resourcesIncluding(
+          prev
+            .map((row) => (row.resourceId ? pickCache.get(row.resourceId) : undefined))
+            .filter((x): x is Resource => Boolean(x)),
+          r,
         );
+        const next = resolveLineRate(l.resourceId, catalog, rateOverrides, buyerRole, l.unit);
         if (!next || next === l.rate) return l;
         return { ...l, rate: next };
       }),
@@ -500,8 +532,10 @@ export function LineEditor({
                       allowedResourceIds={allowedResourceIds}
                       subtitleFor={subtitleFor}
                       metaFor={metaFor}
-                      onResourcePicked={(picked) => remember(picked)}
-                      onChange={(v) => v && applyItem(l.key, v)}
+                      onResourcePicked={(picked) => applyItem(l.key, picked.id, undefined, picked)}
+                      onChange={(v) => {
+                        if (!v) clearLineItem(l.key);
+                      }}
                       placeholder={`Item ${idx + 1}`}
                     />
                   </View>
@@ -607,8 +641,10 @@ export function LineEditor({
                   allowedResourceIds={allowedResourceIds}
                   subtitleFor={subtitleFor}
                   metaFor={metaFor}
-                  onResourcePicked={(picked) => remember(picked)}
-                  onChange={(v) => v && applyItem(l.key, v)}
+                  onResourcePicked={(picked) => applyItem(l.key, picked.id, undefined, picked)}
+                  onChange={(v) => {
+                    if (!v) clearLineItem(l.key);
+                  }}
                   placeholder={`Item ${idx + 1}`}
                 />
                 {showUnitPicker ? (
@@ -811,21 +847,20 @@ export function NewSalesOrderModal({
           helper="Clear to type a walk-in name. Prices follow the party's role."
         />
       </FormRow>
-      {customerId ? (
-        <Text className="text-[11px] text-muted -mt-1 mb-2">
-          {selectedParty?.buyerRole === 'DISTRIBUTOR'
-            ? `Using distributor prices for ${selectedParty.name}.`
-            : `Using customer prices for ${selectedParty?.name ?? 'this party'}.`}
-        </Text>
-      ) : (
-        <Input
-          label="Customer name"
-          value={customerName}
-          onChangeText={setCustomerName}
-          placeholder="Walk-in / not in master"
-          helper="No party selected — customer prices apply."
-        />
-      )}
+      <Input
+        label="Customer name"
+        value={customerId ? (selectedParty?.name ?? customerName) : customerName}
+        onChangeText={setCustomerName}
+        editable={!customerId}
+        placeholder="Walk-in / not in master"
+        helper={
+          customerId
+            ? selectedParty?.buyerRole === 'DISTRIBUTOR'
+              ? `Distributor prices for ${selectedParty?.name ?? 'this party'}. Clear party above to type a walk-in name.`
+              : `Customer prices for ${selectedParty?.name ?? 'this party'}. Clear party above to type a walk-in name.`
+            : 'No party selected — customer prices apply.'
+        }
+      />
       <FormRow gap="gap-3">
         <DateField label="Order date" value={orderDate} onChange={setOrderDate} fullWidth />
         <Input label="Notes (optional)" value={notes} onChangeText={setNotes} />
@@ -1201,21 +1236,20 @@ export function NewQuoteModal({
         placeholder="Pick from parties"
         helper="Clear to type a walk-in name. Prices follow the party's role."
       />
-      {customerId ? (
-        <Text className="text-[11px] text-muted -mt-1 mb-2">
-          {selectedParty?.buyerRole === 'DISTRIBUTOR'
-            ? `Using distributor prices for ${selectedParty.name}.`
-            : `Using customer prices for ${selectedParty?.name ?? 'this party'}.`}
-        </Text>
-      ) : (
-        <Input
-          label="Customer / Client name"
-          value={customerName}
-          onChangeText={setCustomerName}
-          placeholder="Walk-in / not in master"
-          helper="No party selected — customer prices apply."
-        />
-      )}
+      <Input
+        label="Customer / Client name"
+        value={customerId ? (selectedParty?.name ?? customerName) : customerName}
+        onChangeText={setCustomerName}
+        editable={!customerId}
+        placeholder="Walk-in / not in master"
+        helper={
+          customerId
+            ? selectedParty?.buyerRole === 'DISTRIBUTOR'
+              ? `Distributor prices for ${selectedParty?.name ?? 'this party'}. Clear party above to type a walk-in name.`
+              : `Customer prices for ${selectedParty?.name ?? 'this party'}. Clear party above to type a walk-in name.`
+            : 'No party selected — customer prices apply.'
+        }
+      />
       <FormRow>
         <DateField label="Quote date" value={quoteDate} onChange={setQuoteDate} fullWidth />
         <DateField

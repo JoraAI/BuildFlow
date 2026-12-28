@@ -3,8 +3,14 @@
  * Sales orders, delivery challans, sales/purchase returns, credit/debit notes.
  * All gated by hasInventoryFeature('sales_orders') on the backend.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useInfiniteQuery,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { apiFetch, apiFetchList } from '@/lib/api-client';
 import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
 
 export interface SalesOrderLine {
@@ -32,8 +38,27 @@ export interface SalesOrder {
   gstAmount: string;
   total: string;
   createdAt: string;
+  /** Omitted on paginated list — use `useSalesOrder(id)` for full lines. */
+  lineCount?: number;
   lines: SalesOrderLine[];
   deliveryChallans: DeliveryChallan[];
+}
+
+type SalesOrderApiRow = SalesOrder & { _count?: { lines: number } };
+
+export function normalizeSalesOrder(row: SalesOrderApiRow): SalesOrder {
+  const lineCount = row._count?.lines ?? row.lineCount ?? row.lines?.length ?? 0;
+  const { _count, ...rest } = row;
+  return {
+    ...rest,
+    lineCount,
+    lines: rest.lines ?? [],
+    deliveryChallans: rest.deliveryChallans ?? [],
+  };
+}
+
+export function salesOrderLineCount(o: Pick<SalesOrder, 'lines' | 'lineCount'>): number {
+  return o.lineCount ?? o.lines.length;
 }
 
 export interface DeliveryChallan {
@@ -142,10 +167,64 @@ export function invalidateTransactions(qc: ReturnType<typeof useQueryClient>) {
 
 /* ── Sales orders ─────────────────────────────────────────────────── */
 
+export const SALES_ORDERS_PAGE_SIZE = 50;
+
+type SalesOrdersListResult = {
+  data: SalesOrder[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+};
+
 export function useSalesOrders() {
   return useQuery({
     queryKey: transactionKeys.salesOrders,
     queryFn: () => apiFetch<SalesOrder[]>('/inventory/transactions/sales-orders'),
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+export function useSalesOrdersInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery<
+    SalesOrdersListResult,
+    Error,
+    InfiniteData<SalesOrdersListResult>,
+    readonly [string, string, string, string, string],
+    number
+  >({
+    queryKey: [...transactionKeys.salesOrders, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: String(SALES_ORDERS_PAGE_SIZE),
+      });
+      if (search) qs.set('search', search);
+      if (status && status !== 'ALL') qs.set('status', status);
+      const { data, meta } = await apiFetchList<SalesOrderApiRow>(
+        `/inventory/transactions/sales-orders?${qs}`,
+        { signal },
+      );
+      return { data: data.map(normalizeSalesOrder), meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => {
+      const { page, totalPages } = last.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    enabled: opts?.enabled !== false,
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
+export function useSalesOrder(id: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: [...transactionKeys.salesOrders, 'detail', id] as const,
+    queryFn: async () => {
+      const row = await apiFetch<SalesOrderApiRow>(`/inventory/transactions/sales-orders/${id}`);
+      return normalizeSalesOrder(row);
+    },
+    enabled: Boolean(id) && enabled,
     ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
   });
 }

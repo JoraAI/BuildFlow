@@ -5,7 +5,10 @@ import { Card, Badge, Button, EmptyState, LoadingSkeleton, toast, BusyOverlay, u
 import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import {
-  useSalesOrders, useCreateSalesOrder, useSalesOrderAction, useInvoiceFromSalesOrder,
+  useSalesOrdersInfinite,
+  useCreateSalesOrder,
+  useSalesOrderAction,
+  useInvoiceFromSalesOrder,
   useDeliveryChallans, useCreateDeliveryChallan, useChallanTransition, useChallanReturn,
   useSalesReturns, useCreateSalesReturn, useApproveSalesReturn,
   usePurchaseReturns, useCreatePurchaseReturn,
@@ -21,6 +24,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { useInventoryServerSearch, inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
 import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import {
@@ -37,6 +41,8 @@ import {
   InventoryScreenList,
   InventoryScrollChrome,
 } from '@/components/inventory/InventoryScreenList';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
+import { SalesOrderListRow } from '@/components/inventory/SalesOrderListRow';
 
 type SoInvoiceConfirm = {
   salesOrderId: string;
@@ -174,7 +180,20 @@ export default function InventorySalesScreen() {
   const { data: company } = useCompany();
   const hasCompanyGstin = Boolean(company?.gstin?.trim());
 
-  const orders = useSalesOrders();
+  const ordersServerSearch = useInventoryServerSearch(filters.query);
+  const orders = useSalesOrdersInfinite({
+    search: ordersServerSearch.apiSearchQuery,
+    status: filters.status,
+    enabled: tab === 'orders' && !ordersServerSearch.isSearchReloading,
+  });
+  const orderList = useMemo(
+    () =>
+      tab === 'orders' && ordersServerSearch.isSearchReloading
+        ? []
+        : (orders.data?.pages.flatMap((p) => p.data) ?? []),
+    [orders.data?.pages, tab, ordersServerSearch.isSearchReloading],
+  );
+  const ordersTotal = orders.data?.pages[0]?.meta.total ?? orderList.length;
   const challans = useDeliveryChallans();
   const salesReturns = useSalesReturns();
   const purchaseReturns = usePurchaseReturns();
@@ -227,7 +246,6 @@ export default function InventorySalesScreen() {
             : inventoryInvoicesHref({ q: pending.customerName })) as never,
         );
       } else {
-        const orderList = (orders.data ?? []) as SalesOrder[];
         const order = orderList.find((o) => o.id === pending.salesOrderId);
         router.push(
           (order
@@ -238,160 +256,27 @@ export default function InventorySalesScreen() {
     });
   };
 
-  const headerAction = () => {
-    if (tab === 'orders') setSoOpen(true);
-    else if (tab === 'deliveries') setChallanOpen(true);
-  };
-  const headerLabel = tab === 'orders' ? 'New order' : tab === 'deliveries' ? 'New challan' : undefined;
-
-  const orderLines = (item: SalesOrder): PreviewLine[] =>
-    item.lines.map((l) => ({
-      key: l.id,
-      name: l.itemName,
-      qty: `${Number(l.quantity)} ${l.unit}`,
-      meta: `₹${Number(l.amount).toFixed(2)}`,
-    }));
-
-  const renderOrder = ({ item }: { item: SalesOrder }) => {
-    const hasDraftChallan = item.deliveryChallans.some((d) => d.status === 'DRAFT');
-    const allDelivered = item.lines.length > 0 && item.lines.every((l) => Number(l.deliveredQty) >= Number(l.quantity) - 0.0001);
-    const delivered = item.deliveryChallans.some((d) => d.status === 'DISPATCHED' || d.status === 'DELIVERED');
-    const expanded = expandedId === item.id;
-    const linesPreview = (
-      <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
-        <ExpandHint expanded={expanded} count={item.lines.length} onPress={() => toggleExpanded(item.id)} />
-        {expanded ? <DocumentLines lines={orderLines(item)} /> : null}
-      </View>
-    );
-
-    if (tableMode) {
-      return (
-        <View className={`mb-2 rounded-xl border border-border bg-card overflow-hidden ${focusedClassName(item.id)}`}>
-        <View className="flex-row items-center px-4 py-4">
-          <Text className="flex-[1.2] text-sm font-mono font-semibold text-text">{item.soNumber}</Text>
-          <Text className="flex-[1.4] text-sm text-text pr-2" numberOfLines={1}>{item.customerName}</Text>
-          <View className="flex-1">
-            <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
-          </View>
-          <Text className="flex-1 text-sm font-semibold text-text text-right">₹{Number(item.total).toFixed(2)}</Text>
-          <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
-            {item.status === 'DRAFT' ? (
-              <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await soAction.mutateAsync({ id: item.id, action: 'confirm' });
-                toast.success('Order confirmed');
-              })} />
-            ) : null}
-            {item.status === 'CONFIRMED' && hasDraftChallan ? (
-              <Button label="Draft Challan" size="sm" variant="secondary" onPress={() => setTab('deliveries')} />
-            ) : null}
-            {item.status === 'CONFIRMED' && !hasDraftChallan && !allDelivered ? (
-              <Button label="Challan" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await createChallan.mutateAsync({ salesOrderId: item.id });
-                toast.success('Challan created - dispatch to move stock');
-                setTab('deliveries');
-              })} />
-            ) : null}
-            {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
-              <Button
-                label="Invoice"
-                size="sm"
-                variant="accent"
-                disabled={busy}
-                onPress={() =>
-                  setSoInvoiceConfirm({
-                    salesOrderId: item.id,
-                    customerName: item.customerName,
-                    label: item.soNumber,
-                  })
-                }
-              />
-            ) : null}
-            {item.status === 'INVOICED' ? (
-              <Button
-                label="Invoices"
-                size="sm"
-                variant="secondary"
-                onPress={() => router.push(inventoryInvoicesHref({ q: item.customerName }) as never)}
-              />
-            ) : null}
-            {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') ? (
-              <Button label="Cancel" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-                await soAction.mutateAsync({ id: item.id, action: 'cancel' });
-                toast.info('Order cancelled');
-              })} />
-            ) : null}
-            <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/sales-orders/${item.id}`, `so-${item.soNumber}.pdf`)} />
-          </View>
-        </View>
-        {linesPreview}
-        </View>
-      );
-    }
-    return (
-      <Card className={`mb-2 p-4 ${focusedClassName(item.id)}`}>
-        <View className="flex-row items-start justify-between gap-2">
-          <View className="flex-1 min-w-0">
-            <Text className="text-sm font-bold text-text">{item.soNumber}</Text>
-            <PartyLabel kind="customer" name={item.customerName} />
-            <Text className="text-[11px] text-muted mt-0.5">Total ₹{Number(item.total).toFixed(2)}</Text>
-          </View>
-          <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
-        </View>
-        {linesPreview}
-        {item.notes?.includes('AUTO_STOCK_ISSUE') ? (
-          <Text className="text-[11px] text-muted mt-1">Counter sale from stock issue - already invoiced</Text>
-        ) : null}
-        <View className="flex-row flex-wrap gap-2 mt-3">
-          {item.status === 'DRAFT' ? (
-            <Button label="Confirm" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-              await soAction.mutateAsync({ id: item.id, action: 'confirm' });
-              toast.success('Order confirmed');
-            })} />
-          ) : null}
-          {item.status === 'CONFIRMED' && hasDraftChallan ? (
-            <Button label="Draft Challan" size="sm" variant="secondary" onPress={() => setTab('deliveries')} />
-          ) : null}
-          {item.status === 'CONFIRMED' && !hasDraftChallan && !allDelivered ? (
-            <Button label="Create challan" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-              await createChallan.mutateAsync({ salesOrderId: item.id });
-              toast.success('Challan created - dispatch to move stock');
-              setTab('deliveries');
-            })} />
-          ) : null}
-          {(item.status === 'CONFIRMED' || item.status === 'DELIVERED') && delivered ? (
-            <Button
-              label="Invoice delivered qty"
-              size="sm"
-              variant="accent"
-              disabled={busy}
-              onPress={() =>
-                setSoInvoiceConfirm({
-                  salesOrderId: item.id,
-                  customerName: item.customerName,
-                  label: item.soNumber,
-                })
-              }
-            />
-          ) : null}
-          {item.status === 'INVOICED' ? (
-            <Button
-              label="Go to invoices"
-              size="sm"
-              variant="secondary"
-              onPress={() => router.push(inventoryInvoicesHref({ q: item.customerName }) as never)}
-            />
-          ) : null}
-          {item.status === 'CONFIRMED' || item.status === 'DELIVERED' ? (
-            <Button label="Cancel" size="sm" variant="secondary" disabled={busy} onPress={() => void run(async () => {
-              await soAction.mutateAsync({ id: item.id, action: 'cancel' });
-              toast.info('Order cancelled');
-            })} />
-          ) : null}
-          <Button label="PDF" size="sm" variant="ghost" onPress={() => void downloadReportPdf(`/inventory/pdf/sales-orders/${item.id}`, `so-${item.soNumber}.pdf`)} />
-        </View>
-      </Card>
-    );
-  };
+  const renderOrder = ({ item }: { item: SalesOrder }) => (
+    <SalesOrderListRow
+      item={item}
+      expanded={expandedId === item.id}
+      tableMode={tableMode}
+      focusedClassName={focusedClassName(item.id)}
+      busy={busy}
+      run={run}
+      onToggleExpand={() => toggleExpanded(item.id)}
+      onInvoice={() =>
+        setSoInvoiceConfirm({
+          salesOrderId: item.id,
+          customerName: item.customerName,
+          label: item.soNumber,
+        })
+      }
+      onOpenDeliveries={() => setTab('deliveries')}
+      soAction={soAction}
+      createChallan={createChallan}
+    />
+  );
 
   const renderChallan = ({ item }: { item: DeliveryChallan }) => {
     const expanded = expandedId === item.id;
@@ -748,7 +633,7 @@ export default function InventorySalesScreen() {
     tab === 'cash' || tab === 'schedule'
       ? []
       : tab === 'orders'
-        ? (orders.data ?? [])
+        ? orderList
         : tab === 'deliveries'
           ? (challans.data ?? [])
           : tab === 'returns'
@@ -765,11 +650,11 @@ export default function InventorySalesScreen() {
 
   const query = filters.debouncedQuery;
   const status = filters.status;
-  const dataForTab = useMemo(
-    () => allDataForTab.filter((row) => matchesText(haystack(row), query) && matchesStatus(row.status, status)),
+  const dataForTab = useMemo(() => {
+    if (tab === 'orders') return orderList;
+    return allDataForTab.filter((row) => matchesText(haystack(row), query) && matchesStatus(row.status, status));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allDataForTab, query, status, tab],
-  );
+  }, [allDataForTab, query, status, tab, orderList]);
 
   const { listRef, focusedClassName } = useFocusedRow<{ id: string }>({
     // On the Schedule tab `focus` is a delivery DATE (not a row id). Row focus
@@ -798,7 +683,33 @@ export default function InventorySalesScreen() {
             Sales order → delivery challan → invoice. Stock issues also appear here as invoiced counter sales.
           </Text>
         </View>
-        {headerLabel ? <Button label={headerLabel} variant="accent" size="sm" disabled={busy} onPress={headerAction} /> : null}
+        <RowActionsMenu
+          title="Sales actions"
+          items={[
+            ...(tab === 'orders'
+              ? [
+                  {
+                    key: 'new-order',
+                    label: 'New order',
+                    icon: 'add-circle-outline' as const,
+                    tone: 'accent' as const,
+                    onPress: () => setSoOpen(true),
+                  },
+                ]
+              : []),
+            ...(tab === 'deliveries'
+              ? [
+                  {
+                    key: 'new-challan',
+                    label: 'New challan',
+                    icon: 'add-circle-outline' as const,
+                    tone: 'accent' as const,
+                    onPress: () => setChallanOpen(true),
+                  },
+                ]
+              : []),
+          ]}
+        />
       </View>
 
       <SegmentedTabsInline
@@ -861,7 +772,19 @@ export default function InventorySalesScreen() {
                 statusTabs={STATUS_TABS[tab as ListTab]}
                 status={filters.status}
                 onStatusChange={filters.setStatus}
-                resultCount={{ shown: dataForTab.length, total: allDataForTab.length }}
+                resultCount={{
+                  shown: dataForTab.length,
+                  total: tab === 'orders' ? ordersTotal : allDataForTab.length,
+                }}
+                searchHint={
+                  tab === 'orders'
+                    ? inventorySearchHint(
+                        filters.query,
+                        ordersServerSearch.isSearchBelowMin,
+                        ordersServerSearch.isSearchReloading,
+                      )
+                    : undefined
+                }
                 isFiltered={filters.isFiltered}
                 onClear={filters.clearAll}
               />
@@ -870,6 +793,12 @@ export default function InventorySalesScreen() {
           data={loading ? [] : dataForTab}
           keyExtractor={(item) => item.id}
           renderItem={renderRow}
+          onEndReached={() => {
+            if (tab === 'orders' && orders.hasNextPage && !orders.isFetchingNextPage) {
+              void orders.fetchNextPage();
+            }
+          }}
+          onEndReachedThreshold={0.4}
           onScrollToIndexFailed={() => undefined}
           stickySubheader={
             tableMode && dataForTab.length > 0 ? (

@@ -24,7 +24,9 @@ import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { useViewport } from '@/hooks/useViewport';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import {
-  useMaterials,
+  useMaterialsInfinite,
+  useResource,
+  MATERIALS_PAGE_SIZE,
   usePriceHistory,
   useAddPriceHistory,
   useCreateResource,
@@ -122,9 +124,18 @@ export default function MaterialPriceTrackerScreen() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const { data, isLoading, isError, refetch, isFetching } = useMaterials({
+  const {
+    data: materialPages,
+    isLoading,
+    isError,
+    refetch,
+    isFetching,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useMaterialsInfinite({
     search: debouncedSearch,
-    limit: 200,
+    limit: MATERIALS_PAGE_SIZE,
   });
   const createMut = useCreateResource();
   const uploadMut = useUploadMaterialImage();
@@ -135,13 +146,14 @@ export default function MaterialPriceTrackerScreen() {
   const [addError, setAddError] = useState<string | null>(null);
 
   const materials = useMemo(() => {
-    return [...(data?.data ?? [])].sort((a: Resource, b: Resource) => {
+    const rows = materialPages?.pages.flatMap((p) => p.data) ?? [];
+    return [...rows].sort((a: Resource, b: Resource) => {
       const cat = (a.category ?? '').localeCompare(b.category ?? '');
       return cat !== 0 ? cat : a.name.localeCompare(b.name);
     });
-  }, [data?.data]);
+  }, [materialPages?.pages]);
 
-  const totalMaterials = data?.meta.total ?? materials.length;
+  const totalMaterials = materialPages?.pages[0]?.meta.total ?? materials.length;
   const showingCount = materials.length;
 
   useEffect(() => {
@@ -255,6 +267,13 @@ export default function MaterialPriceTrackerScreen() {
         ref={listScrollRef}
         nestedScrollEnabled={wide}
         style={wide ? { maxHeight: 600 } : undefined}
+        onScroll={(e) => {
+          const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+          const nearEnd =
+            layoutMeasurement.height + contentOffset.y >= contentSize.height - 96;
+          if (nearEnd && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+        }}
+        scrollEventThrottle={200}
       >
         {materials.map((m: Resource, idx: number) => (
           <MaterialListRow
@@ -265,6 +284,11 @@ export default function MaterialPriceTrackerScreen() {
             onPress={() => setSelected(m.id)}
           />
         ))}
+        {isFetchingNextPage ? (
+          <View className="py-3 items-center">
+            <ActivityIndicator />
+          </View>
+        ) : null}
       </ScrollView>
     </Card>
   );
@@ -517,7 +541,7 @@ function PriceHistoryPanel({
 }) {
   const { width: screenWidth } = useWindowDimensions();
   const { isDesktop } = useViewport();
-  const { data: materialList } = useMaterials({ limit: 200 });
+  const { data: res } = useResource(resourceId);
   const { data: hist, isLoading } = usePriceHistory(resourceId);
   const addMut = useAddPriceHistory(resourceId);
   const updateMut = useUpdateResource(resourceId);
@@ -531,7 +555,6 @@ function PriceHistoryPanel({
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const res = materialList?.data.find((r: Resource) => r.id === resourceId);
   const history = hist ?? [];
   const pendingScheduled = history.find((p: PriceHistoryPoint) => p.isScheduled);
   const todayStr = todayDateOnly();
@@ -799,7 +822,7 @@ function PriceHistoryPanel({
       form={editForm}
       error={editError}
       loading={updateMut.isPending || uploadMut.isPending}
-      catalog={materialList?.data}
+      catalog={res ? [res] : []}
       isEdit
       existingImageUrl={res?.imageUrl}
       onChange={setEditForm}

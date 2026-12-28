@@ -5,12 +5,28 @@
 import { NextFunction, Request, Response } from 'express';
 import * as salesOrderService from '../services/sales-order.service';
 import * as returnService from '../services/return.service';
-import { ok, created } from '../utils/response';
+import { ok, created, okList, buildMeta } from '../utils/response';
 
 /* ── Sales orders ─────────────────────────────────────────────────── */
 export async function listSalesOrders(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await salesOrderService.listSalesOrders(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pageRaw = req.query.page;
+    const limitRaw = req.query.limit;
+    if (pageRaw != null && limitRaw != null) {
+      const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+      const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined;
+      const result = await salesOrderService.listSalesOrdersPaginated(companyId, userId, role, {
+        page,
+        limit,
+        search: search || undefined,
+        status: status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await salesOrderService.listSalesOrders(companyId, userId, role));
   } catch (err) {
     next(err);
   }

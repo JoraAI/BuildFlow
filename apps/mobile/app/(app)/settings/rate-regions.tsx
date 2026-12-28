@@ -21,7 +21,7 @@ import {
   type RateRegionRow,
   type RegionalRateRow,
 } from '@/services/rate-region.queries';
-import { useMaterials, type Resource } from '@/services/estimate.queries';
+import { useResource } from '@/services/estimate.queries';
 import { formatINR } from '@/utils/format';
 import { todayDateOnly } from '@/utils/date-field';
 import { alertAsync } from '@/utils/confirm';
@@ -29,9 +29,6 @@ import { alertAsync } from '@/utils/confirm';
 export default function RateRegionsScreen() {
   const { data: regions, isLoading } = useRateRegions();
   const createRegion = useCreateRateRegion();
-  const { data: materialsData } = useMaterials({ limit: 200 });
-  const materials: Resource[] = materialsData?.data ?? [];
-
   const [selectedRegionId, setSelectedRegionId] = useState('');
   const [newName, setNewName] = useState('');
   const [newState, setNewState] = useState('');
@@ -42,6 +39,7 @@ export default function RateRegionsScreen() {
   const activeRegionId = selectedRegionId || regions?.[0]?.id || '';
   const ratesQ = useRegionalRates(activeRegionId);
   const upsertRates = useUpsertRegionalRates(activeRegionId);
+  const { data: pickedMaterial } = useResource(addResourceId || undefined);
 
   const onCreateRegion = () => {
     if (!newName.trim()) {
@@ -62,7 +60,7 @@ export default function RateRegionsScreen() {
   };
 
   const onAddRate = () => {
-    const res = materials.find((m) => m.id === addResourceId);
+    const res = pickedMaterial;
     if (!res || !addRate.trim()) {
       void alertAsync('Required', 'Select material and enter rate.');
       return;

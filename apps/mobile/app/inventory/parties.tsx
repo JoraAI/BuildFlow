@@ -32,8 +32,9 @@ import { InventoryScreenList } from '@/components/inventory/InventoryScreenList'
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { SegmentedTabsInline } from '@/components/inventory/SegmentedTabs';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
+import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { useFocusedRow } from '@/hooks/useFocusedRow';
-import { matchesStatus, matchesText } from '@/utils/inventory-filters';
 import {
   useBuyers,
   useBuyerInvites,
@@ -61,7 +62,7 @@ export default function InventoryPartiesScreen() {
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop/tablet table rows.
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
-  const filters = useInventoryListFilters({ defaultTab: 'customer' });
+  const filters = useInventoryListFilters({ defaultTab: 'customer', searchMode: 'server' });
   const kind: Kind = filters.tab === 'vendor' ? 'vendor' : 'customer';
   const [modal, setModal] = useState<{ kind: Kind; editing: PartyRow | null } | null>(null);
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.3): party ledger modal.
@@ -74,8 +75,16 @@ export default function InventoryPartiesScreen() {
   const revokeBuyer = useRevokeBuyer();
   const regenerateInvite = useRegenerateBuyerInvite();
 
-  const customers = useCustomers();
-  const vendors = useVendors();
+  const customers = useCustomers({
+    search: filters.apiSearchQuery,
+    status: filters.status,
+    enabled: kind === 'customer' && !filters.isSearchReloading,
+  });
+  const vendors = useVendors({
+    search: filters.apiSearchQuery,
+    status: filters.status,
+    enabled: kind === 'vendor' && !filters.isSearchReloading,
+  });
   const createCustomer = useCreateCustomer();
   const updateCustomer = useUpdateCustomer(modal?.editing?.id ?? '');
   const deleteCustomer = useDeleteCustomer();
@@ -84,19 +93,12 @@ export default function InventoryPartiesScreen() {
   const deleteVendor = useDeleteVendor();
 
   const allRows: PartyRow[] = kind === 'customer' ? (customers.data ?? []) : (vendors.data ?? []);
-  const loading = kind === 'customer' ? customers.isLoading : vendors.isLoading;
+  const loading =
+    kind === 'customer'
+      ? customers.isLoading || filters.isSearchReloading
+      : vendors.isLoading || filters.isSearchReloading;
 
-  const rows = useMemo(
-    () =>
-      allRows.filter(
-        (p) =>
-          matchesText(
-            [p.name, p.businessName, p.phone, p.email, p.gstin],
-            filters.debouncedQuery,
-          ) && matchesStatus(p.isActive ? 'ACTIVE' : 'INACTIVE', filters.status),
-      ),
-    [allRows, filters.debouncedQuery, filters.status],
-  );
+  const rows = useMemo(() => (filters.isSearchReloading ? [] : allRows), [allRows, filters.isSearchReloading]);
 
   const { listRef, focusedClassName } = useFocusedRow<PartyRow>({
     focusId: filters.focusId,
@@ -224,14 +226,7 @@ export default function InventoryPartiesScreen() {
         onPress: () => void onDelete(item),
       },
     ];
-    return (
-      <OverflowMenu
-        items={items}
-        title={item.name}
-        accessibilityLabel={`Actions for ${item.name}`}
-        align="right"
-      />
-    );
+    return <RowActionsMenu items={items} title={item.name} accessibilityLabel={`Actions for ${item.name}`} />;
   };
 
   const onSave = async (input: PartyInput) => {
@@ -260,52 +255,24 @@ export default function InventoryPartiesScreen() {
             Customers & vendors for invoices and bills
           </Text>
         </View>
-        {!isDesktop ? (
-          <View className="flex-row items-center gap-2 shrink-0">
-            <Button
-              label="Add"
-              variant="accent"
-              size="sm"
-              accessibilityLabel={`Add ${kind === 'customer' ? 'customer' : 'vendor'}`}
-              onPress={() => setModal({ kind, editing: null })}
-            />
-            <OverflowMenu
-              trigger="outline"
-              title="Party tools"
-              accessibilityLabel="Party tools"
-              items={[
-                {
-                  key: 'add',
-                  label: `Add ${kind === 'customer' ? 'customer' : 'vendor'}`,
-                  icon: 'add-circle-outline',
-                  tone: 'accent',
-                  onPress: () => setModal({ kind, editing: null }),
-                },
-                {
-                  key: 'prices',
-                  label: translate('inventory.parties.priceLists', 'Price lists'),
-                  icon: 'pricetags-outline',
-                  onPress: () => setPriceOpen(true),
-                },
-              ]}
-            />
-          </View>
-        ) : (
-          <View className="flex-row items-center gap-2 shrink-0">
-            <Button
-              label={translate('inventory.parties.priceLists', 'Price lists')}
-              variant="secondary"
-              size="sm"
-              onPress={() => setPriceOpen(true)}
-            />
-            <Button
-              label={`Add ${kind === 'customer' ? 'customer' : 'vendor'}`}
-              variant="accent"
-              size="sm"
-              onPress={() => setModal({ kind, editing: null })}
-            />
-          </View>
-        )}
+        <RowActionsMenu
+          title="Party actions"
+          items={[
+            {
+              key: 'add',
+              label: `Add ${kind === 'customer' ? 'customer' : 'vendor'}`,
+              icon: 'add-circle-outline',
+              tone: 'accent',
+              onPress: () => setModal({ kind, editing: null }),
+            },
+            {
+              key: 'prices',
+              label: translate('inventory.parties.priceLists', 'Price lists'),
+              icon: 'pricetags-outline',
+              onPress: () => setPriceOpen(true),
+            },
+          ]}
+        />
       </View>
 
       <SegmentedTabsInline
@@ -329,7 +296,12 @@ export default function InventoryPartiesScreen() {
         statusTabs={PARTY_STATUS_TABS}
         status={filters.status as PartyStatus}
         onStatusChange={filters.setStatus}
-        resultCount={{ shown: rows.length, total: allRows.length }}
+        resultCount={{ shown: rows.length, total: rows.length }}
+        searchHint={inventorySearchHint(
+          filters.query,
+          filters.isSearchBelowMin,
+          filters.isSearchReloading,
+        )}
         isFiltered={filters.isFiltered}
         onClear={filters.clearAll}
       />

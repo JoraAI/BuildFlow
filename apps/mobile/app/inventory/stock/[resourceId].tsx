@@ -2,7 +2,7 @@
  * Inventory shell - single stock item (balance + movement history).
  * Route: /inventory/stock/[resourceId]
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, FlatList, RefreshControl, Modal, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,8 +15,10 @@ import { useViewport } from '@/hooks/useViewport';
 import { navigateAppBack, parseReturnTo, inventoryInvoiceDetailHref, inventoryStockItemHref } from '@/utils/navigation';
 import { getInventoryLabel, getInventoryLabelMode, hasInventoryFeature, type SubscriptionPlanKey } from '@buildflow/shared';
 import { AdjustStockModal, MultiIssueStockModal } from '@/components/inventory/StockModals';
+import { useResource } from '@/services/estimate.queries';
+import { stockSummaryRowFromResource } from '@/utils/stock-summary-row';
 import {
-  useStockSummary,
+  useStockBalancesLite,
   useStockMovements,
   useIssueStock,
   useAdjustStock,
@@ -70,7 +72,12 @@ export default function InventoryStockItemScreen() {
     hasInventoryFeature((user?.subscriptionPlan ?? 'INVENTORY') as SubscriptionPlanKey, 'batch_expiry') &&
     user?.inventoryVertical === 'RETAILER';
 
-  const { data: summary, refetch: refetchSummary } = useStockSummary(projectId, locationId);
+  const { data: resource, refetch: refetchResource } = useResource(resourceId);
+  const { data: balancesLite, refetch: refetchBalances } = useStockBalancesLite(projectId, {
+    locationId,
+    resourceIds: resourceId ? [resourceId] : undefined,
+    enabled: !!projectId && !!resourceId,
+  });
   const {
     data: movements,
     isLoading,
@@ -80,7 +87,22 @@ export default function InventoryStockItemScreen() {
     batchExpiryEnabled ? resourceId : undefined,
     locationId,
   );
-  const row = (summary ?? []).find((r: StockSummaryRow) => r.resourceId === resourceId) ?? null;
+  const row = useMemo<StockSummaryRow | null>(() => {
+    if (!resource) return null;
+    const base = stockSummaryRowFromResource(resource, balancesLite?.[0] ?? null);
+    let received = 0;
+    let issued = 0;
+    for (const m of movements ?? []) {
+      const q = Number(m.quantity) || 0;
+      if (m.type === 'IN') received += q;
+      else issued += q;
+    }
+    if (movements && movements.length > 0) {
+      return { ...base, received, issued };
+    }
+    return base;
+  }, [resource, balancesLite, movements]);
+  const issueRows = useMemo(() => (row ? [row] : []), [row]);
 
   const issueStock = useIssueStock(projectId);
   const adjustStock = useAdjustStock();
@@ -96,7 +118,8 @@ export default function InventoryStockItemScreen() {
   const onRefresh = () => {
     setPullRefreshing(true);
     void Promise.all([
-      refetchSummary(),
+      refetchResource(),
+      refetchBalances(),
       refetchMovements(),
       batchExpiryEnabled ? refetchBatches() : Promise.resolve(),
     ]).finally(() => setPullRefreshing(false));
@@ -259,7 +282,7 @@ export default function InventoryStockItemScreen() {
       <MultiIssueStockModal
         open={issueOpen}
         submitting={issueStock.isPending || buffering}
-        rows={summary ?? []}
+        rows={issueRows}
         initialResourceId={resourceId}
         itemLabel={itemLabel}
         onClose={() => {
@@ -268,7 +291,10 @@ export default function InventoryStockItemScreen() {
         onSubmit={async (input) => {
           const prevBalances = new Map<string, number>();
           for (const l of input.lines) {
-            const r = (summary ?? []).find((x: StockSummaryRow) => x.resourceId === l.resourceId);
+            const r =
+              l.resourceId === resourceId
+                ? row
+                : issueRows.find((x) => x.resourceId === l.resourceId);
             prevBalances.set(l.resourceId, r ? Number(r.balance) : 0);
           }
           setBuffering(true);
@@ -279,20 +305,22 @@ export default function InventoryStockItemScreen() {
             });
             await bufferUntil(
               async () => {
-                await refetchSummary();
+                await refetchBalances();
                 await refetchMovements();
                 await qc.refetchQueries({ queryKey: ['invoices', 'list', projectId] });
                 await qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
               },
               () => {
-                const rows =
-                  (qc.getQueryData([...expansionKeys.stockSummary(projectId), locationId ?? 'all']) as
-                    | StockSummaryRow[]
-                    | undefined) ?? [];
+                const lite =
+                  (qc.getQueryData([
+                    ...expansionKeys.stockBalancesLite(projectId),
+                    locationId ?? 'all',
+                    resourceId,
+                  ]) as Array<{ resourceId: string; balance: number }> | undefined) ?? [];
                 return input.lines.every((l) => {
                   const prev = prevBalances.get(l.resourceId) ?? 0;
-                  const next = rows.find((r) => r.resourceId === l.resourceId);
-                  if (!next) return false;
+                  const next = lite.find((r) => r.resourceId === l.resourceId);
+                  if (!next) return l.resourceId !== resourceId || prev - l.quantity >= -0.001;
                   return Number(next.balance) <= prev - l.quantity + 0.001;
                 });
               },
@@ -370,7 +398,7 @@ export default function InventoryStockItemScreen() {
               ...input,
               ...(locationId ? { locationId } : {}),
             });
-            await refetchSummary();
+            await refetchBalances();
             await refetchMovements();
             toast.success(
               `Adjusted ${result.resourceName} by ${result.delta > 0 ? '+' : ''}${result.delta} ${result.unit} ` +
