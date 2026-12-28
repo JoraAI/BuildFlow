@@ -2,6 +2,7 @@
  * BuildFlow - React Query hooks for platform expansion features:
  * change orders, procurement, subcontract, portal, report schedules.
  */
+import { INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import {
   useInfiniteQuery,
   useMutation,
@@ -11,6 +12,12 @@ import {
   type InfiniteData,
 } from '@tanstack/react-query';
 import { apiFetch, apiFetchList, type ApiListMeta } from '@/lib/api-client';
+import {
+  appendGrnToPurchaseOrder,
+  attachPurchaseOrderToRequisition,
+  patchPurchaseOrderInList,
+  prependOrUpdateRequisition,
+} from '@/lib/procurement-list-cache';
 import { API_BASE_URL } from '@/constants';
 import {
   invalidateChangeOrderImpact,
@@ -516,10 +523,33 @@ export function useRejectChangeOrder(projectId: string) {
 /* Procurement                                                         */
 /* ------------------------------------------------------------------ */
 
+export function useRequisitionsInfinite(projectId: string) {
+  return useInfiniteQuery({
+    queryKey: [...expansionKeys.requisitions(projectId), 'infinite'] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<Requisition>(
+        `/projects/${projectId}/procurement/requisitions?page=${page}&limit=${INVENTORY_LIST_PAGE_SIZE}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    enabled: !!projectId,
+  });
+}
+
 export function useRequisitions(projectId: string) {
   return useQuery({
     queryKey: expansionKeys.requisitions(projectId),
-    queryFn: () => apiFetch<Requisition[]>(`/projects/${projectId}/procurement/requisitions`),
+    queryFn: async () => {
+      const { data } = await apiFetchList<Requisition>(
+        `/projects/${projectId}/procurement/requisitions?page=1&limit=${INVENTORY_LIST_PAGE_SIZE}`,
+      );
+      return data;
+    },
     enabled: !!projectId,
   });
 }
@@ -532,7 +562,8 @@ export function useCreateRequisition(projectId: string) {
         method: 'POST',
         body: JSON.stringify(input),
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      prependOrUpdateRequisition(qc, projectId, data);
       void qc.invalidateQueries({ queryKey: expansionKeys.requisitions(projectId) });
     },
   });
@@ -600,7 +631,8 @@ export function useCreatePurchaseOrder(projectId: string) {
     // (the indent gains a PO and leaves the New PO picker). No stock refetch.
     // Important: void the invalidate - returning its Promise made mutateAsync
     // wait for the full list refetch, leaving the New PO modal stuck open.
-    onSuccess: () => {
+    onSuccess: (data, input) => {
+      attachPurchaseOrderToRequisition(qc, projectId, input.requisitionId, data);
       void invalidateProcurementLists(qc, projectId);
       void qc.invalidateQueries({ queryKey: expansionKeys.nextNumbers(projectId) });
     },
@@ -615,7 +647,8 @@ export function useApprovePurchaseOrder(projectId: string) {
       apiFetch<PurchaseOrderSummary>(`/projects/${projectId}/procurement/purchase-orders/${poId}/approve`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      patchPurchaseOrderInList(qc, projectId, data.id, { status: data.status });
       void invalidateProcurementLists(qc, projectId);
     },
   });
@@ -640,7 +673,8 @@ export function useCreateGRN(projectId: string) {
         body: JSON.stringify(input),
       }),
     // GRN updates PO receipt status, stock, and BOQ procuredQty (construction).
-    onSuccess: () => {
+    onSuccess: (data, input) => {
+      appendGrnToPurchaseOrder(qc, projectId, input.purchaseOrderId, data);
       void invalidateProcurementLists(qc, projectId);
       void invalidateProcurementStock(qc, projectId);
       void invalidateProjectBoq(qc, projectId);
@@ -751,7 +785,7 @@ export function useStockSummary(
   });
 }
 
-export const STOCK_SUMMARY_PAGE_SIZE = 50;
+export const STOCK_SUMMARY_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
 
 export type StockSummaryPage = { data: StockSummaryRow[]; meta: ApiListMeta };
 
@@ -873,13 +907,10 @@ export function useIssueStock(projectId: string) {
         body: JSON.stringify(input),
       }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: expansionKeys.stockSummary(projectId) });
-      void qc.invalidateQueries({ queryKey: expansionKeys.stock(projectId) });
-      void qc.invalidateQueries({ queryKey: ['procurement', 'stock', 'movements', projectId] });
+      void invalidateProcurementStock(qc, projectId);
+      void qc.invalidateQueries({ queryKey: expansionKeys.stockBalancesLite(projectId) });
       void qc.invalidateQueries({ queryKey: ['invoices', 'list', projectId] });
       void qc.invalidateQueries({ queryKey: ['transactions', 'sales-orders'] });
-      // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.3): a counter sale changes
-      // lot balances, the executive dashboard, and expiry buckets.
       void qc.invalidateQueries({ queryKey: ['inventory', 'stock', 'batches'] });
       void qc.invalidateQueries({ queryKey: ['inventory', 'stock', 'expiry-summary'] });
       void qc.invalidateQueries({ queryKey: ['inventory', 'analytics', 'dashboard'] });

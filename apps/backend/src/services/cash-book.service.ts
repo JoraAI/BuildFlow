@@ -11,13 +11,17 @@ import type {
   CreateCashBookEntryInput,
   UpdateCashBookCategoryInput,
 } from '@buildflow/shared';
-import { CASH_EXPENSE_CATEGORIES, slugifyCashCategory } from '@buildflow/shared';
+import {
+  CASH_EXPENSE_CATEGORIES,
+  businessDateFromInstant,
+  parseDateOnlyToDate,
+  slugifyCashCategory,
+} from '@buildflow/shared';
 import { assertInventoryFeature } from './module-gate.service';
 
 function dayBounds(dateStr: string): { start: Date; end: Date } {
-  const start = new Date(`${dateStr}T00:00:00.000Z`);
-  const end = new Date(`${dateStr}T23:59:59.999Z`);
-  return { start, end };
+  const day = parseDateOnlyToDate(dateStr);
+  return { start: day, end: day };
 }
 
 async function assertCashBook(companyId: string) {
@@ -150,15 +154,19 @@ export async function postAutoInventoryCashBook(
     customerId?: string | null;
     billId?: string | null;
     vendorId?: string | null;
+    inventoryTenant?: boolean;
   },
 ): Promise<SerializedCashEntry | null> {
   const method = opts.method ?? 'BANK';
   if (method === 'CARD') return null;
-  const company = await tx.company.findFirst({
-    where: { id: opts.companyId },
-    select: { subscriptionPlan: true },
-  });
-  if (company?.subscriptionPlan !== 'INVENTORY') return null;
+  const entryDate = businessDateFromInstant(opts.entryDate);
+  if (!opts.inventoryTenant) {
+    const company = await tx.company.findFirst({
+      where: { id: opts.companyId },
+      select: { subscriptionPlan: true },
+    });
+    if (company?.subscriptionPlan !== 'INVENTORY') return null;
+  }
 
   const paymentMode =
     method === 'UPI' ? 'UPI' : method === 'BANK' ? 'BANK' : method === 'OTHER' ? 'OTHER' : 'CASH';
@@ -166,7 +174,7 @@ export async function postAutoInventoryCashBook(
   const row = await tx.inventoryCashBookEntry.create({
     data: {
       companyId: opts.companyId,
-      entryDate: opts.entryDate,
+      entryDate,
       direction: opts.direction,
       entryType: opts.entryType,
       paymentMode,
@@ -210,10 +218,10 @@ export async function auditAutoCashBookPost(
 
 export async function listCashBookDay(companyId: string, dateStr: string) {
   await assertCashBook(companyId);
-  const { start, end } = dayBounds(dateStr);
+  const { start: entryDate } = dayBounds(dateStr);
   const [entries, names] = await Promise.all([
     prisma.inventoryCashBookEntry.findMany({
-      where: { companyId, entryDate: { gte: start, lte: end } },
+      where: { companyId, entryDate },
       orderBy: [{ createdAt: 'asc' }],
       include: { recorder: { select: { name: true } } },
     }),
@@ -391,12 +399,14 @@ export async function createCashBookEntry(
     if (!c) throw ApiError.notFound('Customer not found');
   }
 
+  const entryDate = businessDateFromInstant(input.entryDate);
+
   // Duplicate guard: same day + type + amount + description within 2 minutes.
   const since = new Date(Date.now() - 2 * 60 * 1000);
   const dup = await prisma.inventoryCashBookEntry.findFirst({
     where: {
       companyId,
-      entryDate: input.entryDate,
+      entryDate,
       entryType: input.entryType,
       amount: input.amount,
       description: input.description.trim(),
@@ -422,7 +432,7 @@ export async function createCashBookEntry(
   const row = await prisma.inventoryCashBookEntry.create({
     data: {
       companyId,
-      entryDate: input.entryDate,
+      entryDate,
       direction: input.direction,
       entryType: input.entryType,
       paymentMode: input.paymentMode,

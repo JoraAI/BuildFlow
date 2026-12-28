@@ -104,12 +104,10 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
     );
     if (!ok) return;
     try {
-      await run(async () => {
-        await recordPayment.mutateAsync({
-          id: invoice.id,
-          amount: balanceDue,
-          ...(isInventoryShell ? { method: paymentMethod } : {}),
-        });
+      await recordPayment.mutateAsync({
+        id: invoice.id,
+        amount: balanceDue,
+        ...(isInventoryShell ? { method: paymentMethod } : {}),
       });
       toast.success('Full payment recorded');
     } catch (e) {
@@ -126,21 +124,20 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
     }
     void (async () => {
       try {
-        await run(async () => {
-          await recordPayment.mutateAsync({
-            id: invoice.id,
-            amount,
-            ...(isInventoryShell ? { method: paymentMethod } : {}),
-          });
+        await recordPayment.mutateAsync({
+          id: invoice.id,
+          amount,
+          ...(isInventoryShell ? { method: paymentMethod } : {}),
         });
         setShowPayment(false);
         setPaymentAmount('');
         setFormError(null);
-        await alertAsync('Success', 'Payment recorded successfully.');
+        toast.success('Payment recorded');
       } catch (e) {
+        recordPayment.reset();
         const msg = e instanceof Error ? e.message : 'Could not record payment';
         setFormError(msg);
-        await alertAsync('Error', msg);
+        toast.error(msg);
       }
     })();
   };
@@ -430,7 +427,7 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
 
   return (
     <SafeAreaView className="flex-1 bg-surface min-h-0" edges={isDesktop ? [] : ['bottom']}>
-      <BusyOverlay visible={busy} title="Updating invoice…" />
+      <BusyOverlay visible={busy && !recordPayment.isPending} title="Updating invoice…" />
       <OfflineBanner />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

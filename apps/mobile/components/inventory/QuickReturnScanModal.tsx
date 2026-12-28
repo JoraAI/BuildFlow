@@ -21,6 +21,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useAuthStore } from '@/stores/auth.store';
 import { usesEventLightingCopy } from '@buildflow/shared';
+import { todayDateOnly } from '@/utils/date-field';
 
 interface ReturnCartLine {
   key: string;
@@ -252,7 +253,7 @@ export function QuickReturnScanModal({
     try {
       const result = await createReturn.mutateAsync({
         invoiceId: selectedInvoiceId,
-        returnDate: new Date().toISOString().slice(0, 10),
+        returnDate: todayDateOnly(),
         reason: returnReason,
         targetLocationId: selectedLocationId || undefined,
         status: asApproval ? 'PENDING_APPROVAL' : 'ISSUED',

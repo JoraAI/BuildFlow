@@ -30,9 +30,12 @@ function resolveRedisConnection(rawUrl: string): { url: string; tls?: Record<str
 function createClient(): Redis {
   const { url, tls } = resolveRedisConnection(env.REDIS_URL);
   const client = new Redis(url, {
-    maxRetriesPerRequest: 3,
+    maxRetriesPerRequest: 1,
     enableReadyCheck: true,
     lazyConnect: false,
+    connectTimeout: 3_000,
+    commandTimeout: 3_000,
+    enableOfflineQueue: false,
     keyPrefix: 'buildflow:',
     ...(tls ? { tls } : {}),
   });
@@ -63,8 +66,12 @@ export async function blacklistToken(tokenId: string, ttlSeconds: number): Promi
 }
 
 export async function isTokenBlacklisted(tokenId: string): Promise<boolean> {
-  const v = await redis.get(`${BLACKLIST_PREFIX}${tokenId}`);
-  return v === '1';
+  try {
+    const v = await redis.get(`${BLACKLIST_PREFIX}${tokenId}`);
+    return v === '1';
+  } catch {
+    return false;
+  }
 }
 
 /* ------------------------------------------------------------------ */

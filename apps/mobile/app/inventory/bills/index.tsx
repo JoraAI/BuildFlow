@@ -25,6 +25,7 @@ import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { useCompany } from '@/services/settings.queries';
 import { LineAddRowButton } from '@/components/inventory/TransactionModals';
+import { todayDateOnly } from '@/utils/date-field';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -72,10 +73,6 @@ export default function InventoryBillsScreen() {
             {translate('inventory.page.bills', 'Vendor bills')}
           </Text>
           <Text className="text-sm text-muted mt-0.5">Supplier bills (AP) · {user?.companyName}</Text>
-          <Text className="text-xs text-muted mt-1">
-            Stock purchases: Procurement → GRN (draft material bills appear here). Use New misc bill for
-            freight, services, and other non-stock charges.
-          </Text>
         </View>
         <View className={`flex-row flex-wrap gap-2 ${isPhone ? 'mt-2 w-full' : ''}`}>
           <Button
@@ -244,8 +241,8 @@ function NewMiscBillModal({
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [billNumber, setBillNumber] = useState('');
-  const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [billDate, setBillDate] = useState(todayDateOnly());
+  const [dueDate, setDueDate] = useState(todayDateOnly());
   const [miscLines, setMiscLines] = useState<MiscDraftLine[]>([emptyMiscLine(defaultGst)]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -256,8 +253,8 @@ function NewMiscBillModal({
     setVendorId('');
     setVendorName('');
     setBillNumber('');
-    setBillDate(new Date().toISOString().slice(0, 10));
-    setDueDate(new Date().toISOString().slice(0, 10));
+    setBillDate(todayDateOnly());
+    setDueDate(todayDateOnly());
     setMiscLines([emptyMiscLine(defaultGst)]);
     setNotes('');
     setError('');

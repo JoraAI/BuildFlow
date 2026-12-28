@@ -14,6 +14,7 @@ import { useCustomers, type PartyRow } from '@/services/party.queries';
 import { useEffectiveRates } from '@/services/inventory-gtm.queries';
 import { useCompany } from '@/services/settings.queries';
 import { useResources, type Resource } from '@/services/estimate.queries';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 
 // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): compact numeric/text cell
@@ -335,7 +336,8 @@ export function MultiIssueStockModal({
 }) {
   const { isPhone, isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
-  const { data: customers } = useCustomers();
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const { data: customers } = useCustomers({ enabled: open && customerOpen });
   const { data: company } = useCompany();
   const { data: resourceData } = useResources({ enabled: open });
   const multiUnitOn = Boolean(company?.multiUnitEnabled);
@@ -369,8 +371,6 @@ export function MultiIssueStockModal({
   const [allowExpired, setAllowExpired] = useState(false);
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): customer block collapsed
   // behind "Add customer" until needed.
-  const [customerOpen, setCustomerOpen] = useState(false);
-
   const selectedParty = (customers ?? []).find((c: PartyRow) => c.id === customerId);
   // Walk-in / no party → retailer (CUSTOMER) prices; distributors opt in via party role.
   const buyerRole =
@@ -642,7 +642,7 @@ export function MultiIssueStockModal({
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase">Batch</Text>
                   <Text className="w-20 text-[11px] font-bold text-muted uppercase text-right">Remove</Text>
                 </View>
-                <View className="border border-t-0 border-border rounded-b-lg mb-3">
+                <View className="border border-t-0 border-border rounded-b-lg">
                   {lines.map((line) => {
                     const row = rowFor(line.resourceId);
                     const unitOpts = unitOptionsFor(line.resourceId);
@@ -733,20 +733,32 @@ export function MultiIssueStockModal({
                   {lines.length === 0 ? (
                     <Text className="text-xs text-muted py-8 text-center">No lines yet - add a line below.</Text>
                   ) : null}
+                  {!initialResourceId ? (
+                    <View className="px-3 py-2 border-t border-border">
+                      <LineAddRowButton
+                        className="mt-0"
+                        onPress={addLine}
+                        label="Add line"
+                        accessibilityLabel={`Add ${itemLower} line`}
+                        disabled={
+                          submitting ||
+                          (!multiUnitOn &&
+                            !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
+                        }
+                      />
+                    </View>
+                  ) : null}
                 </View>
-                {!initialResourceId ? (
-                  <Button
-                    label={`+ Add ${itemLower}`}
-                    variant="secondary"
-                    size="sm"
-                    fullWidth
-                    disabled={
-                      submitting ||
-                      (!multiUnitOn &&
-                        !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
-                    }
-                    onPress={addLine}
-                  />
+                {!initialResourceId &&
+                (!multiUnitOn &&
+                  !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId))) ? (
+                  <Text className="text-[11px] text-muted mt-1 px-1">
+                    {`All on-hand ${itemLower}s are already on this list.`}
+                  </Text>
+                ) : !initialResourceId && multiUnitOn ? (
+                  <Text className="text-[11px] text-muted mt-1 px-1">
+                    {`Same ${itemLower} can appear on multiple lines with different units.`}
+                  </Text>
                 ) : null}
               </View>
             ) : (
@@ -831,17 +843,15 @@ export function MultiIssueStockModal({
                 })}
                 {!initialResourceId ? (
                   <>
-                    <Button
-                      label={`+ Add ${itemLower}`}
-                      variant="secondary"
-                      size="sm"
-                      fullWidth
+                    <LineAddRowButton
+                      onPress={addLine}
+                      label="Add line"
+                      accessibilityLabel={`Add ${itemLower} line`}
                       disabled={
                         submitting ||
                         (!multiUnitOn &&
                           !issuable.some((r) => !lines.some((l) => l.resourceId === r.resourceId)))
                       }
-                      onPress={addLine}
                     />
                     <Text className="text-[11px] text-muted mt-1 mb-1">
                       {!multiUnitOn &&

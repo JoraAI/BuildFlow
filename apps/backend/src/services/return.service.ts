@@ -6,6 +6,8 @@
  * creates a DRAFT credit note (GST-aware). Purchase return: stock OUT to vendor;
  * creates a DRAFT debit note.
  */
+import { Prisma } from '@prisma/client';
+import { INVENTORY_LIST_PAGE_MAX } from '@buildflow/shared';
 import { prisma } from '../lib/prisma';
 import { ApiError } from '../utils/errors';
 import { nextSequentialNumber } from '../lib/id-generator';
@@ -486,6 +488,34 @@ async function restockSalesReturnLines(
   }
 }
 
+function salesReturnListInclude() {
+  return {
+    creditNote: { select: { id: true, creditNoteNumber: true } },
+    _count: { select: { lines: true } },
+  };
+}
+
+function creditNoteListInclude() {
+  return {
+    salesReturn: { select: { id: true, returnNumber: true } },
+    _count: { select: { lines: true } },
+  };
+}
+
+function purchaseReturnListInclude() {
+  return {
+    debitNote: { select: { id: true, debitNoteNumber: true } },
+    _count: { select: { lines: true } },
+  };
+}
+
+function debitNoteListInclude() {
+  return {
+    purchaseReturn: { select: { id: true, returnNumber: true } },
+    _count: { select: { lines: true } },
+  };
+}
+
 export async function listSalesReturns(companyId: string, userId: string, role: string) {
   await resolveDefaultProject(companyId, userId, role);
   return prisma.salesReturn.findMany({
@@ -495,6 +525,41 @@ export async function listSalesReturns(companyId: string, userId: string, role: 
   });
 }
 
+export async function listSalesReturnsPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+) {
+  await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(INVENTORY_LIST_PAGE_MAX, Math.max(1, opts.limit));
+  const where: Prisma.SalesReturnWhereInput = { companyId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumNoteStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { returnNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+      { reason: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.salesReturn.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: salesReturnListInclude(),
+    }),
+    prisma.salesReturn.count({ where }),
+  ]);
+  return { rows, total, page, limit };
+}
+
 export async function listCreditNotes(companyId: string, userId: string, role: string) {
   await resolveDefaultProject(companyId, userId, role);
   return prisma.creditNote.findMany({
@@ -502,6 +567,40 @@ export async function listCreditNotes(companyId: string, userId: string, role: s
     orderBy: { createdAt: 'desc' },
     include: { lines: true, salesReturn: { select: { id: true, returnNumber: true } } },
   });
+}
+
+export async function listCreditNotesPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+) {
+  await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(INVENTORY_LIST_PAGE_MAX, Math.max(1, opts.limit));
+  const where: Prisma.CreditNoteWhereInput = { companyId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumNoteStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { creditNoteNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.creditNote.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: creditNoteListInclude(),
+    }),
+    prisma.creditNote.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 export async function createPurchaseReturn(
@@ -665,6 +764,41 @@ export async function listPurchaseReturns(companyId: string, userId: string, rol
   });
 }
 
+export async function listPurchaseReturnsPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+) {
+  await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(INVENTORY_LIST_PAGE_MAX, Math.max(1, opts.limit));
+  const where: Prisma.PurchaseReturnWhereInput = { companyId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumNoteStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { returnNumber: { contains: search, mode: 'insensitive' } },
+      { vendorName: { contains: search, mode: 'insensitive' } },
+      { reason: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.purchaseReturn.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: purchaseReturnListInclude(),
+    }),
+    prisma.purchaseReturn.count({ where }),
+  ]);
+  return { rows, total, page, limit };
+}
+
 export async function listDebitNotes(companyId: string, userId: string, role: string) {
   await resolveDefaultProject(companyId, userId, role);
   return prisma.debitNote.findMany({
@@ -672,6 +806,40 @@ export async function listDebitNotes(companyId: string, userId: string, role: st
     orderBy: { createdAt: 'desc' },
     include: { lines: true, purchaseReturn: { select: { id: true, returnNumber: true } } },
   });
+}
+
+export async function listDebitNotesPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+) {
+  await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(INVENTORY_LIST_PAGE_MAX, Math.max(1, opts.limit));
+  const where: Prisma.DebitNoteWhereInput = { companyId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumNoteStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { debitNoteNumber: { contains: search, mode: 'insensitive' } },
+      { vendorName: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.debitNote.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: debitNoteListInclude(),
+    }),
+    prisma.debitNote.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 /**

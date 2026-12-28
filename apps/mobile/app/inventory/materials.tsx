@@ -7,7 +7,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { View, Text, Modal, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Card, Button, Input, EmptyState, LoadingSkeleton, Select, toast, BusyOverlay, useBusy, FormRow, DateField } from '@/components/ui';
+import {
+  Card,
+  Button,
+  Badge,
+  Input,
+  EmptyState,
+  LoadingSkeleton,
+  Select,
+  toast,
+  BusyOverlay,
+  useBusy,
+  FormRow,
+  DateField,
+} from '@/components/ui';
 import { pickImage } from '@/utils/pick-image';
 import { ApiError } from '@/lib/api-client';
 import {
@@ -55,7 +68,10 @@ import { useManufacturerVertical, useRoleBasedPricing } from '@/hooks/useIceCrea
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import { INVENTORY_ACCENT } from '@/components/navigation/InventoryTabBar';
 import { InventoryScreenList, inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { mobileListBottomPadding } from '@/components/layout/fab-layout';
+import { todayDateOnly } from '@/utils/date-field';
+import type { OverflowMenuItem } from '@/components/ui';
 
 const MATERIAL_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -98,7 +114,7 @@ const MAT_COL = {
   cat: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 72 } as const,
   hsn: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 64 } as const,
   num: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 72 } as const,
-  actions: { flexGrow: 1.6, flexShrink: 0, flexBasis: 0, minWidth: 140 } as const,
+  actions: { flexGrow: 1.1, flexShrink: 0, flexBasis: 0, minWidth: 96 } as const,
 };
 
 /**
@@ -114,6 +130,33 @@ type MaterialRow = {
   /** Derived from balance vs reorder point - drives the stock status chips. */
   stockState: 'OK' | 'LOW' | 'OUT';
 };
+
+function materialStockBadgeProps(row: MaterialRow): {
+  label: string;
+  color: 'success' | 'warning' | 'danger';
+} {
+  const bal = Number(row.stock?.balance ?? 0);
+  if (bal <= 0) return { label: 'Out', color: 'danger' };
+  if (row.stockState === 'LOW') return { label: `Low · ${bal} ${row.unit}`, color: 'warning' };
+  return { label: `${bal} ${row.unit}`, color: 'success' };
+}
+
+function materialMobilePriceLine(row: MaterialRow, rolePricing: boolean): string {
+  if (rolePricing) {
+    const parts: string[] = [];
+    if (
+      row.resource.distributorRate != null &&
+      Number(row.resource.distributorRate) >= 0
+    ) {
+      parts.push(`Dist ${formatINR(Number(row.resource.distributorRate))}`);
+    }
+    if (row.resource.customerRate != null && Number(row.resource.customerRate) >= 0) {
+      parts.push(`Cust ${formatINR(Number(row.resource.customerRate))}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : '—';
+  }
+  return formatINR(Number(row.resource.rate));
+}
 
 function translatedItemsTitle(
   itemPluralLabel: string,
@@ -303,6 +346,47 @@ export default function InventoryMaterialsScreen() {
     });
   };
 
+  const toggleB2bCatalog = (resource: Resource) => {
+    void run(async () => {
+      const next = !isB2bPublished(resource);
+      try {
+        await setB2bPublished.mutateAsync({ resourceId: resource.id, published: next });
+        setB2bLocal((prev) => ({ ...prev, [resource.id]: next }));
+        toast.success(next ? 'Published to buyer catalog' : 'Removed from buyer catalog');
+        void refetch();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Failed');
+      }
+    });
+  };
+
+  const materialRowMenuItems = (resource: Resource): OverflowMenuItem[] => {
+    const onB2b = isB2bPublished(resource);
+    return [
+      {
+        key: 'b2b',
+        label: onB2b ? 'Remove from B2B catalog' : 'Publish to B2B catalog',
+        icon: onB2b ? 'eye-off-outline' : 'storefront-outline',
+        tone: onB2b ? 'default' : 'accent',
+        hidden: !isManufacturer,
+        onPress: () => toggleB2bCatalog(resource),
+      },
+      {
+        key: 'edit',
+        label: `Edit ${itemLabel.toLowerCase()}`,
+        icon: 'create-outline',
+        onPress: () => setEditing(resource),
+      },
+      {
+        key: 'delete',
+        label: `Delete ${itemLabel.toLowerCase()}`,
+        icon: 'trash-outline',
+        tone: 'danger',
+        onPress: () => void onDelete(resource),
+      },
+    ];
+  };
+
   const pageChrome = (
     <>
       <View className="px-4 pt-4 pb-2 flex-row flex-wrap items-center justify-between">
@@ -310,24 +394,31 @@ export default function InventoryMaterialsScreen() {
           <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>
             {translatedItemsTitle(itemPluralLabel, translate)}
           </Text>
-          <Text className="text-sm text-muted mt-0.5">
-            {translate('inventory.materials.masterSubtitle', 'Your item master - prices, tax and tracking')}
-          </Text>
+          {!isPhone ? (
+            <Text className="text-sm text-muted mt-0.5">
+              {translate(
+                'inventory.materials.masterSubtitle',
+                'Your item master - prices, tax and tracking',
+              )}
+            </Text>
+          ) : null}
         </View>
-        <View className={`flex-row gap-2 ${isPhone ? 'mt-2 w-full' : ''}`}>
-          <Button
-            label={translate('inventory.materials.importCsv', 'Import CSV')}
-            variant="secondary"
-            size="sm"
-            onPress={() => setImportOpen(true)}
-          />
-          <Button
-            label={translate('inventory.materials.addItem', `Add ${itemLabel.toLowerCase()}`)}
-            variant="accent"
-            size="sm"
-            onPress={() => isRetailer ? setSkuLibraryOpen(true) : setCreateOpen(true)}
-          />
-        </View>
+        {!isPhone ? (
+          <View className="flex-row gap-2">
+            <Button
+              label={translate('inventory.materials.importCsv', 'Import CSV')}
+              variant="secondary"
+              size="sm"
+              onPress={() => setImportOpen(true)}
+            />
+            <Button
+              label={translate('inventory.materials.addItem', `Add ${itemLabel.toLowerCase()}`)}
+              variant="accent"
+              size="sm"
+              onPress={() => (isRetailer ? setSkuLibraryOpen(true) : setCreateOpen(true))}
+            />
+          </View>
+        ) : null}
       </View>
 
       <InventoryFilterBar
@@ -367,6 +458,16 @@ export default function InventoryMaterialsScreen() {
           filters.clearAll();
           setKindFilter('ALL');
         }}
+        rightSlot={
+          isPhone ? (
+            <Button
+              label={translate('inventory.materials.importCsv', 'Import')}
+              variant="ghost"
+              size="sm"
+              onPress={() => setImportOpen(true)}
+            />
+          ) : undefined
+        }
       />
     </>
   );
@@ -519,6 +620,7 @@ export default function InventoryMaterialsScreen() {
                       {row.unit}
                       {row.resource.brandOrSpec ? ` · ${row.resource.brandOrSpec}` : ''}
                       {row.resource.trackingMode === 'BATCH_EXPIRY' ? ' · batch tracked' : ''}
+                      {isManufacturer && isB2bPublished(row.resource) ? ' · On B2B catalog' : ''}
                     </Text>
                   </View>
                   <Text style={MAT_COL.cat} className="text-xs text-muted" numberOfLines={1}>
@@ -559,7 +661,7 @@ export default function InventoryMaterialsScreen() {
                       {formatINR(Number(row.resource.rate))}
                     </Text>
                   )}
-                  <View style={MAT_COL.actions} className="flex-row flex-wrap justify-end gap-2 pl-2">
+                  <View style={MAT_COL.actions} className="flex-row flex-wrap justify-end items-center gap-2 pl-2">
                     {isRetailer ? (
                       <Button
                         label="Receive stock"
@@ -568,150 +670,73 @@ export default function InventoryMaterialsScreen() {
                         onPress={() => setReceiving(row.resource)}
                       />
                     ) : null}
-                    {isManufacturer ? (
-                      <Button
-                        label={isB2bPublished(row.resource) ? 'Unpublish' : 'Publish B2B'}
-                        size="sm"
-                        variant={isB2bPublished(row.resource) ? 'secondary' : 'accent'}
-                        onPress={() =>
-                          void run(async () => {
-                            const next = !isB2bPublished(row.resource);
-                            try {
-                              await setB2bPublished.mutateAsync({
-                                resourceId: row.resource.id,
-                                published: next,
-                              });
-                              setB2bLocal((prev) => ({ ...prev, [row.resource.id]: next }));
-                              toast.success(
-                                next
-                                  ? 'Published to buyer catalog'
-                                  : 'Removed from buyer catalog',
-                              );
-                              void refetch();
-                            } catch (e) {
-                              toast.error(e instanceof Error ? e.message : 'Failed');
-                            }
-                          })
-                        }
-                      />
-                    ) : null}
-                    <Button label="Edit" size="sm" variant="secondary" onPress={() => setEditing(row.resource)} />
-                    <Button label="Delete" size="sm" variant="ghost" onPress={() => void onDelete(row.resource)} />
+                    <RowActionsMenu
+                      items={materialRowMenuItems(row.resource)}
+                      title={row.name}
+                      accessibilityLabel={`Actions for ${row.name}`}
+                    />
                   </View>
                 </View>
               );
             }
+            const stockBadge = materialStockBadgeProps(row);
             return (
-              <Card className="mb-2 p-4">
-              <View className="flex-row items-start justify-between">
-                <View className="mr-3 mt-0.5">
-                  <MaterialThumbnail material={row.resource} size={56} />
-                </View>
-                <View className="flex-1 mr-2">
-                  <View className="flex-row items-center flex-wrap gap-1.5">
-                    <Text className="text-sm font-semibold text-text">{row.name}</Text>
-                    {isManufacturer ? (
-                      <ManufactureKindChip kind={row.resource.manufactureItemKind} />
-                    ) : null}
+              <Card className="mb-2 p-3">
+                <View className="flex-row items-start gap-3">
+                  <MaterialThumbnail material={row.resource} size={48} />
+                  <View className="flex-1 min-w-0">
+                    <View className="flex-row items-start gap-1">
+                      <View className="flex-1 min-w-0 pr-1">
+                        <Text className="text-sm font-semibold text-text" numberOfLines={2}>
+                          {row.name}
+                        </Text>
+                        <View className="flex-row flex-wrap items-center gap-1.5 mt-1.5">
+                          <Badge color={stockBadge.color} label={stockBadge.label} />
+                          {isManufacturer ? (
+                            <ManufactureKindChip kind={row.resource.manufactureItemKind} />
+                          ) : null}
+                          {isManufacturer && isB2bPublished(row.resource) ? (
+                            <View className="px-1.5 py-0.5 rounded bg-primary/10">
+                              <Text className="text-[10px] font-semibold text-primary">B2B</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text className="text-[11px] text-muted mt-1" numberOfLines={1}>
+                          {[row.unit, row.category, row.resource.brandOrSpec]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                        <Text className="text-sm font-bold text-primary mt-1">
+                          {materialMobilePriceLine(row, rolePricing)}
+                        </Text>
+                        {row.resource.trackingMode === 'BATCH_EXPIRY' && row.stock?.nextExpiryAt ? (
+                          <Text className="text-[10px] text-muted mt-0.5">
+                            {translate('inventory.materials.earliestExpiry', 'Expiry')}{' '}
+                            {new Date(row.stock.nextExpiryAt).toLocaleDateString('en-IN')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <RowActionsMenu
+                        trigger="outline"
+                        items={materialRowMenuItems(row.resource)}
+                        title={row.name}
+                        accessibilityLabel={`Actions for ${row.name}`}
+                      />
+                    </View>
                   </View>
-                  <Text className="text-xs text-muted mt-0.5">
-                    {row.unit}
-                    {row.resource.brandOrSpec ? ` · ${row.resource.brandOrSpec}` : ''}
-                    {row.category ? ` · ${row.category}` : ''}
-                    {row.resource.hsnSacCode ? ` · ${taxCode.short} ${row.resource.hsnSacCode}` : ''}
-                    {isManufacturer && isB2bPublished(row.resource) ? ' · On B2B catalog' : ''}
-                  </Text>
-                  <Text className="text-xs text-muted mt-0.5">
-                    {Number(row.stock?.balance ?? 0) > 0
-                      ? `${row.stock?.balance} ${row.unit} ${translate('inventory.materials.inStock', 'in stock')}`
-                      : translate('inventory.materials.outOfStock', 'Out of stock')}
-                    {row.resource.trackingMode === 'BATCH_EXPIRY'
-                      ? ` · ${translate('inventory.materials.batchTracked', 'batch expiry tracked')}`
-                      : ''}
-                  </Text>
-                  {row.stock?.nextExpiryAt ? (
-                    <Text className="text-[11px] text-muted mt-0.5">
-                      {translate('inventory.materials.earliestExpiry', 'Earliest expiry')}{' '}
-                      {new Date(row.stock.nextExpiryAt).toLocaleDateString('en-IN')}
-                    </Text>
-                  ) : null}
                 </View>
-                <View className="items-end">
-                  {rolePricing ? (
-                    <>
-                      <Text className="text-sm font-bold text-primary">
-                        Dist{' '}
-                        {row.resource.distributorRate != null &&
-                        Number(row.resource.distributorRate) >= 0
-                          ? `₹${Number(row.resource.distributorRate).toFixed(2)}`
-                          : '—'}
-                      </Text>
-                      <Text className="text-sm font-bold text-primary mt-0.5">
-                        Cust{' '}
-                        {row.resource.customerRate != null && Number(row.resource.customerRate) >= 0
-                          ? `₹${Number(row.resource.customerRate).toFixed(2)}`
-                          : '—'}
-                      </Text>
-                    </>
-                  ) : (
-                    <Text className="text-sm font-bold text-primary">
-                      {formatINR(Number(row.resource.rate))}
-                    </Text>
-                  )}
-                  {row.resource.costPrice != null ? (
-                    <Text className="text-[11px] text-muted">
-                      Cost ₹{Number(row.resource.costPrice).toFixed(2)}
-                      {!rolePricing ? ` · Sell ₹${Number(row.resource.rate).toFixed(2)}` : ''}
-                    </Text>
-                  ) : null}
-                  {row.resource.mrp != null ? (
-                    <Text className="text-[11px] text-muted">
-                      MRP {formatINR(Number(row.resource.mrp))}
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-              <View className="flex-row flex-wrap gap-2 mt-3">
                 {isRetailer ? (
                   <Button
+                    className="mt-3"
+                    fullWidth
                     label={translate('inventory.materials.receiveStock', 'Receive stock')}
                     size="sm"
                     variant="accent"
                     onPress={() => setReceiving(row.resource)}
                   />
                 ) : null}
-                {isManufacturer ? (
-                  <Button
-                    label={isB2bPublished(row.resource) ? 'Unpublish' : 'Publish B2B'}
-                    size="sm"
-                    variant={isB2bPublished(row.resource) ? 'secondary' : 'accent'}
-                    onPress={() =>
-                      void run(async () => {
-                        const next = !isB2bPublished(row.resource);
-                        try {
-                          await setB2bPublished.mutateAsync({
-                            resourceId: row.resource.id,
-                            published: next,
-                          });
-                          setB2bLocal((prev) => ({ ...prev, [row.resource.id]: next }));
-                          toast.success(
-                            next
-                              ? 'Published to buyer catalog'
-                              : 'Removed from buyer catalog',
-                          );
-                          void refetch();
-                        } catch (e) {
-                          toast.error(e instanceof Error ? e.message : 'Failed');
-                        }
-                      })
-                    }
-                  />
-                ) : null}
-                <Button label="Edit" size="sm" variant="secondary" onPress={() => setEditing(row.resource)} />
-                <Button label="Delete" size="sm" variant="ghost" onPress={() => void onDelete(row.resource)} />
-              </View>
-            </Card>
-          );
+              </Card>
+            );
           }}
         />
 
@@ -1751,7 +1776,7 @@ function QuickVendorReceiptModal({
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(todayDateOnly());
   const [quantity, setQuantity] = useState('');
   const [unit, setUnit] = useState('');
   const [unitCost, setUnitCost] = useState('');
@@ -1787,7 +1812,7 @@ function QuickVendorReceiptModal({
     setVendorId(item.preferredVendorId ?? '');
     setVendorName('');
     setInvoiceNumber('');
-    setReceivedDate(new Date().toISOString().slice(0, 10));
+    setReceivedDate(todayDateOnly());
     setQuantity('');
     setUnit(item.unit);
     // Prefill buy cost in the selected unit (blank unit cost → base × conversion).

@@ -4,6 +4,16 @@
 import { Role } from '../enums';
 
 /* ------------------------------------------------------------------ */
+/* Inventory IM list pagination (mobile infinite scroll + API default) */
+/* ------------------------------------------------------------------ */
+
+/** Default rows per page for inventory lists, pickers, and paginated APIs. */
+export const INVENTORY_LIST_PAGE_SIZE = 20;
+
+/** Hard cap for `limit` query param on inventory list endpoints. */
+export const INVENTORY_LIST_PAGE_MAX = 100;
+
+/* ------------------------------------------------------------------ */
 /* Role display meta                                                   */
 /* ------------------------------------------------------------------ */
 

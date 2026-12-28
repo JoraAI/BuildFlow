@@ -226,10 +226,6 @@ async function cachePermissions(key: string, permissions: Permission[]): Promise
     expiresAt: Date.now() + CACHE_TTL_SEC * 1000,
   });
 
-  // Redis cache
-  try {
-    await redis.setex(key, CACHE_TTL_SEC, JSON.stringify(permissions));
-  } catch {
-    // ignore - memory cache is the fallback
-  }
+  // Redis cache (best-effort; memory cache already serves this process)
+  void redis.setex(key, CACHE_TTL_SEC, JSON.stringify(permissions)).catch(() => {});
 }

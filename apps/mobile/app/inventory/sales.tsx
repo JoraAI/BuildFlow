@@ -9,10 +9,19 @@ import {
   useCreateSalesOrder,
   useSalesOrderAction,
   useInvoiceFromSalesOrder,
-  useDeliveryChallans, useCreateDeliveryChallan, useChallanTransition, useChallanReturn,
-  useSalesReturns, useCreateSalesReturn, useApproveSalesReturn,
-  usePurchaseReturns, useCreatePurchaseReturn,
-  useCreditNotes, useDebitNotes, useIssueCreditNote, useIssueDebitNote,
+  useDeliveryChallansInfinite,
+  useCreateDeliveryChallan,
+  useChallanTransition,
+  useChallanReturn,
+  useSalesReturnsInfinite,
+  useCreateSalesReturn,
+  useApproveSalesReturn,
+  usePurchaseReturnsInfinite,
+  useCreatePurchaseReturn,
+  useCreditNotesInfinite,
+  useDebitNotesInfinite,
+  useIssueCreditNote,
+  useIssueDebitNote,
   type SalesOrder, type DeliveryChallan, type SalesReturn, type PurchaseReturn, type CreditNote, type DebitNote,
 } from '@/services/sales.queries';
 import {
@@ -194,11 +203,45 @@ export default function InventorySalesScreen() {
     [orders.data?.pages, tab, ordersServerSearch.isSearchReloading],
   );
   const ordersTotal = orders.data?.pages[0]?.meta.total ?? orderList.length;
-  const challans = useDeliveryChallans();
-  const salesReturns = useSalesReturns();
-  const purchaseReturns = usePurchaseReturns();
-  const creditNotes = useCreditNotes();
-  const debitNotes = useDebitNotes();
+  const listSearch = filters.debouncedQuery;
+  const listStatus = filters.status;
+  const challans = useDeliveryChallansInfinite({
+    search: listSearch,
+    status: listStatus,
+    enabled: tab === 'deliveries',
+  });
+  const salesReturns = useSalesReturnsInfinite({
+    search: listSearch,
+    status: listStatus,
+    enabled: tab === 'returns',
+  });
+  const purchaseReturns = usePurchaseReturnsInfinite({
+    search: listSearch,
+    status: listStatus,
+    enabled: tab === 'returns',
+  });
+  const creditNotes = useCreditNotesInfinite({
+    search: listSearch,
+    status: listStatus,
+    enabled: tab === 'notes',
+  });
+  const debitNotes = useDebitNotesInfinite({
+    search: listSearch,
+    status: listStatus,
+    enabled: tab === 'notes',
+  });
+  const challanList = useMemo(
+    () => challans.data?.pages.flatMap((p) => p.data) ?? [],
+    [challans.data?.pages],
+  );
+  const salesReturnList = useMemo(
+    () => salesReturns.data?.pages.flatMap((p) => p.data) ?? [],
+    [salesReturns.data?.pages],
+  );
+  const purchaseReturnList = useMemo(
+    () => purchaseReturns.data?.pages.flatMap((p) => p.data) ?? [],
+    [purchaseReturns.data?.pages],
+  );
   const issueCreditNote = useIssueCreditNote();
   const issueDebitNote = useIssueDebitNote();
 
@@ -282,8 +325,12 @@ export default function InventorySalesScreen() {
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
-        <ExpandHint expanded={expanded} count={item.lines.length} onPress={() => toggleExpanded(item.id)} />
-        {expanded ? (
+        <ExpandHint
+          expanded={expanded}
+          count={item.lineCount ?? item.lines.length}
+          onPress={() => toggleExpanded(item.id)}
+        />
+        {expanded && item.lines.length > 0 ? (
           <DocumentLines
             lines={item.lines.map((l) => ({
               key: l.id,
@@ -304,7 +351,9 @@ export default function InventorySalesScreen() {
           <View className="flex-1">
             <Badge color={STATUS_COLOR[item.status] ?? 'neutral'} label={item.status} />
           </View>
-          <Text className="flex-1 text-sm text-text text-right">{item.lines.length} line(s)</Text>
+          <Text className="flex-1 text-sm text-text text-right">
+            {item.lineCount ?? item.lines.length} line(s)
+          </Text>
           <View className="flex-[1.6] flex-row flex-wrap justify-end gap-2 pl-2">
             {item.status === 'DRAFT' ? (
               <Button label="Dispatch (stock OUT)" size="sm" variant="accent" onPress={() => setDispatchChallan(item)} />
@@ -400,8 +449,12 @@ export default function InventorySalesScreen() {
     const expanded = expandedId === item.id;
     const linesPreview = (
       <View className={tableMode ? 'px-4 pb-3' : 'mt-2'}>
-        <ExpandHint expanded={expanded} count={item.lines.length} onPress={() => toggleExpanded(item.id)} />
-        {expanded ? (
+        <ExpandHint
+          expanded={expanded}
+          count={item.lineCount ?? item.lines.length}
+          onPress={() => toggleExpanded(item.id)}
+        />
+        {expanded && item.lines.length > 0 ? (
           <DocumentLines
             lines={item.lines.map((l) => ({
               key: l.id,
@@ -620,8 +673,30 @@ export default function InventorySalesScreen() {
   };
 
   type NoteRow = { id: string; number: string; party: string; status: string; total: string; kind: 'credit' | 'debit' };
-  const creditRows: NoteRow[] = (creditNotes.data ?? []).map((n: CreditNote) => ({ id: n.id, number: n.creditNoteNumber, party: n.customerName, status: n.status, total: n.total, kind: 'credit' as const }));
-  const debitRows: NoteRow[] = (debitNotes.data ?? []).map((n: DebitNote) => ({ id: n.id, number: n.debitNoteNumber, party: n.vendorName, status: n.status, total: n.total, kind: 'debit' as const }));
+  const creditRows: NoteRow[] = useMemo(
+  () =>
+    (creditNotes.data?.pages.flatMap((p) => p.data) ?? []).map((n: CreditNote) => ({
+      id: n.id,
+      number: n.creditNoteNumber,
+      party: n.customerName,
+      status: n.status,
+      total: n.total,
+      kind: 'credit' as const,
+    })),
+  [creditNotes.data?.pages],
+);
+  const debitRows: NoteRow[] = useMemo(
+  () =>
+    (debitNotes.data?.pages.flatMap((p) => p.data) ?? []).map((n: DebitNote) => ({
+      id: n.id,
+      number: n.debitNoteNumber,
+      party: n.vendorName,
+      status: n.status,
+      total: n.total,
+      kind: 'debit' as const,
+    })),
+  [debitNotes.data?.pages],
+);
 
   const loading =
     (tab === 'orders' && orders.isLoading) ||
@@ -635,9 +710,11 @@ export default function InventorySalesScreen() {
       : tab === 'orders'
         ? orderList
         : tab === 'deliveries'
-          ? (challans.data ?? [])
+          ? challanList
           : tab === 'returns'
-            ? [...(salesReturns.data ?? []), ...(purchaseReturns.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            ? [...salesReturnList, ...purchaseReturnList].sort((a, b) =>
+                b.createdAt.localeCompare(a.createdAt),
+              )
             : [...creditRows, ...debitRows].sort((a, b) => b.id.localeCompare(a.id));
 
   /** Searchable fields per tab - document number, party and free text. */
@@ -652,6 +729,7 @@ export default function InventorySalesScreen() {
   const status = filters.status;
   const dataForTab = useMemo(() => {
     if (tab === 'orders') return orderList;
+    if (tab === 'deliveries' || tab === 'returns' || tab === 'notes') return allDataForTab;
     return allDataForTab.filter((row) => matchesText(haystack(row), query) && matchesStatus(row.status, status));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allDataForTab, query, status, tab, orderList]);
@@ -736,25 +814,11 @@ export default function InventorySalesScreen() {
           />
         </View>
       ) : tab === 'cash' ? (
-        <View className="flex-1 min-h-0">
-          <InventoryScrollChrome slot="sticky">
-            {pageChrome}
-            <View className="px-4 pb-2">
-              <Text className="text-xs text-muted">
-                Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
-              </Text>
-            </View>
-          </InventoryScrollChrome>
+        <View className="flex-1 min-w-0 min-h-0 w-full">
+          <InventoryScrollChrome slot="sticky">{pageChrome}</InventoryScrollChrome>
           <CashBookPanel
             leadingChrome={
-              <InventoryScrollChrome slot="scroll">
-                {pageChrome}
-                <View className="px-4 pb-2">
-                  <Text className="text-xs text-muted">
-                    Cash in/out for today plus daily sales summary (collections by Cash / UPI / Bank).
-                  </Text>
-                </View>
-              </InventoryScrollChrome>
+              <InventoryScrollChrome slot="scroll">{pageChrome}</InventoryScrollChrome>
             }
           />
         </View>
@@ -774,7 +838,18 @@ export default function InventorySalesScreen() {
                 onStatusChange={filters.setStatus}
                 resultCount={{
                   shown: dataForTab.length,
-                  total: tab === 'orders' ? ordersTotal : allDataForTab.length,
+                  total:
+                    tab === 'orders'
+                      ? ordersTotal
+                      : tab === 'deliveries'
+                        ? (challans.data?.pages[0]?.meta.total ?? dataForTab.length)
+                        : tab === 'returns'
+                          ? (salesReturns.data?.pages[0]?.meta.total ?? 0) +
+                            (purchaseReturns.data?.pages[0]?.meta.total ?? 0)
+                          : tab === 'notes'
+                            ? (creditNotes.data?.pages[0]?.meta.total ?? 0) +
+                              (debitNotes.data?.pages[0]?.meta.total ?? 0)
+                            : dataForTab.length,
                 }}
                 searchHint={
                   tab === 'orders'
@@ -796,6 +871,25 @@ export default function InventorySalesScreen() {
           onEndReached={() => {
             if (tab === 'orders' && orders.hasNextPage && !orders.isFetchingNextPage) {
               void orders.fetchNextPage();
+            }
+            if (tab === 'deliveries' && challans.hasNextPage && !challans.isFetchingNextPage) {
+              void challans.fetchNextPage();
+            }
+            if (tab === 'returns') {
+              if (salesReturns.hasNextPage && !salesReturns.isFetchingNextPage) {
+                void salesReturns.fetchNextPage();
+              }
+              if (purchaseReturns.hasNextPage && !purchaseReturns.isFetchingNextPage) {
+                void purchaseReturns.fetchNextPage();
+              }
+            }
+            if (tab === 'notes') {
+              if (creditNotes.hasNextPage && !creditNotes.isFetchingNextPage) {
+                void creditNotes.fetchNextPage();
+              }
+              if (debitNotes.hasNextPage && !debitNotes.isFetchingNextPage) {
+                void debitNotes.fetchNextPage();
+              }
             }
           }}
           onEndReachedThreshold={0.4}

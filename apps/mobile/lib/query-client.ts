@@ -13,7 +13,8 @@ export const queryClient = new QueryClient({
     },
     mutations: {
       retry: 0,
-      networkMode: 'offlineFirst',
+      // Web/local: offlineFirst can leave payment mutations pending forever (spinner on Confirm).
+      networkMode: 'always',
     },
   },
 });

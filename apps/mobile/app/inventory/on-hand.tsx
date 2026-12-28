@@ -57,6 +57,7 @@ import {
   type StockSummaryRow,
 } from '@/services/expansion.queries';
 import { COLORS } from '@/constants';
+import { patchStockCachesAfterIssue } from '@/lib/patch-stock-after-issue';
 
 /** Shared desktop stock-table column widths (header + rows must match). */
 const STOCK_COL = {
@@ -100,21 +101,6 @@ function StockColumnLabels() {
   );
 }
 
-
-async function bufferUntil(
-  run: () => Promise<unknown>,
-  predicate: () => boolean,
-  timeoutMs = 12000,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await run();
-    if (predicate()) return true;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  await run();
-  return predicate();
-}
 
 export default function InventoryStockScreen() {
   const user = useAuthStore((s) => s.user);
@@ -232,8 +218,10 @@ export default function InventoryStockScreen() {
     return stockSummaryInfinite?.pages.flatMap((p) => p.data) ?? [];
   }, [stockSummaryInfinite, isSearchReloading]);
 
-  const checkoutBalancesNeeded = issueOpen || !!adjustRow || buffering || openingOpen;
-  const { data: balancesLite, refetch: refetchBalances } = useStockBalancesLite(projectId, {
+  const legacyIssueNeedsFullBalances = issueOpen && !posCheckoutEnabled;
+  const checkoutBalancesNeeded =
+    legacyIssueNeedsFullBalances || !!adjustRow || buffering || openingOpen;
+  const { data: balancesLite } = useStockBalancesLite(projectId, {
     locationId: selectedLocationId,
     enabled: checkoutBalancesNeeded,
   });
@@ -260,15 +248,6 @@ export default function InventoryStockScreen() {
       } satisfies StockSummaryRow;
     });
   }, [balancesLite, stockListRows]);
-
-  const rowByResourceId = useMemo(() => {
-    const map = new Map<string, StockSummaryRow>();
-    for (const r of stockListRows) map.set(r.resourceId, r);
-    for (const r of checkoutStockRows) {
-      if (!map.has(r.resourceId)) map.set(r.resourceId, r);
-    }
-    return map;
-  }, [stockListRows, checkoutStockRows]);
 
   /** Checkout stays available when the catalog has items (delivery-later may skip stock). */
   const hasIssuableStock = catalogTotal > 0;
@@ -311,46 +290,21 @@ export default function InventoryStockScreen() {
       await handleScheduledSale({ ...input, delivery: input.delivery });
       return;
     }
-    const prevBalances = new Map<string, number>();
-    for (const l of input.lines) {
-      const row = rowByResourceId.get(l.resourceId);
-      prevBalances.set(l.resourceId, row ? Number(row.balance) : 0);
-    }
     setBuffering(true);
     try {
       const result = await issueStock.mutateAsync({
         ...input,
         ...(selectedLocationId ? { locationId: selectedLocationId } : {}),
       });
-      // Prefer server-reported on-hand after issue (already in base units).
-      const expectedOnHand = new Map(
-        result.lines.map((l) => [l.resourceId, Number(l.quantityOnHand)]),
-      );
-      await bufferUntil(
-        async () => {
-          await refetchStockList();
-          await refetchBalances();
-          await qc.refetchQueries({ queryKey: ['invoices', 'list', projectId] });
-          await qc.refetchQueries({ queryKey: ['transactions', 'sales-orders'] });
-        },
-        () => {
-          const rows =
-            (qc.getQueryData([
-              ...expansionKeys.stockBalancesLite(projectId),
-              selectedLocationId ?? 'all',
-            ]) as StockBalanceLiteRow[] | undefined) ?? [];
-          const balanceById = new Map(rows.map((r) => [r.resourceId, Number(r.balance) || 0]));
-          return input.lines.every((l) => {
-            const onHand = balanceById.get(l.resourceId);
-            if (onHand == null) return false;
-            const expected = expectedOnHand.get(l.resourceId);
-            if (expected != null) {
-              return onHand <= expected + 0.001;
-            }
-            const prev = prevBalances.get(l.resourceId) ?? 0;
-            return onHand <= prev - l.quantity + 0.001;
-          });
-        },
+      patchStockCachesAfterIssue(
+        qc,
+        projectId,
+        selectedLocationId,
+        result.lines.map((l) => ({
+          resourceId: l.resourceId,
+          quantityOnHand: Number(l.quantityOnHand),
+          quantityIssued: Number(l.quantityIssued),
+        })),
       );
       const names = result.lines
         .map((l) => `${l.resourceName} ${l.quantityIssued} ${l.unit}`)
@@ -827,12 +781,14 @@ export default function InventoryStockScreen() {
       {posCheckoutEnabled ? (
         <CheckoutCart
           open={issueOpen}
+          projectId={projectId}
+          locationId={selectedLocationId}
           submitting={
             issueStock.isPending ||
             buffering ||
             createScheduledSale.isPending
           }
-          rows={checkoutStockRows}
+          rows={stockListRows}
           itemLabel={itemLabel}
           initialResourceId={issueInitialResourceId}
           onClose={() => {

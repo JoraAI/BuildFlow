@@ -10,6 +10,7 @@ import {
   useInfiniteQuery,
   type InfiniteData,
 } from '@tanstack/react-query';
+import { INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import { apiFetch, apiFetchList } from '@/lib/api-client';
 import { inventoryLiveQueryOptions, INVENTORY_STOCK_POLL_MS } from '@/lib/inventory-live';
 
@@ -71,6 +72,7 @@ export interface DeliveryChallan {
   deliveredAt?: string | null;
   notes?: string | null;
   createdAt: string;
+  lineCount?: number;
   lines: Array<{
     id: string;
     resourceId: string;
@@ -94,6 +96,7 @@ export interface SalesReturn {
   gstAmount: string;
   total: string;
   createdAt: string;
+  lineCount?: number;
   lines: Array<{
     id: string;
     resourceId: string;
@@ -117,6 +120,7 @@ export interface PurchaseReturn {
   reason?: string | null;
   total: string;
   createdAt: string;
+  lineCount?: number;
   lines: Array<{
     id: string;
     resourceId: string;
@@ -167,7 +171,7 @@ export function invalidateTransactions(qc: ReturnType<typeof useQueryClient>) {
 
 /* ── Sales orders ─────────────────────────────────────────────────── */
 
-export const SALES_ORDERS_PAGE_SIZE = 50;
+export const SALES_ORDERS_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
 
 type SalesOrdersListResult = {
   data: SalesOrder[];
@@ -307,6 +311,58 @@ export function useInvoiceFromSalesOrder() {
 
 /* ── Delivery challans ────────────────────────────────────────────── */
 
+type TxListMeta = { page: number; limit: number; total: number; totalPages: number };
+
+function normalizeLineRows<T extends { lines?: unknown[]; _count?: { lines: number }; lineCount?: number }>(
+  row: T,
+): T & { lines: NonNullable<T['lines']>; lineCount: number } {
+  const lineCount = row._count?.lines ?? row.lineCount ?? row.lines?.length ?? 0;
+  const { _count, ...rest } = row as T & { _count?: { lines: number } };
+  return {
+    ...rest,
+    lines: (rest.lines ?? []) as NonNullable<T['lines']>,
+    lineCount,
+  } as T & { lines: NonNullable<T['lines']>; lineCount: number };
+}
+
+function buildTxListQuery(page: number, opts?: { search?: string; status?: string }) {
+  const qs = new URLSearchParams({
+    page: String(page),
+    limit: String(SALES_ORDERS_PAGE_SIZE),
+  });
+  const search = opts?.search?.trim();
+  if (search) qs.set('search', search);
+  const status = opts?.status;
+  if (status && status !== 'ALL') qs.set('status', status);
+  return qs.toString();
+}
+
+export function useDeliveryChallansInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery<
+    { data: DeliveryChallan[]; meta: TxListMeta },
+    Error,
+    InfiniteData<{ data: DeliveryChallan[]; meta: TxListMeta }>,
+    readonly [string, string, string, string, string],
+    number
+  >({
+    queryKey: [...transactionKeys.deliveryChallans, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<DeliveryChallan & { _count?: { lines: number } }>(
+        `/inventory/transactions/delivery-challans?${buildTxListQuery(page, { search, status })}`,
+        { signal },
+      );
+      return { data: data.map(normalizeLineRows), meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined),
+    enabled: opts?.enabled !== false,
+    ...inventoryLiveQueryOptions(INVENTORY_STOCK_POLL_MS),
+  });
+}
+
 export function useDeliveryChallans() {
   return useQuery({
     queryKey: transactionKeys.deliveryChallans,
@@ -363,6 +419,26 @@ export function useChallanReturn() {
 }
 
 /* ── Returns ──────────────────────────────────────────────────────── */
+
+export function useSalesReturnsInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery({
+    queryKey: [...transactionKeys.salesReturns, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<SalesReturn & { _count?: { lines: number } }>(
+        `/inventory/transactions/returns/sales?${buildTxListQuery(page, { search, status })}`,
+        { signal },
+      );
+      return { data: data.map(normalizeLineRows), meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last: { meta: TxListMeta }) =>
+      last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    enabled: opts?.enabled !== false,
+  });
+}
 
 export function useSalesReturns() {
   return useQuery({
@@ -449,6 +525,26 @@ export function useCreateSalesReturn() {
   });
 }
 
+export function usePurchaseReturnsInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery({
+    queryKey: [...transactionKeys.purchaseReturns, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<PurchaseReturn & { _count?: { lines: number } }>(
+        `/inventory/transactions/returns/purchase?${buildTxListQuery(page, { search, status })}`,
+        { signal },
+      );
+      return { data: data.map(normalizeLineRows), meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last: { meta: TxListMeta }) =>
+      last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    enabled: opts?.enabled !== false,
+  });
+}
+
 export function usePurchaseReturns() {
   return useQuery({
     queryKey: transactionKeys.purchaseReturns,
@@ -475,10 +571,50 @@ export function useCreatePurchaseReturn() {
 
 /* ── Notes ────────────────────────────────────────────────────────── */
 
+export function useCreditNotesInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery({
+    queryKey: [...transactionKeys.creditNotes, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<CreditNote>(
+        `/inventory/transactions/notes/credit?${buildTxListQuery(page, { search, status })}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last: { meta: TxListMeta }) =>
+      last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    enabled: opts?.enabled !== false,
+  });
+}
+
 export function useCreditNotes() {
   return useQuery({
     queryKey: transactionKeys.creditNotes,
     queryFn: () => apiFetch<CreditNote[]>('/inventory/transactions/notes/credit'),
+  });
+}
+
+export function useDebitNotesInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery({
+    queryKey: [...transactionKeys.debitNotes, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<DebitNote>(
+        `/inventory/transactions/notes/debit?${buildTxListQuery(page, { search, status })}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last: { meta: TxListMeta }) =>
+      last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined,
+    enabled: opts?.enabled !== false,
   });
 }
 

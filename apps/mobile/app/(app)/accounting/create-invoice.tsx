@@ -30,6 +30,7 @@ import { useProjects, type ProjectListItem } from '@/services/project.queries';
 import { useBoq, type BoqItem } from '@/services/boq.queries';
 import { useCompany } from '@/services/settings.queries';
 import { formatINR } from '@/utils/format';
+import { todayDateOnly } from '@/utils/date-field';
 
 interface DraftLineItem {
   id: string;
@@ -106,7 +107,7 @@ export default function CreateInvoiceScreen() {
   // INVENTORY_UX_POLISH (D6): optional buyer contact (construction parity).
   const [clientPhone, setClientPhone] = useState('');
   const [clientAddress, setClientAddress] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(todayDateOnly());
   const [dueDate, setDueDate] = useState(
     new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
   );

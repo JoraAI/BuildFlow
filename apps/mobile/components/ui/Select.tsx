@@ -70,6 +70,11 @@ interface SelectProps {
   onSearchChange?: (query: string) => void;
   /** Show a spinner in the list while options load. */
   loading?: boolean;
+  /** Called when the user scrolls near the list end (infinite scroll). */
+  onEndReached?: () => void;
+  /** More pages available — shows a footer loader while `loadingMore`. */
+  hasMore?: boolean;
+  loadingMore?: boolean;
 }
 
 const TONE_BG: Record<NonNullable<SelectOption['tone']>, string> = {
@@ -97,6 +102,9 @@ export function Select({
   onOpenChange,
   onSearchChange,
   loading = false,
+  onEndReached,
+  hasMore = false,
+  loadingMore = false,
 }: SelectProps) {
   const { isTablet } = useViewport();
   const [open, setOpen] = useState(false);
@@ -232,6 +240,14 @@ export function Select({
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
                 contentContainerClassName="p-2"
+                scrollEventThrottle={200}
+                onScroll={(e) => {
+                  if (!onEndReached || loading || loadingMore || !hasMore) return;
+                  const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+                  if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 48) {
+                    onEndReached();
+                  }
+                }}
               >
                 {loading ? (
                   <View className="py-8 items-center">
@@ -278,6 +294,11 @@ export function Select({
                         ))}
                       </View>
                     ))}
+                    {loadingMore ? (
+                      <View className="py-3 items-center">
+                        <ActivityIndicator />
+                      </View>
+                    ) : null}
                   </>
                 )}
               </ScrollView>

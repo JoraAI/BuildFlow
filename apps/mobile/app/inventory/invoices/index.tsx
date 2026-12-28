@@ -24,6 +24,7 @@ import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
+import { todayDateOnly } from '@/utils/date-field';
 import {
   LineEditor,
   emptyDraftLine,
@@ -61,9 +62,6 @@ export default function InventoryInvoicesScreen() {
             {translate('inventory.page.invoices', 'Sales invoices')}
           </Text>
           <Text className="text-sm text-muted mt-0.5">Client invoices (AR) · {user?.companyName}</Text>
-          <Text className="text-xs text-muted mt-1">
-            Checkout opens its invoice directly so you can mark it as sent and record payment.
-          </Text>
         </View>
         <RowActionsMenu
           title="Invoice actions"
@@ -193,8 +191,8 @@ function NewInvoiceModal({
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [clientAddress, setClientAddress] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(todayDateOnly());
+  const [dueDate, setDueDate] = useState(todayDateOnly());
   const [discountPct, setDiscountPct] = useState('');
   const [taxMode, setTaxMode] = useState<'GST' | 'NON_GST'>('GST');
   const [headerGstRate, setHeaderGstRate] = useState('18');
@@ -215,8 +213,8 @@ function NewInvoiceModal({
       setClientName('');
       setClientPhone('');
       setClientAddress('');
-      setInvoiceDate(new Date().toISOString().slice(0, 10));
-      setDueDate(new Date().toISOString().slice(0, 10));
+      setInvoiceDate(todayDateOnly());
+      setDueDate(todayDateOnly());
       setDiscountPct('');
       setTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
       setHeaderGstRate('18');

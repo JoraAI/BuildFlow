@@ -1,13 +1,12 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Select, type SelectOption } from '@/components/ui';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
+import { INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import {
-  useMaterials,
+  useMaterialsInfinite,
   useResource,
   type Resource,
 } from '@/services/estimate.queries';
-
-const PICKER_PAGE_SIZE = 50;
 
 export type ResourcePickerSelectProps = {
   value?: string;
@@ -41,12 +40,21 @@ export function ResourcePickerSelect({
   const debouncedSearch = useDebouncedValue(search, 300);
   const { data: selectedResource } = useResource(value);
 
-  const { data: listResult, isLoading, isFetching } = useMaterials({
+  const materialsQ = useMaterialsInfinite({
     search: debouncedSearch,
-    limit: PICKER_PAGE_SIZE,
+    limit: INVENTORY_LIST_PAGE_SIZE,
     enabled: open,
     type: 'MATERIAL',
   });
+  const listResult = useMemo(() => {
+    const pages = materialsQ.data?.pages ?? [];
+    if (pages.length === 0) return undefined;
+    const data = pages.flatMap((p) => p.data);
+    const meta = pages[pages.length - 1]!.meta;
+    return { data, meta };
+  }, [materialsQ.data?.pages]);
+  const isLoading = materialsQ.isLoading;
+  const isFetching = materialsQ.isFetching;
 
   const buildOption = useCallback(
     (r: Resource): SelectOption => {
@@ -94,6 +102,13 @@ export function ResourcePickerSelect({
       loading={open && (isLoading || isFetching)}
       onOpenChange={setOpen}
       onSearchChange={onSearchChange}
+      hasMore={materialsQ.hasNextPage}
+      loadingMore={materialsQ.isFetchingNextPage}
+      onEndReached={() => {
+        if (materialsQ.hasNextPage && !materialsQ.isFetchingNextPage) {
+          void materialsQ.fetchNextPage();
+        }
+      }}
       onChange={(id) => {
         if (!id) {
           onChange(undefined);

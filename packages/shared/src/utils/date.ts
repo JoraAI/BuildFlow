@@ -28,6 +28,16 @@ export function parseDateOnlyToDate(dateOnly: string): Date {
   return new Date(Date.UTC(y!, m! - 1, d!));
 }
 
+/** Calendar date in the app timezone for a wall-clock instant (default: now). */
+export function businessDateOnlyFromInstant(instant: Date = new Date(), timeZone = APP_TIMEZONE): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone }).format(instant);
+}
+
+/** Store @db.Date fields using the business calendar day, not UTC midnight truncation. */
+export function businessDateFromInstant(instant?: Date, timeZone = APP_TIMEZONE): Date {
+  return parseDateOnlyToDate(businessDateOnlyFromInstant(instant ?? new Date(), timeZone));
+}
+
 /** Format a Date (UTC date fields) as YYYY-MM-DD. */
 export function dateOnlyFromDate(d: Date): string {
   return d.toISOString().slice(0, 10);

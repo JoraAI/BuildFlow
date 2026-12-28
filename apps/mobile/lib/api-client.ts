@@ -122,6 +122,35 @@ function throwApiError(
   throw err;
 }
 
+const DEFAULT_FETCH_TIMEOUT_MS = 45_000;
+
+/** Abort hung API calls so mutations do not spin for minutes (local Neon/Redis stalls). */
+async function fetchWithTimeout(url: string, init: RequestInit = {}, ms = DEFAULT_FETCH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  const external = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort);
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(
+        'TIMEOUT',
+        'The server did not respond in time. Check that the backend is running, then try again.',
+        0,
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    external?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const accessToken = await SecureStore.getItemAsync(SECURE_STORE_KEYS.ACCESS_TOKEN);
   const headers: Record<string, string> = {
@@ -133,12 +162,13 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   let res: Response;
   try {
     // FIX (MOB-H6): On web, include credentials so httpOnly cookies are sent.
-    res = await fetch(`${API_BASE_URL}${path}`, {
+    res = await fetchWithTimeout(`${API_BASE_URL}${path}`, {
       ...init,
       headers,
       ...webCredentials(),
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
     throw new ApiError(
       'NETWORK_ERROR',
       'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?',
@@ -158,7 +188,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
         processQueue(newToken);
         if (newToken) {
           headers.Authorization = `Bearer ${newToken}`;
-          const retryRes = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+          const retryRes = await fetchWithTimeout(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
           const retryBody: ApiResponse<T> = await retryRes.json();
           if (!retryRes.ok || !retryBody.success) {
             throwApiError(retryRes.status, retryBody.error);
@@ -183,7 +213,19 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       }
     } else {
       return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          isRefreshing = false;
+          processQueue(null);
+          reject(
+            new ApiError(
+              'TIMEOUT',
+              'Session refresh timed out. Reload the page or sign in again, then retry payment.',
+              0,
+            ),
+          );
+        }, DEFAULT_FETCH_TIMEOUT_MS);
         failedQueue.push((token) => {
+          clearTimeout(timer);
           if (!token) return reject(new ApiError('SESSION_EXPIRED', 'Session expired', 401));
           apiFetch<T>(path, { ...init, headers: { ...headers, Authorization: `Bearer ${token}` } })
             .then(resolve)
@@ -229,8 +271,9 @@ export async function apiFetchList<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
-  } catch {
+    res = await fetchWithTimeout(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
     throw new ApiError('NETWORK_ERROR', 'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?', 0);
   }
 
@@ -263,8 +306,9 @@ export async function apiFetchList<T>(
     if (refreshedToken) {
       headers.Authorization = `Bearer ${refreshedToken}`;
       try {
-        res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
-      } catch {
+        res = await fetchWithTimeout(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
         throw new ApiError('NETWORK_ERROR', 'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?', 0);
       }
     } else {
@@ -298,8 +342,9 @@ async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise
 
   let res: Response;
   try {
-    res = await fetch(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
-  } catch {
+    res = await fetchWithTimeout(`${API_BASE_URL}${path}`, { ...init, headers, ...webCredentials() });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
     throw new ApiError(
       'NETWORK_ERROR',
       'Unable to reach the API at localhost:4000. Is `pnpm run dev` still running (backend + web)?',
@@ -471,7 +516,7 @@ export async function refreshAccessToken(): Promise<string | null> {
   const refreshToken =
     storedRefresh && storedRefresh !== 'undefined' ? storedRefresh : null;
 
-  const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+  const res = await fetchWithTimeout(`${API_BASE_URL}/auth/refresh`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(refreshToken ? { refreshToken } : {}),

@@ -72,7 +72,7 @@ export default function ManufacturerProductionScreen() {
   const [batchCode, setBatchCode] = useState(`B-${Date.now().toString().slice(-6)}`);
 
   const resourcesQ = useResources({
-    enabled: enabled && (editingRecipeId !== null || tab === 'production'),
+    enabled: enabled && (tab === 'recipes' || tab === 'production'),
   });
 
   // useResources() returns { data: Resource[] } (list envelope), not a bare array.
@@ -302,6 +302,14 @@ export default function ManufacturerProductionScreen() {
               }}
               options={resourceOptions}
               title="Finished goods"
+              loading={resourcesQ.isLoading}
+              placeholder={
+                resourcesQ.isLoading
+                  ? 'Loading items…'
+                  : resourceOptions.length === 0
+                    ? 'Add items in Materials first'
+                    : 'Pick finished goods…'
+              }
             />
             <View className="h-2" />
             <Input label="Output qty" value={outputQty} onChangeText={setOutputQty} keyboardType="decimal-pad" />
@@ -312,7 +320,16 @@ export default function ManufacturerProductionScreen() {
               onChange={(v) => setInputId(v ?? '')}
               options={ingredientOptions}
               clearable
-              placeholder="Pick next ingredient…"
+              loading={resourcesQ.isLoading}
+              placeholder={
+                resourcesQ.isLoading
+                  ? 'Loading items…'
+                  : ingredientOptions.length === 0
+                    ? outputId
+                      ? 'No more ingredients to add'
+                      : 'Pick finished goods first'
+                    : 'Pick next ingredient…'
+              }
               title="Ingredient"
             />
             <View className="h-2" />

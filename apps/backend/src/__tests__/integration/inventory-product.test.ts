@@ -296,7 +296,7 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     expect(payBillRes.status).toBe(200);
     expect(payBillRes.body.data.status).toBe('PAID');
     const billTotal = Number(payBillRes.body.data.total);
-    const cashDate = new Date().toISOString().slice(0, 10);
+    const cashDate = istToday();
     const cashRes = await authGet(imToken, `/api/inventory/cash-book?date=${cashDate}`);
     expect(cashRes.status).toBe(200);
     const vendorPay = (
@@ -721,6 +721,18 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     expect(deliver.status).toBe(200);
     expect(deliver.body.data.status).toBe('DELIVERED');
 
+    const dcList = await authGet(
+      invToken,
+      '/api/inventory/transactions/delivery-challans?page=1&limit=20',
+    );
+    expect(dcList.status).toBe(200);
+    expect(dcList.body.meta?.limit).toBe(20);
+    expect(Array.isArray(dcList.body.data)).toBe(true);
+    const listed = dcList.body.data as Array<{ id: string; lines?: unknown[]; _count?: { lines: number } }>;
+    const hit = listed.find((r) => r.id === dcId);
+    expect(hit).toBeTruthy();
+    expect(hit!.lines ?? []).toEqual([]);
+
     // Stock OUT on dispatch: 50 → 40.
     const summary = await authGet(invToken, `/api/projects/${defaultProjectId}/procurement/stock/summary`);
     const row = (summary.body.data as Array<{ resourceId: string; balance: number }>).find(
@@ -987,7 +999,7 @@ describe('INVENTORY_PRODUCT (integration)', () => {
       billDate: '2026-08-12',
       subtotal: 1000,
       gstAmount: 180,
-      category: 'MATERIAL',
+      category: 'OTHER',
     });
     expect(billRes.status).toBe(201);
     const billId = billRes.body.data.id as string;
@@ -2064,7 +2076,7 @@ describe('INVENTORY_PRODUCT (integration)', () => {
       billDate: today,
       subtotal: 5000,
       gstAmount: 0,
-      category: 'MATERIAL',
+      category: 'OTHER',
     });
     expect(billRes.status).toBe(201);
 
@@ -3185,7 +3197,27 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     });
 
     it('non-OWNER roles cannot preview/apply (403)', async () => {
-      const managerToken = await loginAs('manager@hydmaterials.com');
+      let manager = await prisma.user.findFirst({
+        where: { companyId, role: 'INVENTORY_MANAGER', isActive: true },
+      });
+      if (!manager) {
+        const inviteRes = await authPost(invToken, '/api/settings/users/invite', {
+          phone: `94${suffix.slice(-8)}`,
+          name: 'Catalog Manager',
+          role: 'INVENTORY_MANAGER',
+        });
+        expect(inviteRes.status).toBe(201);
+        const acceptRes = await request(app).post('/api/auth/accept-invite').send({
+          token: inviteRes.body.data.token as string,
+          name: 'Catalog Manager',
+          otp: '111111',
+        });
+        expect(acceptRes.status).toBe(201);
+        manager = await prisma.user.findFirstOrThrow({
+          where: { id: acceptRes.body.data.user.id as string },
+        });
+      }
+      const managerToken = await loginAs(manager.email);
       expect(
         (await authGet(managerToken, '/api/inventory/catalog/preview?template=RETAILER')).status,
       ).toBe(403);

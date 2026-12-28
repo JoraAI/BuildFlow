@@ -31,6 +31,7 @@ import {
   usesEventLightingCopy,
 } from '@buildflow/shared';
 import { useCompany } from '@/services/settings.queries';
+import { todayDateOnly } from '@/utils/date-field';
 
 function Sheet({
   title,
@@ -261,28 +262,54 @@ export function emptyDraftLine(): DraftLine {
   return { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' };
 }
 
-/** Inline add control — sits directly under the line table or card list (not floating). */
+function initialDraftLines(): DraftLine[] {
+  return [emptyDraftLine()];
+}
+
+/** Changing fulfillment warehouse invalidates line picks and on-hand hints for the prior store. */
+function applyFulfillmentWarehouseChange(
+  nextId: string,
+  prevId: string,
+  setLocationId: (id: string) => void,
+  setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>,
+  clearError?: () => void,
+) {
+  if (prevId && prevId !== nextId) {
+    setLines(initialDraftLines());
+    clearError?.();
+  }
+  setLocationId(nextId);
+}
+
+/** Inline add control — bottom-right, directly under the line table or card list. */
 export function LineAddRowButton({
   onPress,
   label = 'Add line',
   accessibilityLabel,
+  disabled,
+  className,
 }: {
   onPress: () => void;
   label?: string;
   accessibilityLabel?: string;
+  disabled?: boolean;
+  className?: string;
 }) {
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      className="mt-2 flex-row items-center justify-center gap-2 self-stretch rounded-xl border border-dashed border-border bg-surface py-2.5 active:opacity-90"
-    >
-      <View className="h-7 w-7 items-center justify-center rounded-full bg-accent">
-        <Ionicons name="add" size={18} color="#fff" />
-      </View>
-      <Text className="text-sm font-semibold text-accent">{label}</Text>
-    </Pressable>
+    <View className={`mt-2 flex-row justify-end ${className ?? ''}`}>
+      <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? label}
+        className={`flex-row items-center gap-2 rounded-xl border border-dashed border-border bg-surface px-3 py-2 active:opacity-90 ${disabled ? 'opacity-50' : ''}`}
+      >
+        <View className="h-7 w-7 items-center justify-center rounded-full bg-accent">
+          <Ionicons name="add" size={18} color="#fff" />
+        </View>
+        <Text className="text-sm font-semibold text-accent">{label}</Text>
+      </Pressable>
+    </View>
   );
 }
 
@@ -303,7 +330,7 @@ export function LineEditor({
   rateLabel = 'Selling ₹',
   pickCache: externalPickCache,
   onResourcePicked: externalRemember,
-  addLinePlacement = 'header',
+  addLinePlacement = 'footer',
 }: {
   lines: DraftLine[];
   setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>;
@@ -653,6 +680,16 @@ export function LineEditor({
               </View>
             );
           })}
+          {addLinePlacement === 'footer' ? (
+            <View className="px-3 py-2 border-t border-border">
+              <LineAddRowButton
+                className="mt-0"
+                onPress={addLine}
+                label="Add line"
+                accessibilityLabel="Add item line"
+              />
+            </View>
+          ) : null}
         </View>
       ) : (
         <View className="gap-2">
@@ -765,11 +802,11 @@ export function LineEditor({
               </View>
             );
           })}
+          {addLinePlacement === 'footer' ? (
+            <LineAddRowButton onPress={addLine} label="Add line" accessibilityLabel="Add item line" />
+          ) : null}
         </View>
       )}
-      {addLinePlacement === 'footer' ? (
-        <LineAddRowButton onPress={addLine} label="Add line" accessibilityLabel="Add item line" />
-      ) : null}
     </View>
   );
 }
@@ -804,7 +841,7 @@ export function NewSalesOrderModal({
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): effective-rate prefill.
   const { data: effectiveRates } = useEffectiveRates(customerId || undefined);
   const [customerName, setCustomerName] = useState('');
-  const [orderDate, setOrderDate] = useState(new Date().toISOString().slice(0, 10));
+  const [orderDate, setOrderDate] = useState(todayDateOnly());
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -814,9 +851,9 @@ export function NewSalesOrderModal({
     if (!open) return;
     setCustomerId('');
     setCustomerName('');
-    setOrderDate(new Date().toISOString().slice(0, 10));
+    setOrderDate(todayDateOnly());
     setNotes('');
-    setLines([{ key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' }]);
+    setLines(initialDraftLines());
     setError('');
     setLocationId('');
   }, [open]);
@@ -889,8 +926,12 @@ export function NewSalesOrderModal({
             title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
             value: w.id,
           }))}
-          onChange={(v) => v && setLocationId(v)}
+          onChange={(v) => {
+            if (!v) return;
+            applyFulfillmentWarehouseChange(v, locationId, setLocationId, setLines, () => setError(''));
+          }}
           placeholder="Select Warehouse / Store"
+          helper="Changing warehouse clears line items so stock checks match the selected store."
         />
         <Select
           label="Customer / distributor"
@@ -926,6 +967,7 @@ export function NewSalesOrderModal({
         <Input label="Notes (optional)" value={notes} onChangeText={setNotes} />
       </FormRow>
       <LineEditor
+        key={locationId || 'warehouse'}
         lines={lines}
         setLines={setLines}
         rateOverrides={effectiveRates}
@@ -1183,7 +1225,7 @@ export function NewQuoteModal({
   const [customerId, setCustomerId] = useState('');
   const [locationId, setLocationId] = useState('');
   const [customerName, setCustomerName] = useState('');
-  const [quoteDate, setQuoteDate] = useState(new Date().toISOString().slice(0, 10));
+  const [quoteDate, setQuoteDate] = useState(todayDateOnly());
   const [validUntil, setValidUntil] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -1196,10 +1238,10 @@ export function NewQuoteModal({
     if (!open) return;
     setCustomerId('');
     setCustomerName('');
-    setQuoteDate(new Date().toISOString().slice(0, 10));
+    setQuoteDate(todayDateOnly());
     setValidUntil('');
     setNotes('');
-    setLines([{ key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' }]);
+    setLines(initialDraftLines());
     setError('');
     setLocationId('');
   }, [open]);
@@ -1279,8 +1321,12 @@ export function NewQuoteModal({
           title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
           value: w.id,
         }))}
-        onChange={(v) => v && setLocationId(v)}
+        onChange={(v) => {
+          if (!v) return;
+          applyFulfillmentWarehouseChange(v, locationId, setLocationId, setLines, () => setError(''));
+        }}
         placeholder="Select Warehouse"
+        helper="Changing warehouse clears line items so stock checks match the selected store."
       />
       <Select
         label="Customer / Client"
@@ -1333,6 +1379,7 @@ export function NewQuoteModal({
         multiline
       />
       <LineEditor
+        key={locationId || 'warehouse'}
         lines={lines}
         setLines={setLines}
         rateOverrides={effectiveRates}
@@ -1765,7 +1812,7 @@ export function SalesReturnModal({
     Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
   const [invoiceId, setInvoiceId] = useState('');
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState(todayDateOnly());
   const [reason, setReason] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -1781,7 +1828,7 @@ export function SalesReturnModal({
   useEffect(() => {
     if (open) {
       setInvoiceId('');
-      setReturnDate(new Date().toISOString().slice(0, 10));
+      setReturnDate(todayDateOnly());
       setReason('');
       setLines([emptyDraftLine()]);
       setError('');
@@ -2145,7 +2192,7 @@ export function PurchaseReturnModal({
     Array.isArray(resourceData) ? resourceData : (resourceData?.data ?? []);
 
   const [billId, setBillId] = useState('');
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState(todayDateOnly());
   const [reason, setReason] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -2159,7 +2206,7 @@ export function PurchaseReturnModal({
   useEffect(() => {
     if (open) {
       setBillId('');
-      setReturnDate(new Date().toISOString().slice(0, 10));
+      setReturnDate(todayDateOnly());
       setReason('');
       setLines([emptyDraftLine()]);
       setError('');

@@ -30,6 +30,7 @@ import {
   assertCanViewProject,
   getAccessibleProjectIds,
 } from '../middleware/project-access.middleware';
+import { businessDateFromInstant, parseDateOnlyToDate, todayDateOnly } from '@buildflow/shared';
 
 const QTY_EPS = 0.001;
 
@@ -458,6 +459,7 @@ function serialize(inv: {
   clientState?: string | null;
   clientAddress?: string | null;
   clientPhone?: string | null;
+  customerId?: string | null;
   project: { id: string; name: string; clientName?: string };
   lineItems: Array<{
     id: string;
@@ -485,6 +487,7 @@ function serialize(inv: {
     // INVENTORY_UX_POLISH (D6): optional buyer contact details in responses.
     clientAddress: inv.clientAddress ?? null,
     clientPhone: inv.clientPhone ?? null,
+    customerId: inv.customerId ?? null,
     invoiceDate: inv.invoiceDate,
     dueDate: inv.dueDate,
     status: inv.status,
@@ -1371,7 +1374,7 @@ export async function createDraftInvoiceFromStockIssue(opts: {
     opts.companyId,
     invoiceCounterType(taxMode),
   );
-  const today = new Date();
+  const today = parseDateOnlyToDate(todayDateOnly());
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.5): optional party-master link on the
   // issue path - the draft invoice records customerId and copies party contact.
   let customerId = opts.customerId ?? null;
@@ -1528,7 +1531,7 @@ export async function linkSalesOrderForStockIssueInvoice(inv: {
           customerId: inv.customerId ?? null,
           customerName: inv.clientName || 'Walk-in customer',
           status: 'INVOICED',
-          orderDate: inv.invoiceDate ?? new Date(),
+          orderDate: inv.invoiceDate ?? businessDateFromInstant(),
           notes: ['AUTO_STOCK_ISSUE', 'Counter sale - stock already issued', inv.notes]
             .filter(Boolean)
             .join(' · '),
@@ -1649,11 +1652,12 @@ export async function recordPayment(
       );
     }
 
+    const paymentEntryDate = businessDateFromInstant(input.paymentDate);
     await tx.journalEntry.create({
       data: {
         companyId,
         projectId: inv.projectId,
-        entryDate: input.paymentDate ?? new Date(),
+        entryDate: paymentEntryDate,
         description: `Payment received for invoice ${inv.invoiceNumber}`,
         reference: input.reference ?? inv.invoiceNumber,
         debitAccount: 'Bank/Cash',
@@ -1667,7 +1671,7 @@ export async function recordPayment(
     const cashBook = await postAutoInventoryCashBook(tx, {
       companyId,
       recordedBy: userId,
-      entryDate: input.paymentDate ?? new Date(),
+      entryDate: paymentEntryDate,
       direction: 'IN',
       entryType: 'SALE_COLLECTION',
       method: input.method ?? 'BANK',

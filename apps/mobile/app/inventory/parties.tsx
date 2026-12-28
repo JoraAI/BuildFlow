@@ -17,8 +17,14 @@ import {
   type OverflowMenuItem,
 } from '@/components/ui';
 import {
-  useCustomers, useCreateCustomer, useUpdateCustomer, useDeleteCustomer,
-  useVendors, useCreateVendor, useUpdateVendor, useDeleteVendor,
+  useCustomersInfinite,
+  useCreateCustomer,
+  useUpdateCustomer,
+  useDeleteCustomer,
+  useVendorsInfinite,
+  useCreateVendor,
+  useUpdateVendor,
+  useDeleteVendor,
   useCustomerLedger, useVendorLedger,
   type PartyRow, type PartyInput, type PartyLedger, type LedgerEntry,
 } from '@/services/party.queries';
@@ -75,12 +81,12 @@ export default function InventoryPartiesScreen() {
   const revokeBuyer = useRevokeBuyer();
   const regenerateInvite = useRegenerateBuyerInvite();
 
-  const customers = useCustomers({
+  const customers = useCustomersInfinite({
     search: filters.apiSearchQuery,
     status: filters.status,
     enabled: kind === 'customer' && !filters.isSearchReloading,
   });
-  const vendors = useVendors({
+  const vendors = useVendorsInfinite({
     search: filters.apiSearchQuery,
     status: filters.status,
     enabled: kind === 'vendor' && !filters.isSearchReloading,
@@ -92,11 +98,13 @@ export default function InventoryPartiesScreen() {
   const updateVendor = useUpdateVendor(modal?.editing?.id ?? '');
   const deleteVendor = useDeleteVendor();
 
-  const allRows: PartyRow[] = kind === 'customer' ? (customers.data ?? []) : (vendors.data ?? []);
-  const loading =
-    kind === 'customer'
-      ? customers.isLoading || filters.isSearchReloading
-      : vendors.isLoading || filters.isSearchReloading;
+  const activeInfinite = kind === 'customer' ? customers : vendors;
+  const allRows: PartyRow[] = useMemo(
+    () => activeInfinite.data?.pages.flatMap((p) => p.data) ?? [],
+    [activeInfinite.data?.pages],
+  );
+  const partyTotal = activeInfinite.data?.pages[0]?.meta.total ?? allRows.length;
+  const loading = activeInfinite.isLoading || filters.isSearchReloading;
 
   const rows = useMemo(() => (filters.isSearchReloading ? [] : allRows), [allRows, filters.isSearchReloading]);
 
@@ -178,10 +186,10 @@ export default function InventoryPartiesScreen() {
     });
   };
 
-  const partyActions = (item: PartyRow) => {
+  const partyActionItems = (item: PartyRow): OverflowMenuItem[] => {
     const pending = isManufacturer && kind === 'customer' ? pendingByCustomer.get(item.id) : undefined;
     const buyer = isManufacturer && kind === 'customer' ? buyerByCustomer.get(item.id) : undefined;
-    const items: OverflowMenuItem[] = [
+    return [
       {
         key: 'ledger',
         label: 'Ledger',
@@ -226,8 +234,19 @@ export default function InventoryPartiesScreen() {
         onPress: () => void onDelete(item),
       },
     ];
-    return <RowActionsMenu items={items} title={item.name} accessibilityLabel={`Actions for ${item.name}`} />;
   };
+
+  const partyActions = (
+    item: PartyRow,
+    trigger: 'button' | 'outline' = 'button',
+  ) => (
+    <RowActionsMenu
+      trigger={trigger}
+      items={partyActionItems(item)}
+      title={item.name}
+      accessibilityLabel={`Actions for ${item.name}`}
+    />
+  );
 
   const onSave = async (input: PartyInput) => {
     await run(async () => {
@@ -296,7 +315,7 @@ export default function InventoryPartiesScreen() {
         statusTabs={PARTY_STATUS_TABS}
         status={filters.status as PartyStatus}
         onStatusChange={filters.setStatus}
-        resultCount={{ shown: rows.length, total: rows.length }}
+        resultCount={{ shown: rows.length, total: partyTotal }}
         searchHint={inventorySearchHint(
           filters.query,
           filters.isSearchBelowMin,
@@ -317,6 +336,12 @@ export default function InventoryPartiesScreen() {
         chrome={pageChrome}
         data={loading ? [] : rows}
         keyExtractor={(p) => p.id}
+        onEndReached={() => {
+          if (activeInfinite.hasNextPage && !activeInfinite.isFetchingNextPage) {
+            void activeInfinite.fetchNextPage();
+          }
+        }}
+        onEndReachedThreshold={0.4}
         onScrollToIndexFailed={() => undefined}
           renderItem={({ item }) => {
             // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop row.
@@ -348,11 +373,13 @@ export default function InventoryPartiesScreen() {
                   <Text className="flex-[1.4] text-sm text-muted pr-2" numberOfLines={1}>
                     {[item.phone, item.email].filter(Boolean).join(' · ') || '-'}
                   </Text>
-                  <Text className="flex-1 text-sm text-muted" numberOfLines={1}>{item.gstin ?? '-'}</Text>
-                  <View className="w-20 items-end mr-1">
+                  <Text className="flex-1 min-w-0 text-sm text-muted pr-2" numberOfLines={1}>
+                    {item.gstin ?? '-'}
+                  </Text>
+                  <View className="w-[92px] shrink-0 items-end pr-2">
                     <Badge color={item.isActive ? 'success' : 'neutral'} label={item.isActive ? 'Active' : 'Inactive'} />
                   </View>
-                  <View className="w-11 items-end pl-2">{partyActions(item)}</View>
+                  <View className="w-[108px] shrink-0 items-end">{partyActions(item)}</View>
                 </View>
               );
             }
@@ -380,7 +407,7 @@ export default function InventoryPartiesScreen() {
                 </View>
                 <View className="items-end gap-2 shrink-0">
                   <Badge color={item.isActive ? 'success' : 'neutral'} label={item.isActive ? 'Active' : 'Inactive'} />
-                  {partyActions(item)}
+                  {partyActions(item, 'outline')}
                 </View>
               </View>
             </Card>
@@ -391,9 +418,13 @@ export default function InventoryPartiesScreen() {
               <View className="flex-row items-center px-4 py-2">
                 <Text className="flex-[1.6] text-[11px] font-bold text-muted uppercase">Party</Text>
                 <Text className="flex-[1.4] text-[11px] font-bold text-muted uppercase">Contact</Text>
-                <Text className="flex-1 text-[11px] font-bold text-muted uppercase">GSTIN</Text>
-                <Text className="w-20 text-[11px] font-bold text-muted uppercase text-right mr-1">Status</Text>
-                <Text className="w-11 text-[11px] font-bold text-muted uppercase text-right"> </Text>
+                <Text className="flex-1 min-w-0 text-[11px] font-bold text-muted uppercase pr-2">GSTIN</Text>
+                <Text className="w-[92px] shrink-0 text-[11px] font-bold text-muted uppercase text-right pr-2">
+                  Status
+                </Text>
+                <Text className="w-[108px] shrink-0 text-[11px] font-bold text-muted uppercase text-right">
+                  Actions
+                </Text>
               </View>
             ) : null
           }

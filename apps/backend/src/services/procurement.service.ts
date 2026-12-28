@@ -112,6 +112,60 @@ async function enrichLinesWithBoq<T extends { boqItemId: string | null }>(
   }));
 }
 
+const requisitionListInclude = {
+  lines: {
+    include: {
+      resource: { select: { id: true, name: true, costPrice: true, avgCost: true } },
+    },
+  },
+  purchaseOrders: {
+    select: {
+      id: true,
+      poNumber: true,
+      status: true,
+      vendorName: true,
+      vendorGstin: true,
+      totalAmount: true,
+      lines: {
+        include: { resource: { select: { id: true, name: true, unit: true } } },
+      },
+      goodsReceipts: {
+        select: {
+          id: true,
+          grnNumber: true,
+          receivedDate: true,
+          lines: { select: { resourceId: true, quantity: true, unit: true } },
+        },
+        orderBy: { receivedDate: 'desc' as const },
+      },
+      bills: {
+        select: {
+          id: true,
+          billNumber: true,
+          status: true,
+          total: true,
+          attachmentUrl: true,
+        },
+      },
+    },
+  },
+} as const;
+
+type RequisitionListRow = Prisma.MaterialRequisitionGetPayload<{
+  include: typeof requisitionListInclude;
+}>;
+
+async function enrichRequisitions(requisitions: RequisitionListRow[]) {
+  const allLines = requisitions.flatMap((req) => req.lines);
+  const enrichedLines = await enrichLinesWithBoq(allLines);
+  let offset = 0;
+  return requisitions.map((req) => {
+    const lines = enrichedLines.slice(offset, offset + req.lines.length);
+    offset += req.lines.length;
+    return { ...req, lines };
+  });
+}
+
 export async function listRequisitions(
   companyId: string,
   userId: string,
@@ -121,55 +175,36 @@ export async function listRequisitions(
   await assertProjectAccess(companyId, userId, role as never, projectId);
   const requisitions = await prisma.materialRequisition.findMany({
     where: { projectId, companyId },
-    include: {
-      lines: {
-        include: {
-          resource: { select: { id: true, name: true, costPrice: true, avgCost: true } },
-        },
-      },
-      purchaseOrders: {
-        select: {
-          id: true,
-          poNumber: true,
-          status: true,
-          vendorName: true,
-          vendorGstin: true,
-          totalAmount: true,
-          lines: {
-            include: { resource: { select: { id: true, name: true, unit: true } } },
-          },
-          goodsReceipts: {
-            select: {
-              id: true,
-              grnNumber: true,
-              receivedDate: true,
-              lines: { select: { resourceId: true, quantity: true, unit: true } },
-            },
-            orderBy: { receivedDate: 'desc' },
-          },
-          // PROC-B2: Include linked bills so the mobile PO card can show
-          // "Vendor bill pending" vs "Vendor bill recorded".
-          bills: {
-            select: {
-              id: true,
-              billNumber: true,
-              status: true,
-              total: true,
-              attachmentUrl: true,
-            },
-          },
-        },
-      },
-    },
+    include: requisitionListInclude,
     orderBy: { createdAt: 'desc' },
   });
 
-  return Promise.all(
-    requisitions.map(async (req) => ({
-      ...req,
-      lines: await enrichLinesWithBoq(req.lines),
-    })),
-  );
+  return enrichRequisitions(requisitions);
+}
+
+export async function listRequisitionsPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  projectId: string,
+  opts: { page: number; limit: number },
+) {
+  await assertProjectAccess(companyId, userId, role as never, projectId);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(100, Math.max(1, opts.limit));
+  const where = { projectId, companyId };
+  const [requisitions, total] = await Promise.all([
+    prisma.materialRequisition.findMany({
+      where,
+      include: requisitionListInclude,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.materialRequisition.count({ where }),
+  ]);
+  const rows = await enrichRequisitions(requisitions);
+  return { rows, total, page, limit };
 }
 
 export async function getBoqShortfalls(
@@ -1051,18 +1086,20 @@ export async function issueStockManual(
     const location = await getOrCreateProjectStockLocation(companyId, projectId, tx, {
       locationId: input.locationId,
     });
+    const resourceIds = [...new Set(issueLines.map((l) => l.resourceId))];
+    const balanceRows = await tx.stockBalance.findMany({
+      where: { locationId: location.id, resourceId: { in: resourceIds } },
+    });
+    const balanceByResource = new Map(balanceRows.map((b) => [b.resourceId, b]));
+    const onHandByResource = new Map(balanceRows.map((b) => [b.resourceId, Number(b.quantity)]));
     const results: IssueStockLineResult[] = [];
     for (const l of issueLines) {
       const resource = resourceById.get(l.resourceId)!;
       const txnUnit = l.unit ?? resource.unit;
       const factor = unitFactors.get(unitFactorKey(l.resourceId, txnUnit)) ?? 1;
       const stockQty = toBaseQty(l.quantity, factor);
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          locationId_resourceId: { locationId: location.id, resourceId: l.resourceId },
-        },
-      });
-      const onHand = balance ? Number(balance.quantity) : 0;
+      const balance = balanceByResource.get(l.resourceId);
+      const onHand = onHandByResource.get(l.resourceId) ?? 0;
       if (!balance || onHand < stockQty) {
         if (!balance || onHand === 0) {
           throw ApiError.unprocessable(
@@ -1121,13 +1158,15 @@ export async function issueStockManual(
             },
           });
         }
+        const qtyLeft = round3(onHand - stockQty);
+        onHandByResource.set(l.resourceId, qtyLeft);
         results.push({
           movementId: firstMovement.id,
           resourceId: resource.id,
           resourceName: resource.name,
           unit: txnUnit,
           quantityIssued: l.quantity,
-          quantityOnHand: round3(onHand - stockQty),
+          quantityOnHand: qtyLeft,
           unitPrice: l.unitPrice ?? null,
           // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.3): server-side FEFO lots.
           allocations: allocations.map((a) => ({
@@ -1159,13 +1198,15 @@ export async function issueStockManual(
         },
       });
 
+      const qtyLeft = round3(onHand - stockQty);
+      onHandByResource.set(l.resourceId, qtyLeft);
       results.push({
         movementId: movement.id,
         resourceId: resource.id,
         resourceName: resource.name,
         unit: txnUnit,
         quantityIssued: l.quantity,
-        quantityOnHand: round3(onHand - stockQty),
+        quantityOnHand: qtyLeft,
         unitPrice: l.unitPrice ?? null,
         allocations: null,
       });

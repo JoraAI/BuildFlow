@@ -8,10 +8,16 @@ import {
   useInfiniteQuery,
   type InfiniteData,
 } from '@tanstack/react-query';
+import { INVENTORY_LIST_PAGE_SIZE, todayDateOnly } from '@buildflow/shared';
 import { apiFetch, apiFetchList } from '@/lib/api-client';
+import {
+  appendSaleCollectionToCashBookDay,
+  appendVendorPaymentToCashBookDay,
+  refreshInventoryCashBook,
+} from '@/lib/inventory-cash-book';
 
-export const INVOICES_PAGE_SIZE = 50;
-export const BILLS_PAGE_SIZE = 50;
+export const INVOICES_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
+export const BILLS_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
 
 type InvoiceListResult = {
   data: Invoice[];
@@ -21,7 +27,12 @@ type BillListResult = {
   data: Bill[];
   meta: { page: number; limit: number; total: number; totalPages: number };
 };
-import { invalidateProjectBoq, invalidateProjectCore, invalidateBillPaymentImpact, invalidateAnalyticsDashboard } from '@/lib/project-query-invalidation';
+import {
+  invalidateProjectBoq,
+  invalidateProjectCore,
+  invalidateBillPaymentImpact,
+  invalidateAnalyticsDashboard,
+} from '@/lib/project-query-invalidation';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -80,6 +91,7 @@ export interface Invoice {
   tdsAmount: number;
   total: number;
   paidAmount: number;
+  customerId?: string | null;
   notes?: string | null;
   lineItems?: InvoiceLineItem[];
 }
@@ -289,6 +301,7 @@ export function useSendInvoice() {
 export function useRecordPayment() {
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: ({
       id,
       amount,
@@ -300,11 +313,22 @@ export function useRecordPayment() {
     }) =>
       apiFetch<Invoice>(`/invoices/${id}/record-payment`, {
         method: 'POST',
-        body: JSON.stringify({ amount, ...(method ? { method } : {}) }),
+        body: JSON.stringify({
+          amount,
+          paymentDate: todayDateOnly(),
+          ...(method ? { method } : {}),
+        }),
       }),
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       qc.invalidateQueries({ queryKey: ['invoices', 'detail', data.id] });
       qc.invalidateQueries({ queryKey: ['invoices', 'list', data.projectId] });
+      appendSaleCollectionToCashBookDay(qc, {
+        amount: variables.amount,
+        method: variables.method ?? 'BANK',
+        invoiceId: data.id,
+        invoiceNumber: data.invoiceNumber,
+      });
+      void refreshInventoryCashBook(qc);
       invalidateProjectBoq(qc, data.projectId);
       invalidateProjectCore(qc, data.projectId);
       invalidateAnalyticsDashboard(qc);
@@ -409,13 +433,35 @@ export function useRejectBill() {
 export function useRecordBillPayment() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, amount }: { id: string; amount: number }) =>
+    networkMode: 'always',
+    mutationFn: ({
+      id,
+      amount,
+      method,
+    }: {
+      id: string;
+      amount: number;
+      method?: 'CASH' | 'BANK' | 'UPI' | 'CARD' | 'OTHER';
+    }) =>
       apiFetch<Bill>(`/bills/${id}/record-payment`, {
         method: 'POST',
-        body: JSON.stringify({ amount }),
+        body: JSON.stringify({
+          amount,
+          paymentDate: todayDateOnly(),
+          ...(method ? { method } : {}),
+        }),
       }),
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       qc.invalidateQueries({ queryKey: ['bills', 'detail', data.id] });
+      appendVendorPaymentToCashBookDay(qc, {
+        amount: variables.amount,
+        method: variables.method ?? 'BANK',
+        billId: data.id,
+        billNumber: data.billNumber,
+        vendorName: data.vendorName,
+        category: data.category === 'MATERIAL' ? 'RAW_MATERIAL' : 'MISC',
+      });
+      void refreshInventoryCashBook(qc);
       invalidateBillPaymentImpact(qc, data.projectId);
     },
   });
@@ -424,9 +470,23 @@ export function useRecordBillPayment() {
 export function usePayBill() {
   const qc = useQueryClient();
   return useMutation({
+    networkMode: 'always',
     mutationFn: (id: string) => apiFetch<Bill>(`/bills/${id}/pay`, { method: 'POST' }),
-    onSuccess: (data) => {
+    onSuccess: (data, billId) => {
+      const before = qc.getQueryData<Bill>(['bills', 'detail', billId]);
+      const amount = before
+        ? Math.max(0, Math.round((data.paidAmount - before.paidAmount) * 100) / 100)
+        : data.paidAmount;
       qc.invalidateQueries({ queryKey: ['bills', 'detail', data.id] });
+      appendVendorPaymentToCashBookDay(qc, {
+        amount,
+        method: 'BANK',
+        billId: data.id,
+        billNumber: data.billNumber,
+        vendorName: data.vendorName,
+        category: data.category === 'MATERIAL' ? 'RAW_MATERIAL' : 'MISC',
+      });
+      void refreshInventoryCashBook(qc);
       invalidateBillPaymentImpact(qc, data.projectId);
     },
   });

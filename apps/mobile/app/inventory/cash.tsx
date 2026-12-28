@@ -9,7 +9,7 @@ import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenLis
 import { useViewport } from '@/hooks/useViewport';
 
 export default function InventoryCashScreen() {
-  const { isPhone, isDesktop } = useViewport();
+  const { isPhone } = useViewport();
   const title = (
     <View className="pt-4 pb-2 px-4">
       <Text className={`font-bold text-text ${isPhone ? 'text-xl' : 'text-2xl'}`}>Cash book</Text>
@@ -17,14 +17,7 @@ export default function InventoryCashScreen() {
     </View>
   );
   return (
-    <View
-      className="flex-1 min-h-0 bg-surface"
-      style={{
-        maxWidth: isDesktop ? 900 : undefined,
-        width: '100%',
-        alignSelf: 'center',
-      }}
-    >
+    <View className="flex-1 min-h-0 w-full bg-surface">
       <InventoryScrollChrome slot="sticky">{title}</InventoryScrollChrome>
       <CashBookPanel leadingChrome={<InventoryScrollChrome slot="scroll">{title}</InventoryScrollChrome>} />
     </View>

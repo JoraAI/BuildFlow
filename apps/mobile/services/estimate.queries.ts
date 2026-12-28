@@ -11,7 +11,11 @@ import {
 } from '@tanstack/react-query';
 import { apiFetch, apiDownload, apiFetchList, type ApiListMeta } from '@/lib/api-client';
 import { invalidateConvertToBoqImpact } from '@/lib/project-query-invalidation';
-import type { CreateResourceInput, UpdateResourceInput } from '@buildflow/shared';
+import {
+  INVENTORY_LIST_PAGE_SIZE,
+  type CreateResourceInput,
+  type UpdateResourceInput,
+} from '@buildflow/shared';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
 import { Alert } from 'react-native';
@@ -252,7 +256,7 @@ export interface MaterialsListResult {
 /** Resource kinds the catalog picker can fetch. 'ALL' drops the type filter. */
 export type ResourceKindFilter = 'MATERIAL' | 'LABOUR' | 'EQUIPMENT' | 'SUBCONTRACTOR' | 'ALL';
 
-export const MATERIALS_PAGE_SIZE = 50;
+export const MATERIALS_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
 
 export const materialKeys = {
   all: ['materials'] as const,
@@ -351,7 +355,7 @@ export function useMaterials(opts?: {
   });
 }
 
-/** Item master: 50 rows per API page; call `fetchNextPage` at list end. */
+/** Item master: paginated rows per API page; call `fetchNextPage` at list end. */
 export function useMaterialsInfinite(opts?: {
   search?: string;
   limit?: number;
