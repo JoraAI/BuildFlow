@@ -58,7 +58,7 @@ export default function ManufacturerProductionScreen() {
   const completeBatch = useCompleteProductionBatch();
 
   const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
-  const [recipeName, setRecipeName] = useState('New recipe');
+  const [recipeName, setRecipeName] = useState('');
   const [outputId, setOutputId] = useState('');
   const [outputQty, setOutputQty] = useState('100');
   const [inputId, setInputId] = useState('');
@@ -108,7 +108,7 @@ export default function ManufacturerProductionScreen() {
 
   const resetRecipeForm = () => {
     setEditingRecipeId(null);
-    setRecipeName('New recipe');
+    setRecipeName('');
     setOutputId('');
     setOutputQty('100');
     setInputId('');
@@ -284,7 +284,12 @@ export default function ManufacturerProductionScreen() {
             <Text className="text-sm font-bold text-text mb-2">
               {editingRecipeId ? 'Edit recipe' : 'New recipe'}
             </Text>
-            <Input label="Name" value={recipeName} onChangeText={setRecipeName} />
+            <Input
+              label="Name"
+              value={recipeName}
+              onChangeText={setRecipeName}
+              placeholder="New recipe"
+            />
             <View className="h-2" />
             <Select
               label="Finished goods output"

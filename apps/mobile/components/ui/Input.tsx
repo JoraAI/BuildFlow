@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Pressable } from 'react-native';
+import { View, Text, TextInput, Pressable, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useViewport } from '@/hooks/useViewport';
 
@@ -25,6 +25,8 @@ interface InputProps {
   /** Drop bottom margin (inline toolbars / sticky search rows). */
   compact?: boolean;
   editable?: boolean;
+  /** Attach to the underlying TextInput (focus management in line editors). */
+  inputRef?: React.Ref<TextInput>;
   maxLength?: number;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -51,6 +53,7 @@ export function Input({
   accessibilityLabel,
   compact = false,
   editable = true,
+  inputRef,
   maxLength,
   onFocus,
   onBlur,
@@ -59,6 +62,7 @@ export function Input({
 }: InputProps) {
   const { isDesktop } = useViewport();
   const [revealed, setRevealed] = useState(false);
+  const [focused, setFocused] = useState(false);
   const hideSecret = Boolean(secureTextEntry) && !(passwordToggle && revealed);
   const widthClass =
     fullWidth || !isDesktop
@@ -72,15 +76,22 @@ export function Input({
       {label ? <Text className="text-sm font-semibold text-text mb-1.5">{label}</Text> : null}
       <View
         className={`flex-row items-center rounded-lg border bg-card ${
-          error ? 'border-danger' : 'border-border'
+          error ? 'border-danger' : focused ? 'border-accent' : 'border-border'
         } px-3 ${multiline ? 'items-start py-2' : ''} ${editable ? '' : 'opacity-70'}`}
       >
         {leftIcon}
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText}
-          onFocus={onFocus}
-          onBlur={onBlur}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.();
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.();
+          }}
           onSubmitEditing={onSubmitEditing}
           placeholder={placeholder}
           secureTextEntry={hideSecret}
@@ -93,7 +104,14 @@ export function Input({
           maxLength={maxLength}
           accessibilityLabel={accessibilityLabel ?? label}
           // LTR so RN-web does not reverse typed characters in RTL locales / autofill quirks.
-          style={{ direction: 'ltr', writingDirection: 'ltr', textAlign: 'left' } as object}
+          style={
+            {
+              direction: 'ltr',
+              writingDirection: 'ltr',
+              textAlign: 'left',
+              ...(Platform.OS === 'web' ? { outlineStyle: 'none' as const } : null),
+            } as object
+          }
           className={`flex-1 text-text ${multiline ? 'min-h-[88px] py-2 text-top' : 'py-3'} ${
             leftIcon ? 'ml-2' : ''
           }`}
