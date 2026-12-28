@@ -342,6 +342,8 @@ export function useRecordBillPayment() {
       }),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['bills', 'detail', data.id] });
+      qc.invalidateQueries({ queryKey: ['b2b', 'cash-book'] });
+      qc.invalidateQueries({ queryKey: ['ice-cream', 'cash-book'] });
       invalidateBillPaymentImpact(qc, data.projectId);
     },
   });
@@ -353,6 +355,8 @@ export function usePayBill() {
     mutationFn: (id: string) => apiFetch<Bill>(`/bills/${id}/pay`, { method: 'POST' }),
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['bills', 'detail', data.id] });
+      qc.invalidateQueries({ queryKey: ['b2b', 'cash-book'] });
+      qc.invalidateQueries({ queryKey: ['ice-cream', 'cash-book'] });
       invalidateBillPaymentImpact(qc, data.projectId);
     },
   });

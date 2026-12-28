@@ -56,6 +56,7 @@ import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import { INVENTORY_ACCENT } from '@/components/navigation/InventoryTabBar';
 import { InventoryScreenList, inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { mobileListBottomPadding } from '@/components/layout/fab-layout';
+import { todayDateOnly } from '@/utils/date-field';
 
 const MATERIAL_STATUS_TABS = [
   { value: 'ALL' as const, label: 'All' },
@@ -1803,7 +1804,7 @@ function QuickVendorReceiptModal({
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(todayDateOnly());
   const [quantity, setQuantity] = useState('');
   const [unit, setUnit] = useState('');
   const [unitCost, setUnitCost] = useState('');
@@ -1839,7 +1840,7 @@ function QuickVendorReceiptModal({
     setVendorId(item.preferredVendorId ?? '');
     setVendorName('');
     setInvoiceNumber('');
-    setReceivedDate(new Date().toISOString().slice(0, 10));
+    setReceivedDate(todayDateOnly());
     setQuantity('');
     setUnit(item.unit);
     // Prefill buy cost in the selected unit (blank unit cost → base × conversion).

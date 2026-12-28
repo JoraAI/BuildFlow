@@ -401,7 +401,7 @@ export async function createCashBookEntry(
   const dup = await prisma.inventoryCashBookEntry.findFirst({
     where: {
       companyId,
-      entryDate: input.entryDate,
+      entryDate,
       entryType: input.entryType,
       amount: input.amount,
       description: input.description.trim(),
@@ -424,10 +424,11 @@ export async function createCashBookEntry(
     category = cat.slug;
   }
 
+  const entryDate = businessDateFromInstant(input.entryDate);
   const row = await prisma.inventoryCashBookEntry.create({
     data: {
       companyId,
-      entryDate: input.entryDate,
+      entryDate,
       direction: input.direction,
       entryType: input.entryType,
       paymentMode: input.paymentMode,

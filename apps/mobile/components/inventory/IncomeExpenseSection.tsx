@@ -16,6 +16,7 @@ import {
 } from '@/services/inventory-analytics.queries';
 import { useViewport } from '@/hooks/useViewport';
 import { formatINR } from '@/utils/format';
+import { todayDateOnly } from '@/utils/date-field';
 
 type RangePreset = 'today' | 'week' | 'month' | 'year';
 
@@ -40,11 +41,6 @@ const CATEGORY_LABELS: Record<string, string> = {
   OTHER: 'Others',
 };
 
-/** Match backend analytics "today" (IST calendar day). */
-function istTodayISO(): string {
-  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-}
-
 function addDaysISO(iso: string, days: number): string {
   const d = new Date(`${iso}T12:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -57,7 +53,7 @@ function rangeForPreset(preset: RangePreset): {
   bucket: IncomeExpenseBucket;
   subtitle: string;
 } {
-  const to = istTodayISO();
+  const to = todayDateOnly();
   if (preset === 'today') {
     return { from: to, to, bucket: 'day', subtitle: 'Today' };
   }

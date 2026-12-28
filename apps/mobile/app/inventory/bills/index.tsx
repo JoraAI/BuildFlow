@@ -26,6 +26,7 @@ import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { useCompany } from '@/services/settings.queries';
 import { LineAddRowButton } from '@/components/inventory/TransactionModals';
+import { todayDateOnly } from '@/utils/date-field';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -251,8 +252,8 @@ function NewMiscBillModal({
   const [vendorId, setVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
   const [billNumber, setBillNumber] = useState('');
-  const [billDate, setBillDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [billDate, setBillDate] = useState(todayDateOnly());
+  const [dueDate, setDueDate] = useState(todayDateOnly());
   const [miscLines, setMiscLines] = useState<MiscDraftLine[]>([emptyMiscLine(defaultGst)]);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -263,8 +264,8 @@ function NewMiscBillModal({
     setVendorId('');
     setVendorName('');
     setBillNumber('');
-    setBillDate(new Date().toISOString().slice(0, 10));
-    setDueDate(new Date().toISOString().slice(0, 10));
+    setBillDate(todayDateOnly());
+    setDueDate(todayDateOnly());
     setMiscLines([emptyMiscLine(defaultGst)]);
     setNotes('');
     setError('');

@@ -20,6 +20,7 @@ import { hashInviteToken } from '../utils/invite-token';
 import { resolveDetailedRates } from './price-list.service';
 import { cacheKeys, hashQuery, invalidateCache, invalidatePattern } from '../utils/cache';
 import { resolveResourceImageUrl } from './resource.service';
+import { businessDateFromInstant } from '@buildflow/shared';
 
 const BUYER_JWT_TYPE = 'buyer_access';
 const DEFAULT_INVITE_HOURS = 48;
@@ -963,7 +964,7 @@ export async function placeBuyerOrder(
     {
       customerId: buyerUser.customerId,
       customerName: buyerUser.customer.name,
-      orderDate: new Date(),
+      orderDate: businessDateFromInstant(),
       expectedDelivery: input.expectedDelivery,
       notes: input.notes ?? `B2B app order from ${buyerUser.email}`,
       lines: input.lines.map((l) => ({

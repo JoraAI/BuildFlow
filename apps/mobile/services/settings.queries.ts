@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Alert, Platform } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import { apiFetch, apiFetchList, apiDownload, downloadJsonObject } from '@/lib/api-client';
+import { todayDateOnly } from '@buildflow/shared';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -421,7 +422,7 @@ export function useExportData() {
   return useMutation({
     mutationFn: async () => {
       const data = await apiFetch<unknown>('/settings/export');
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayDateOnly();
       const filename = `buildflow-export-${stamp}.json`;
       const fileUri = await downloadJsonObject(data, filename);
       await shareDownloadedFile(fileUri, 'application/json', 'BuildFlow JSON Export');
@@ -433,7 +434,7 @@ export function useExportData() {
 export function useExportZip() {
   return useMutation({
     mutationFn: async () => {
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayDateOnly();
       const filename = `buildflow-export-${stamp}.zip`;
       const fileUri = await apiDownload(
         '/settings/export/zip',
@@ -450,7 +451,7 @@ export function useInventoryBackupJson() {
   return useMutation({
     mutationFn: async () => {
       const data = await apiFetch<unknown>('/inventory/backup');
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayDateOnly();
       const filename = `shop-backup-${stamp}.json`;
       const fileUri = await downloadJsonObject(data, filename);
       await shareDownloadedFile(fileUri, 'application/json', 'Shop backup');
@@ -462,7 +463,7 @@ export function useInventoryBackupJson() {
 export function useInventoryBackupZip() {
   return useMutation({
     mutationFn: async () => {
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = todayDateOnly();
       const filename = `shop-backup-${stamp}.zip`;
       const fileUri = await apiDownload('/inventory/backup/zip', filename, 'application/zip');
       await shareDownloadedFile(fileUri, 'application/zip', 'Shop backup');

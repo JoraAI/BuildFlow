@@ -33,6 +33,7 @@ import {
 import { useCompany } from '@/services/settings.queries';
 import { apiFetch } from '@/lib/api-client';
 import type { BarcodeItem } from '@/services/warehouse.queries';
+import { todayDateOnly } from '@/utils/date-field';
 
 function Sheet({
   title,
@@ -749,7 +750,7 @@ export function NewSalesOrderModal({
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): effective-rate prefill.
   const { data: effectiveRates } = useEffectiveRates(customerId || undefined);
   const [customerName, setCustomerName] = useState('');
-  const [orderDate, setOrderDate] = useState(new Date().toISOString().slice(0, 10));
+  const [orderDate, setOrderDate] = useState(todayDateOnly());
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -759,7 +760,7 @@ export function NewSalesOrderModal({
     if (!open) return;
     setCustomerId('');
     setCustomerName('');
-    setOrderDate(new Date().toISOString().slice(0, 10));
+    setOrderDate(todayDateOnly());
     setNotes('');
     setLines(initialDraftLines());
     setError('');
@@ -1104,7 +1105,7 @@ export function NewQuoteModal({
   const [customerId, setCustomerId] = useState('');
   const [locationId, setLocationId] = useState('');
   const [customerName, setCustomerName] = useState('');
-  const [quoteDate, setQuoteDate] = useState(new Date().toISOString().slice(0, 10));
+  const [quoteDate, setQuoteDate] = useState(todayDateOnly());
   const [validUntil, setValidUntil] = useState('');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -1117,7 +1118,7 @@ export function NewQuoteModal({
     if (!open) return;
     setCustomerId('');
     setCustomerName('');
-    setQuoteDate(new Date().toISOString().slice(0, 10));
+    setQuoteDate(todayDateOnly());
     setValidUntil('');
     setNotes('');
     setLines(initialDraftLines());
@@ -1687,7 +1688,7 @@ export function SalesReturnModal({
   const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
 
   const [invoiceId, setInvoiceId] = useState('');
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState(todayDateOnly());
   const [reason, setReason] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -1703,7 +1704,7 @@ export function SalesReturnModal({
   useEffect(() => {
     if (open) {
       setInvoiceId('');
-      setReturnDate(new Date().toISOString().slice(0, 10));
+      setReturnDate(todayDateOnly());
       setReason('');
       setLines([emptyDraftLine()]);
       setError('');
@@ -2070,7 +2071,7 @@ export function PurchaseReturnModal({
   const { remember: rememberResource, cache: pickCache } = useResourcePickCache();
 
   const [billId, setBillId] = useState('');
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().slice(0, 10));
+  const [returnDate, setReturnDate] = useState(todayDateOnly());
   const [reason, setReason] = useState('');
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -2084,7 +2085,7 @@ export function PurchaseReturnModal({
   useEffect(() => {
     if (open) {
       setBillId('');
-      setReturnDate(new Date().toISOString().slice(0, 10));
+      setReturnDate(todayDateOnly());
       setReason('');
       setLines([emptyDraftLine()]);
       setError('');

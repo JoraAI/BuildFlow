@@ -52,6 +52,7 @@ import {
 } from '@/components/inventory/InventoryScreenList';
 import { ScanInvoiceModal } from '@/components/inventory/ScanInvoiceModal';
 import { LineAddRowButton } from '@/components/inventory/TransactionModals';
+import { todayDateOnly } from '@/utils/date-field';
 
 const APPROVAL_COLOR: Record<string, 'warning' | 'success' | 'danger' | 'neutral'> = {
   DRAFT: 'neutral',
@@ -1739,7 +1740,7 @@ function RecordGrnModal({
   const eligiblePos = allPurchaseOrders(requisitions).filter(poAvailableForNewGrn);
   const [poId, setPoId] = useState('');
   const [grnNumber, setGrnNumber] = useState('');
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(todayDateOnly());
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.1): landed cost allocation.
   const [freight, setFreight] = useState('');
@@ -1796,7 +1797,7 @@ function RecordGrnModal({
       setGrnNumber('');
       setQuantities({});
       setError('');
-      setReceivedDate(new Date().toISOString().slice(0, 10));
+      setReceivedDate(todayDateOnly());
       setBatchCodes({});
       setBatchMfg({});
       setBatchExp({});
@@ -1856,7 +1857,7 @@ function RecordGrnModal({
       setBatchMfg({});
       setBatchExp({});
       setLocationId('');
-      setReceivedDate(new Date().toISOString().slice(0, 10));
+      setReceivedDate(todayDateOnly());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to record GRN');
     } finally {

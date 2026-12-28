@@ -1078,7 +1078,6 @@ export async function createScheduledSale(
         {
           amount: advance,
           method: input.advanceMethod ?? 'CASH',
-          paymentDate: new Date(),
           reference: `Advance ${so.soNumber}`,
         },
         access,

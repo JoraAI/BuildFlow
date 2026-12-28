@@ -10,7 +10,7 @@ import { resolveEffectiveRates } from './price-list.service';
 import { nextSequentialNumberTx } from '../lib/id-generator';
 import { createDraftInvoiceForCheckoutMailroom } from './invoice.service';
 import type { IssueStockInput } from '@buildflow/shared';
-import { CHECKOUT_MAILROOM_NOTES_MARKER } from '@buildflow/shared';
+import { CHECKOUT_MAILROOM_NOTES_MARKER, businessDateFromInstant } from '@buildflow/shared';
 import { ensureMailroomLinesOnAccept } from './inbound-mailroom.service';
 
 function round2(n: number) {
@@ -115,7 +115,7 @@ export async function confirmCheckoutMailroomSale(
         customerName: linkedCustomerName,
         status: 'CONFIRMED',
         source: 'MANUAL',
-        orderDate: new Date(),
+        orderDate: businessDateFromInstant(),
         notes: noteParts.join(' · '),
         subtotal,
         gstAmount,

@@ -1767,7 +1767,7 @@ export async function linkSalesOrderForStockIssueInvoice(inv: {
           customerId: inv.customerId ?? null,
           customerName: inv.clientName || 'Walk-in customer',
           status: 'INVOICED',
-          orderDate: inv.invoiceDate ?? new Date(),
+          orderDate: inv.invoiceDate ?? businessDateFromInstant(),
           notes: ['AUTO_STOCK_ISSUE', 'Counter sale - stock already issued', inv.notes]
             .filter(Boolean)
             .join(' · '),

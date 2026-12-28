@@ -12,6 +12,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useStockSummary, type StockSummaryRow } from '@/services/expansion.queries';
 import type { Warehouse } from '@/services/warehouse.queries';
 import { LineAddRowButton } from '@/components/inventory/TransactionModals';
+import { todayDateOnly } from '@/utils/date-field';
 
 function Sheet({
   title,
@@ -392,7 +393,7 @@ export function CountModal({
   const rows: StockSummaryRow[] = summary ?? [];
 
   const [locationId, setLocationId] = useState('');
-  const [countDate, setCountDate] = useState(new Date().toISOString().slice(0, 10));
+  const [countDate, setCountDate] = useState(todayDateOnly());
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<CountLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -402,7 +403,7 @@ export function CountModal({
   useEffect(() => {
     if (!open) return;
     setLocationId('');
-    setCountDate(new Date().toISOString().slice(0, 10));
+    setCountDate(todayDateOnly());
     setNotes('');
     setLines([{ key: newKey(), resourceId: '', countedQty: '' }]);
     setError('');

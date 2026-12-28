@@ -19,7 +19,7 @@ import type {
   UpdateDeliveryRunInput,
 } from '@buildflow/shared';
 import { assertFleetVehicleForCompany } from './fleet-vehicle.service';
-import { parseDateOnlyToDate } from '@buildflow/shared';
+import { businessDateFromInstant, parseDateOnlyToDate } from '@buildflow/shared';
 
 async function resolveProject(companyId: string, userId: string, role: string) {
   const projectId = await getDefaultProjectId(companyId);
@@ -430,7 +430,7 @@ export async function createDeliveryRun(
         runNumber,
         rideName: input.rideName.trim(),
         status: 'DRAFT',
-        runDate: input.runDate ?? new Date(),
+        runDate: input.runDate ? businessDateFromInstant(input.runDate) : businessDateFromInstant(),
         notes: input.notes?.trim() || null,
         createdBy: userId,
         updatedAt: new Date(),

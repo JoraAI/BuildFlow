@@ -15,6 +15,7 @@ import type {
   RecordPaymentInput,
   Role,
 } from '@buildflow/shared';
+import { businessDateFromInstant } from '@buildflow/shared';
 import {
   assertCanViewProject,
   getAccessibleProjectIds,
@@ -637,14 +638,14 @@ export async function recordBillPayment(
   const status = isFullyPaid ? 'PAID' : 'APPROVED';
   const linkedVendorId =
     bill.vendorId ?? (await resolveVendorIdByName(companyId, bill.vendorName));
-  const paymentAt = input.paymentDate ?? new Date();
+  const paymentEntryDate = businessDateFromInstant(input.paymentDate);
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.bill.update({
       where: { id },
       data: {
         paidAmount: newPaid,
-        paidAt: paymentAt,
+        paidAt: paymentEntryDate,
         status,
         ...(linkedVendorId && !bill.vendorId ? { vendorId: linkedVendorId } : {}),
       },
@@ -655,7 +656,7 @@ export async function recordBillPayment(
       data: {
         companyId,
         projectId: bill.projectId,
-        entryDate: input.paymentDate ?? new Date(),
+        entryDate: paymentEntryDate,
         description: `Payment to vendor for bill ${bill.billNumber}`,
         reference: input.reference ?? bill.billNumber,
         debitAccount: 'Accounts Payable',
@@ -669,7 +670,7 @@ export async function recordBillPayment(
     const cashBook = await postAutoInventoryCashBook(tx, {
       companyId,
       recordedBy: userId,
-      entryDate: input.paymentDate ?? new Date(),
+      entryDate: paymentEntryDate,
       direction: 'OUT',
       entryType: 'VENDOR_PAYMENT',
       method: input.method ?? 'BANK',
@@ -717,7 +718,6 @@ export async function payBill(
     id,
     {
       amount: remaining,
-      paymentDate: new Date(),
       method: 'BANK',
     },
     access,
