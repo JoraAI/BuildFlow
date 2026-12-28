@@ -9,7 +9,8 @@ import {
 import { apiFetch } from '@/lib/api-client';
 import {
   invalidateBillPaymentImpact,
-  invalidateInventoryDashboard,
+  invalidateInvoicePaymentSideEffects,
+  patchInvoicePaymentCache,
 } from '@/lib/inventory-query-invalidation';
 
 // ---------------------------------------------------------------------------
@@ -69,6 +70,7 @@ export interface Invoice {
   tdsAmount: number;
   total: number;
   paidAmount: number;
+  customerId?: string | null;
   notes?: string | null;
   lineItems?: InvoiceLineItem[];
 }
@@ -259,12 +261,8 @@ export function useRecordPayment() {
         body: JSON.stringify({ amount, ...(method ? { method } : {}) }),
       }),
     onSuccess: (data) => {
-      qc.invalidateQueries({ queryKey: ['invoices', 'detail', data.id] });
-      qc.invalidateQueries({ queryKey: ['invoices', 'list', data.projectId] });
-      qc.invalidateQueries({ queryKey: ['b2b', 'cash-book'] });
-      qc.invalidateQueries({ queryKey: ['ice-cream', 'cash-book'] });
-      invalidateInventoryDashboard(qc);
-      invalidateBillPaymentImpact(qc, data.projectId);
+      patchInvoicePaymentCache(qc, data);
+      invalidateInvoicePaymentSideEffects(qc, data.projectId, { customerId: data.customerId });
     },
   });
 }

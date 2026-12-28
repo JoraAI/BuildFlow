@@ -154,16 +154,20 @@ export async function postAutoInventoryCashBook(
     customerId?: string | null;
     billId?: string | null;
     vendorId?: string | null;
+    /** When true, skip subscriptionPlan lookup (caller already verified inventory tenant). */
+    inventoryTenant?: boolean;
   },
 ): Promise<SerializedCashEntry | null> {
   const method = opts.method ?? 'BANK';
   if (method === 'CARD') return null;
   const entryDate = businessDateFromInstant(opts.entryDate);
-  const company = await tx.company.findFirst({
-    where: { id: opts.companyId },
-    select: { subscriptionPlan: true },
-  });
-  if (company?.subscriptionPlan !== 'INVENTORY') return null;
+  if (!opts.inventoryTenant) {
+    const company = await tx.company.findFirst({
+      where: { id: opts.companyId },
+      select: { subscriptionPlan: true },
+    });
+    if (company?.subscriptionPlan !== 'INVENTORY') return null;
+  }
 
   const paymentMode =
     method === 'UPI' ? 'UPI' : method === 'BANK' ? 'BANK' : method === 'OTHER' ? 'OTHER' : 'CASH';

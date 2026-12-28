@@ -99,7 +99,7 @@ export async function recordPayment(req: Request, res: Response) {
     req.body,
     accessOf(req),
   );
-  await recordAudit({
+  void recordAudit({
     companyId,
     userId,
     action: 'CUSTOM',

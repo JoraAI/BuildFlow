@@ -21,6 +21,7 @@ import {
 // INVENTORY_HORIZONTAL_PLATFORM (Phase 9.1): customer price overrides on sales lines.
 import { resolveEffectiveRates } from './price-list.service';
 import { resolveCustomerIdByName } from './party.service';
+import { auditAutoCashBookPost, postAutoInventoryCashBook } from './cash-book.service';
 import {
   CHECKOUT_MAILROOM_NOTES_MARKER,
   businessDateFromInstant,
@@ -433,6 +434,7 @@ function serialize(inv: {
   clientState?: string | null;
   clientAddress?: string | null;
   clientPhone?: string | null;
+  customerId?: string | null;
   project: { id: string; name: string; clientName?: string };
   lineItems: Array<{
     id: string;
@@ -460,6 +462,7 @@ function serialize(inv: {
     // INVENTORY_UX_POLISH (D6): optional buyer contact details in responses.
     clientAddress: inv.clientAddress ?? null,
     clientPhone: inv.clientPhone ?? null,
+    customerId: inv.customerId ?? null,
     invoiceDate: inv.invoiceDate,
     dueDate: inv.dueDate,
     status: inv.status,
@@ -1839,12 +1842,22 @@ export async function recordPayment(
 ) {
   const existing = await prisma.invoice.findFirst({
     where: { id, companyId },
-    select: { projectId: true },
+    select: { projectId: true, customerId: true, clientName: true },
   });
   if (!existing) throw ApiError.notFound('Invoice');
   await assertCanViewProject(companyId, access.userId, access.role, existing.projectId);
 
   const payAmount = round2(input.amount);
+  const [companyRow, linkedCustomerId] = await Promise.all([
+    prisma.company.findFirst({
+      where: { id: companyId },
+      select: { subscriptionPlan: true },
+    }),
+    existing.customerId
+      ? Promise.resolve(existing.customerId)
+      : resolveCustomerIdByName(companyId, existing.clientName),
+  ]);
+  const inventoryTenant = companyRow?.subscriptionPlan === 'INVENTORY';
 
   const paid = await prisma.$transaction(async (tx) => {
     // NR-11: Read inside the transaction so the overpay guard is race-safe.
@@ -1855,9 +1868,6 @@ export async function recordPayment(
     if (inv.status === 'DRAFT') {
       throw ApiError.badRequest('Cannot record a payment on a DRAFT invoice');
     }
-
-    const linkedCustomerId =
-      inv.customerId ?? (await resolveCustomerIdByName(companyId, inv.clientName));
 
     const currentPaid = Number(inv.paidAmount);
     const total = Number(inv.total);
@@ -1908,7 +1918,6 @@ export async function recordPayment(
       },
     });
 
-    const { postAutoInventoryCashBook } = await import('./cash-book.service');
     const cashBook = await postAutoInventoryCashBook(tx, {
       companyId,
       recordedBy: userId,
@@ -1921,6 +1930,7 @@ export async function recordPayment(
       reference: input.reference ?? inv.invoiceNumber,
       invoiceId: inv.id,
       customerId: linkedCustomerId ?? inv.customerId,
+      inventoryTenant,
     });
 
     if (linkedCustomerId && !inv.customerId) {
@@ -1930,12 +1940,17 @@ export async function recordPayment(
       });
     }
 
-    const invoice = await tx.invoice.findUniqueOrThrow({ where: { id } });
-    return { invoice, cashBook, linkedCustomerId };
+    const invoice = await tx.invoice.findUniqueOrThrow({
+      where: { id },
+      include: {
+        project: { select: { id: true, name: true, clientName: true } },
+        lineItems: { orderBy: { id: 'asc' } },
+      },
+    });
+    return { invoice: serialize(invoice), cashBook };
   });
   if (paid.cashBook) {
-    const { auditAutoCashBookPost } = await import('./cash-book.service');
-    await auditAutoCashBookPost(companyId, userId, paid.cashBook);
+    void auditAutoCashBookPost(companyId, userId, paid.cashBook);
   }
   return paid.invoice;
 }

@@ -141,7 +141,7 @@ export function InvoiceDetailScreen({ fallbackBackHref }: { fallbackBackHref: st
         setShowPayment(false);
         setPaymentAmount('');
         setFormError(null);
-        await alertAsync('Success', 'Payment recorded successfully.');
+        toast.success('Payment recorded');
       } catch (e) {
         const msg = e instanceof Error ? e.message : 'Could not record payment';
         setFormError(msg);
