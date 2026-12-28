@@ -23,6 +23,7 @@ import { resolveEffectiveRates } from './price-list.service';
 import { resolveCustomerIdByName } from './party.service';
 import {
   CHECKOUT_MAILROOM_NOTES_MARKER,
+  businessDateFromInstant,
   parseDateOnlyToDate,
   todayDateOnly,
   type CreateInvoiceInput,
@@ -1892,11 +1893,12 @@ export async function recordPayment(
       );
     }
 
+    const paymentEntryDate = businessDateFromInstant(input.paymentDate);
     await tx.journalEntry.create({
       data: {
         companyId,
         projectId: inv.projectId,
-        entryDate: input.paymentDate ?? new Date(),
+        entryDate: paymentEntryDate,
         description: `Payment received for invoice ${inv.invoiceNumber}`,
         reference: input.reference ?? inv.invoiceNumber,
         debitAccount: 'Bank/Cash',
@@ -1910,7 +1912,7 @@ export async function recordPayment(
     const cashBook = await postAutoInventoryCashBook(tx, {
       companyId,
       recordedBy: userId,
-      entryDate: input.paymentDate ?? new Date(),
+      entryDate: paymentEntryDate,
       direction: 'IN',
       entryType: 'SALE_COLLECTION',
       method: input.method ?? 'BANK',
