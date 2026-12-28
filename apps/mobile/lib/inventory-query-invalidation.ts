@@ -1,7 +1,7 @@
 /** React Query invalidation for inventory procurement / stock mutations. */
 import type { QueryClient } from '@tanstack/react-query';
 import { partyKeys } from '@/services/party.queries';
-import type { Invoice } from '@/services/accounting.queries';
+import type { Invoice, InvoicePaymentPatch } from '@/services/accounting.queries';
 
 export function invalidateProcurementLists(qc: QueryClient, projectId: string) {
   void qc.invalidateQueries({ queryKey: ['procurement', 'requisitions', projectId] });
@@ -32,13 +32,22 @@ export function invalidateInventoryDashboard(qc: QueryClient) {
 }
 
 /** Apply payment response to detail + list caches so the invoice screen does not refetch immediately. */
-export function patchInvoicePaymentCache(qc: QueryClient, invoice: Invoice) {
-  qc.setQueryData(['invoices', 'detail', invoice.id], invoice);
-  qc.setQueryData<Invoice[]>(['invoices', 'list', invoice.projectId], (rows) => {
+export function patchInvoicePaymentCache(qc: QueryClient, patch: InvoicePaymentPatch) {
+  qc.setQueryData<Invoice>(['invoices', 'detail', patch.id], (old) =>
+    old
+      ? {
+          ...old,
+          paidAmount: patch.paidAmount,
+          status: patch.status,
+          customerId: patch.customerId ?? old.customerId,
+        }
+      : old,
+  );
+  qc.setQueryData<Invoice[]>(['invoices', 'list', patch.projectId], (rows) => {
     if (!rows?.length) return rows;
     return rows.map((row) =>
-      row.id === invoice.id
-        ? { ...row, paidAmount: invoice.paidAmount, status: invoice.status }
+      row.id === patch.id
+        ? { ...row, paidAmount: patch.paidAmount, status: patch.status }
         : row,
     );
   });
@@ -54,7 +63,7 @@ export function invalidateInvoicePaymentSideEffects(
   void qc.invalidateQueries({ queryKey: ['ice-cream', 'cash-book'] });
   void qc.invalidateQueries({
     queryKey: ['inventory', 'analytics', 'dashboard'],
-    refetchType: 'active',
+    refetchType: 'none',
   });
   const customerId = opts?.customerId;
   if (customerId) {

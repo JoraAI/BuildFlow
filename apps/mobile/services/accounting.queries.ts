@@ -75,6 +75,13 @@ export interface Invoice {
   lineItems?: InvoiceLineItem[];
 }
 
+export type InvoicePaymentPatch = Pick<
+  Invoice,
+  'id' | 'projectId' | 'paidAmount' | 'status'
+> & {
+  customerId?: string | null;
+};
+
 export interface BillLineItem {
   resourceId?: string;
   description: string;
@@ -244,6 +251,10 @@ export function useSendInvoice() {
   });
 }
 
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 export function useRecordPayment() {
   const qc = useQueryClient();
   return useMutation({
@@ -256,10 +267,31 @@ export function useRecordPayment() {
       amount: number;
       method?: 'CASH' | 'BANK' | 'UPI' | 'CARD' | 'OTHER';
     }) =>
-      apiFetch<Invoice>(`/invoices/${id}/record-payment`, {
+      apiFetch<InvoicePaymentPatch>(`/invoices/${id}/record-payment`, {
         method: 'POST',
         body: JSON.stringify({ amount, ...(method ? { method } : {}) }),
       }),
+    onMutate: async ({ id, amount }) => {
+      await qc.cancelQueries({ queryKey: ['invoices', 'detail', id] });
+      const prev = qc.getQueryData<Invoice>(['invoices', 'detail', id]);
+      if (prev) {
+        const paidAmount = round2(prev.paidAmount + amount);
+        const status = paidAmount >= prev.total ? 'PAID' : prev.status;
+        patchInvoicePaymentCache(qc, {
+          id: prev.id,
+          projectId: prev.projectId,
+          paidAmount,
+          status,
+          customerId: prev.customerId,
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, { id }, ctx) => {
+      if (ctx?.prev) {
+        qc.setQueryData(['invoices', 'detail', id], ctx.prev);
+      }
+    },
     onSuccess: (data) => {
       patchInvoicePaymentCache(qc, data);
       invalidateInvoicePaymentSideEffects(qc, data.projectId, { customerId: data.customerId });

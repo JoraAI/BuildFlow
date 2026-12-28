@@ -22,6 +22,14 @@ import {
 import { resolveEffectiveRates } from './price-list.service';
 import { resolveCustomerIdByName } from './party.service';
 import { auditAutoCashBookPost, postAutoInventoryCashBook } from './cash-book.service';
+
+export type InvoicePaymentRecord = {
+  id: string;
+  projectId: string;
+  status: 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE';
+  paidAmount: number;
+  customerId: string | null;
+};
 import {
   CHECKOUT_MAILROOM_NOTES_MARKER,
   businessDateFromInstant,
@@ -1839,24 +1847,23 @@ export async function recordPayment(
   id: string,
   input: RecordPaymentInput,
   access: ProjectAccessCtx,
-) {
-  const existing = await prisma.invoice.findFirst({
-    where: { id, companyId },
-    select: { projectId: true, customerId: true, clientName: true },
-  });
-  if (!existing) throw ApiError.notFound('Invoice');
-  await assertCanViewProject(companyId, access.userId, access.role, existing.projectId);
-
+): Promise<InvoicePaymentRecord> {
   const payAmount = round2(input.amount);
-  const [companyRow, linkedCustomerId] = await Promise.all([
+  const [existing, companyRow] = await Promise.all([
+    prisma.invoice.findFirst({
+      where: { id, companyId },
+      select: { projectId: true, customerId: true, clientName: true },
+    }),
     prisma.company.findFirst({
       where: { id: companyId },
       select: { subscriptionPlan: true },
     }),
-    existing.customerId
-      ? Promise.resolve(existing.customerId)
-      : resolveCustomerIdByName(companyId, existing.clientName),
   ]);
+  if (!existing) throw ApiError.notFound('Invoice');
+  await assertCanViewProject(companyId, access.userId, access.role, existing.projectId);
+
+  const linkedCustomerId = existing.customerId
+    ?? (await resolveCustomerIdByName(companyId, existing.clientName));
   const inventoryTenant = companyRow?.subscriptionPlan === 'INVENTORY';
 
   const paid = await prisma.$transaction(async (tx) => {
@@ -1940,19 +1947,21 @@ export async function recordPayment(
       });
     }
 
-    const invoice = await tx.invoice.findUniqueOrThrow({
-      where: { id },
-      include: {
-        project: { select: { id: true, name: true, clientName: true } },
-        lineItems: { orderBy: { id: 'asc' } },
+    return {
+      result: {
+        id: inv.id,
+        projectId: inv.projectId,
+        status: nextStatus as InvoicePaymentRecord['status'],
+        paidAmount: expectedPaidAfter,
+        customerId: linkedCustomerId ?? inv.customerId,
       },
-    });
-    return { invoice: serialize(invoice), cashBook };
+      cashBook,
+    };
   });
   if (paid.cashBook) {
     void auditAutoCashBookPost(companyId, userId, paid.cashBook);
   }
-  return paid.invoice;
+  return paid.result;
 }
 
 export async function deleteInvoice(companyId: string, id: string, access: ProjectAccessCtx) {
