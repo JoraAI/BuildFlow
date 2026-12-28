@@ -22,6 +22,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import {
   LineEditor,
@@ -64,36 +65,36 @@ export default function InventoryInvoicesScreen() {
             Checkout opens its invoice directly so you can mark it as sent and record payment.
           </Text>
         </View>
-        <View className={`flex-row flex-wrap gap-2 ${isPhone ? 'mt-2 w-full' : ''}`}>
-          <Button
-            label="Export to Tally"
-            variant="secondary"
-            size="sm"
-            className={isPhone ? 'flex-grow' : undefined}
-            onPress={() => {
-              if (projectId) void downloadTallyXml(projectId);
-            }}
-          />
-          <Button
-            label="Download outstanding"
-            variant="secondary"
-            size="sm"
-            className={isPhone ? 'flex-grow' : undefined}
-            onPress={() =>
-              void downloadOutstandingPdf('receivable', {
-                status: filters.status,
-                q: filters.debouncedQuery,
-              })
-            }
-          />
-          <Button
-            label="New invoice"
-            variant="accent"
-            size="sm"
-            className={isPhone ? 'flex-grow' : undefined}
-            onPress={() => setCreateOpen(true)}
-          />
-        </View>
+        <RowActionsMenu
+          title="Invoice actions"
+          items={[
+            {
+              key: 'tally',
+              label: 'Export to Tally',
+              icon: 'cloud-upload-outline',
+              onPress: () => {
+                if (projectId) void downloadTallyXml(projectId);
+              },
+            },
+            {
+              key: 'outstanding',
+              label: 'Download outstanding',
+              icon: 'download-outline',
+              onPress: () =>
+                void downloadOutstandingPdf('receivable', {
+                  status: filters.status,
+                  q: filters.debouncedQuery,
+                }),
+            },
+            {
+              key: 'new',
+              label: 'New invoice',
+              icon: 'add-circle-outline',
+              tone: 'accent',
+              onPress: () => setCreateOpen(true),
+            },
+          ]}
+        />
       </View>
 
       <InventoryFilterBar
@@ -177,7 +178,7 @@ function NewInvoiceModal({
   const { isPhone } = useViewport();
   const { data: company } = useCompany();
   const { data: customers } = useCustomers();
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resources: Array<{
     id: string;
     name: string;

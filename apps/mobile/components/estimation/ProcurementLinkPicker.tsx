@@ -13,7 +13,14 @@ import { View, Text, ScrollView, Pressable, ActivityIndicator, Switch } from 're
 import { Ionicons } from '@expo/vector-icons';
 import { AdaptiveSheet } from '@/components/layout/AdaptiveSheet';
 import { SearchBar } from '@/components/ui';
-import { useMaterials, useRateAnalyses, type Resource, type RateAnalysis } from '@/services/estimate.queries';
+import {
+  useMaterials,
+  useRateAnalyses,
+  useResource,
+  MATERIALS_PAGE_SIZE,
+  type Resource,
+  type RateAnalysis,
+} from '@/services/estimate.queries';
 import type { ResolvedMaterialRate } from '@buildflow/shared';
 import { MaterialThumbnail } from '@/components/materials/MaterialThumbnail';
 import { apiFetch } from '@/lib/api-client';
@@ -69,15 +76,9 @@ export function ProcurementLinkPicker({
     return () => clearTimeout(timer);
   }, [search]);
 
-  // Resolve display names for inline summary
-  const { data: materialsData } = useMaterials({ limit: 300, enabled: true });
+  const { data: linkedResource } = useResource(value.resourceId);
   const { data: rateAnalysesData } = useRateAnalyses();
-  const allMaterials = materialsData?.data ?? [];
   const allRateAnalyses = rateAnalysesData ?? [];
-
-  const linkedResource = value.resourceId
-    ? allMaterials.find((m: Resource) => m.id === value.resourceId)
-    : undefined;
   const linkedRa = value.rateAnalysisId
     ? allRateAnalyses.find((r: RateAnalysis) => r.id === value.rateAnalysisId)
     : undefined;
@@ -85,7 +86,7 @@ export function ProcurementLinkPicker({
   // Sheet data (fetch/search only when sheet open)
   const { data: sheetMaterialsData, isLoading: materialsLoading } = useMaterials({
     search: debouncedSearch,
-    limit: 200,
+    limit: MATERIALS_PAGE_SIZE,
     enabled: sheetOpen && segment === 'material',
   });
   const sheetMaterials = sheetMaterialsData?.data ?? [];

@@ -5,7 +5,7 @@ import type { Request, Response } from 'express';
 import type { Role } from '@buildflow/shared';
 import * as billService from '../services/bill.service';
 import { extractBillFromFile, extractBillsFromFiles } from '../services/bill-extract.service';
-import { ok, created } from '../utils/response';
+import { ok, created, okList, buildMeta } from '../utils/response';
 import { recordAudit } from '../utils/audit';
 import { ApiError } from '../utils/errors';
 
@@ -19,12 +19,25 @@ function accessOf(req: Request): billService.ProjectAccessCtx {
 }
 
 export async function list(req: Request, res: Response) {
-  const data = await billService.listBills(
-    req.user!.companyId,
-    accessOf(req),
-    resolveProjectId(req),
-    req.query.status as string | undefined,
-  );
+  const companyId = req.user!.companyId;
+  const projectId = resolveProjectId(req);
+  const status = req.query.status as string | undefined;
+  const pageRaw = req.query.page;
+  const limitRaw = req.query.limit;
+  if (pageRaw != null && limitRaw != null) {
+    const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+    const result = await billService.listBillsPaginated(companyId, accessOf(req), {
+      projectId,
+      status,
+      search: search || undefined,
+      page,
+      limit,
+    });
+    return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+  }
+  const data = await billService.listBills(companyId, accessOf(req), projectId, status);
   return ok(res, data);
 }
 

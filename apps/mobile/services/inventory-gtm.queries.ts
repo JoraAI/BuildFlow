@@ -4,8 +4,39 @@
  * 9.1 Customer price lists · 9.2 Quote → SO · 9.4 payment reminders · 9.3 PDFs.
  * All routes are inventory-gated server-side (construction → 403).
  */
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  useInfiniteQuery,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { apiFetch, apiFetchList } from '@/lib/api-client';
+
+export const QUOTES_PAGE_SIZE = 50;
+
+const quoteKeys = {
+  all: ['inventory', 'quotes'] as const,
+  pipeline: ['inventory', 'quotes', 'pipeline'] as const,
+  infinite: (opts: { search?: string; status?: string }) =>
+    [...quoteKeys.all, 'infinite', opts.search ?? '', opts.status ?? 'ALL'] as const,
+};
+
+export interface QuotePipelineSummary {
+  totalCount: number;
+  totalValue: number;
+  acceptedValue: number;
+  pendingValue: number;
+}
+
+export function useQuotePipelineSummary() {
+  return useQuery<QuotePipelineSummary>({
+    queryKey: quoteKeys.pipeline,
+    queryFn: () => apiFetch<QuotePipelineSummary>('/inventory/quotes/pipeline-summary'),
+  });
+}
+
+export type QuotesListResult = { data: Quote[]; meta: { page: number; limit: number; total: number; totalPages: number } };
 
 export interface PriceRow {
   id: string;
@@ -42,7 +73,13 @@ export interface Quote {
   total: number;
   notes: string | null;
   salesOrderId: string | null;
+  /** Present on paginated list rows; full lines load via `useQuoteDetail`. */
+  lineCount?: number;
   lines: QuoteLine[];
+}
+
+export function quoteLineCount(q: Pick<Quote, 'lines' | 'lineCount'>): number {
+  return q.lineCount ?? q.lines.length;
 }
 
 export function usePriceList() {
@@ -98,8 +135,47 @@ export function useEffectiveRates(customerId?: string) {
 
 export function useQuotes() {
   return useQuery<Quote[]>({
-    queryKey: ['inventory', 'quotes'],
+    queryKey: quoteKeys.all,
     queryFn: () => apiFetch<Quote[]>('/inventory/quotes'),
+  });
+}
+
+export function useQuoteDetail(id: string | undefined, enabled = true) {
+  return useQuery<Quote>({
+    queryKey: [...quoteKeys.all, 'detail', id] as const,
+    queryFn: () => apiFetch<Quote>(`/inventory/quotes/${id}`),
+    enabled: Boolean(id) && enabled,
+  });
+}
+
+export function useQuotesInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery<
+    QuotesListResult,
+    Error,
+    InfiniteData<QuotesListResult>,
+    ReturnType<typeof quoteKeys.infinite>,
+    number
+  >({
+    queryKey: quoteKeys.infinite({ search, status }),
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({
+        page: String(page),
+        limit: String(QUOTES_PAGE_SIZE),
+      });
+      if (search) qs.set('search', search);
+      if (status && status !== 'ALL') qs.set('status', status);
+      const { data, meta } = await apiFetchList<Quote>(`/inventory/quotes?${qs}`, { signal });
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => {
+      const { page, totalPages } = last.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    enabled: opts?.enabled !== false,
   });
 }
 
@@ -116,9 +192,15 @@ export function useCreateQuote() {
       lines: Array<{ resourceId: string; quantity: number; unit: string; rate: number; gstRate?: number }>;
     }) => apiFetch<Quote>('/inventory/quotes', { method: 'POST', body: JSON.stringify(input) }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['inventory', 'quotes'] });
+      void qc.invalidateQueries({ queryKey: quoteKeys.all });
+      void qc.invalidateQueries({ queryKey: quoteKeys.pipeline });
     },
   });
+}
+
+function invalidateQuoteLists(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: quoteKeys.all });
+  void qc.invalidateQueries({ queryKey: quoteKeys.pipeline });
 }
 
 export function useQuoteAction() {
@@ -126,7 +208,10 @@ export function useQuoteAction() {
   return useMutation({
     mutationFn: ({ id, action }: { id: string; action: 'send' | 'accept' | 'reject' }) =>
       apiFetch<Quote>(`/inventory/quotes/${id}/action`, { method: 'POST', body: JSON.stringify({ action }) }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inventory', 'quotes'] }),
+    onSuccess: (_d, v) => {
+      invalidateQuoteLists(qc);
+      void qc.invalidateQueries({ queryKey: [...quoteKeys.all, 'detail', v.id] as const });
+    },
   });
 }
 
@@ -136,7 +221,8 @@ export function useQuoteToSalesOrder() {
     mutationFn: (id: string) =>
       apiFetch<{ salesOrder: unknown; quote: Quote }>(`/inventory/quotes/${id}/sales-order`, { method: 'POST' }),
     onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['inventory', 'quotes'] });
+      void qc.invalidateQueries({ queryKey: quoteKeys.all });
+      void qc.invalidateQueries({ queryKey: quoteKeys.pipeline });
       // Phase 9.2: keep the Sales Orders tab in sync (transactionKeys.salesOrders).
       void qc.invalidateQueries({ queryKey: ['transactions', 'sales-orders'] });
     },

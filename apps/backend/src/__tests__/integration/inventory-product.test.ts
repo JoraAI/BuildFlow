@@ -2784,6 +2784,79 @@ describe('INVENTORY_PRODUCT (integration)', () => {
     expect(again.status).toBe(400);
   });
 
+  it('9.2b quotes list pagination + search (page/limit)', async () => {
+    const itemRes = await authPost(invToken, '/api/resources', {
+      name: `Paged Quote Item ${suffix}`,
+      type: 'MATERIAL',
+      unit: 'bag',
+      rate: 50,
+      gstRate: 18,
+    });
+    expect(itemRes.status).toBe(201);
+    const itemId = itemRes.body.data.id as string;
+
+    const uniqueCustomer = `PagedCust ${suffix}`;
+    const q1 = await authPost(invToken, '/api/inventory/quotes', {
+      customerName: uniqueCustomer,
+      quoteDate: '2026-08-13',
+      lines: [{ resourceId: itemId, quantity: 1, unit: 'bag', rate: 50, gstRate: 18 }],
+    });
+    expect(q1.status).toBe(201);
+    await authPost(invToken, `/api/inventory/quotes/${q1.body.data.id as string}/action`, { action: 'send' });
+
+    const page1 = await authGet(invToken, '/api/inventory/quotes?page=1&limit=1');
+    expect(page1.status).toBe(200);
+    expect(page1.body.meta?.total).toBeGreaterThanOrEqual(1);
+    expect(page1.body.meta?.limit).toBe(1);
+    expect(Array.isArray(page1.body.data)).toBe(true);
+    expect(page1.body.data).toHaveLength(1);
+
+    const searchHit = await authGet(
+      invToken,
+      `/api/inventory/quotes?page=1&limit=50&search=${encodeURIComponent(uniqueCustomer)}`,
+    );
+    expect(searchHit.status).toBe(200);
+    const ids = (searchHit.body.data as Array<{ customerName: string }>).map((r) => r.customerName);
+    expect(ids.some((n) => n.includes(uniqueCustomer))).toBe(true);
+
+    const pipeline = await authGet(invToken, '/api/inventory/quotes/pipeline-summary');
+    expect(pipeline.status).toBe(200);
+    expect(typeof pipeline.body.data.totalCount).toBe('number');
+
+    const detail = await authGet(invToken, `/api/inventory/quotes/${q1.body.data.id as string}`);
+    expect(detail.status).toBe(200);
+    expect(Array.isArray(detail.body.data.lines)).toBe(true);
+    expect(detail.body.data.lines.length).toBeGreaterThanOrEqual(1);
+    expect(page1.body.data[0].lines).toEqual([]);
+  });
+
+  it('AR invoices list pagination (page/limit + search)', async () => {
+    const clientName = `PagedInvClient ${suffix}`;
+    const invRes = await authPost(invToken, `/api/projects/${defaultProjectId}/invoices`, {
+      invoiceNumber: `PAGED-INV-${suffix}`,
+      projectId: defaultProjectId,
+      clientName,
+      invoiceDate: '2026-08-14',
+      dueDate: '2026-08-29',
+      lineItems: [{ description: 'Paged line', quantity: 1, unit: 'nos', rate: 100, gstRate: 18 }],
+    });
+    expect(invRes.status).toBe(201);
+
+    const page1 = await authGet(invToken, `/api/projects/${defaultProjectId}/invoices?page=1&limit=1`);
+    expect(page1.status).toBe(200);
+    expect(page1.body.meta?.limit).toBe(1);
+    expect(page1.body.meta?.total).toBeGreaterThanOrEqual(1);
+    expect(page1.body.data).toHaveLength(1);
+
+    const searchRes = await authGet(
+      invToken,
+      `/api/projects/${defaultProjectId}/invoices?page=1&limit=50&search=${encodeURIComponent(clientName)}`,
+    );
+    expect(searchRes.status).toBe(200);
+    const names = (searchRes.body.data as Array<{ clientName: string }>).map((r) => r.clientName);
+    expect(names.some((n) => n.includes(clientName))).toBe(true);
+  });
+
   it('9.3 SO / DC / GRN PDFs download as application/pdf (inventory gated)', async () => {
     const itemRes = await authPost(invToken, '/api/resources', {
       name: `PDF Item ${suffix}`,

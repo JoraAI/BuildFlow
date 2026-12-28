@@ -12,6 +12,9 @@ import {
 import {
   createQuote,
   listQuotes,
+  listQuotesPaginated,
+  getQuotePipelineSummary,
+  getQuote,
   updateQuoteStatus,
   createSalesOrderFromQuote,
 } from '../services/quote.service';
@@ -24,7 +27,7 @@ import {
   reportCreditNote,
   reportDebitNote,
 } from '../services/pdf-report.service';
-import { ok, created } from '../utils/response';
+import { ok, created, okList, buildMeta } from '../utils/response';
 import { recordAudit } from '../utils/audit';
 
 /* ── 9.1 Customer price lists ─────────────────────────────────────── */
@@ -92,9 +95,42 @@ export async function createQuoteCtrl(req: Request, res: Response, next: NextFun
   }
 }
 
+export async function getQuoteCtrl(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getQuote(companyId, userId, role, req.params.id));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function quotePipelineSummaryCtrl(req: Request, res: Response, next: NextFunction) {
+  try {
+    const { companyId, id: userId, role } = req.user!;
+    ok(res, await getQuotePipelineSummary(companyId, userId, role));
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function listQuotesCtrl(req: Request, res: Response, next: NextFunction) {
   try {
     const { companyId, id: userId, role } = req.user!;
+    const pageRaw = req.query.page;
+    const limitRaw = req.query.limit;
+    if (pageRaw != null && limitRaw != null) {
+      const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
+      const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined;
+      const result = await listQuotesPaginated(companyId, userId, role, {
+        page,
+        limit,
+        search: search || undefined,
+        status: status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
     const quotes = await listQuotes(companyId, userId, role);
     ok(res, quotes);
   } catch (err) {

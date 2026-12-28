@@ -17,8 +17,8 @@ import { useViewport } from '@/hooks/useViewport';
 import {
   useEstimate,
   useEstimateMutations,
-  useMaterials,
   useRateAnalyses,
+  useResource,
   type EstimateItem,
   type EstimateSection,
   type Resource,
@@ -101,8 +101,6 @@ export function EstimateBuildStep({
   const [showTemplates, setShowTemplates] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{ kind: 'item' | 'section'; id: string } | null>(null);
   const { data: estimate, isLoading } = useEstimate(estimateId);
-  const { data: materialsData } = useMaterials({ limit: 300 });
-  const materials = materialsData?.data ?? [];
   const { data: rateAnalysesData } = useRateAnalyses();
   const rateAnalyses = rateAnalysesData ?? [];
 
@@ -329,7 +327,6 @@ export function EstimateBuildStep({
                   key={it.id}
                   item={it}
                   mut={mut}
-                  materials={materials}
                   rateAnalyses={rateAnalyses}
                   projectId={projectId}
                   confirmRemove={pendingDelete?.kind === 'item' && pendingDelete.id === it.id}
@@ -399,7 +396,6 @@ export function EstimateBuildStep({
 function EditableLineItem({
   item,
   mut,
-  materials,
   rateAnalyses,
   projectId,
   confirmRemove,
@@ -407,7 +403,6 @@ function EditableLineItem({
 }: {
   item: EstimateItem;
   mut: ReturnType<typeof useEstimateMutations>;
-  materials: Resource[];
   rateAnalyses: RateAnalysis[];
   projectId?: string;
   confirmRemove: boolean;
@@ -422,7 +417,8 @@ function EditableLineItem({
   const [rateAnalysisId, setRateAnalysisId] = useState(item.rateAnalysisId ?? '');
   const [rateSource, setRateSource] = useState<string | undefined>(undefined);
 
-  const linkedResource = materials.find((m) => m.id === (resourceId || item.resourceId));
+  const linkedResourceId = resourceId || item.resourceId || undefined;
+  const { data: linkedResource } = useResource(linkedResourceId);
   const linkedRa = rateAnalyses.find((r) => r.id === (rateAnalysisId || item.rateAnalysisId));
 
   async function clearLink() {

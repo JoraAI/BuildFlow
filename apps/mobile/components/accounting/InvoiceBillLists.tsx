@@ -16,8 +16,8 @@ import { inventoryPageListPadding } from '@/components/inventory/InventoryScreen
 import { useViewport } from '@/hooks/useViewport';
 import { usePermission } from '@/hooks/usePermission';
 import {
-  useInvoices,
-  useBills,
+  useInvoicesInfinite,
+  useBillsInfinite,
   useApproveBill,
   useRejectBill,
   useSendInvoice,
@@ -28,6 +28,7 @@ import { formatINR, formatDate, daysBetween } from '@/utils/format';
 import { confirmAsync, alertAsync } from '@/utils/confirm';
 import { billDetailHref, invoiceDetailHref, DISMISS } from '@/utils/navigation';
 import { COLORS } from '@/constants';
+import { RowActionsMenu } from '@/components/inventory/RowActionsMenu';
 
 /** Match Sales / Parties desktop column rhythm. */
 const DOC_COL = {
@@ -168,12 +169,25 @@ export function ProjectInvoicesList({
   const tableMode = isTablet || isDesktop;
   const canSend = usePermission('invoice.create');
   const { busy, run } = useBusy();
-  const { data: invoices, isLoading, isFetching, refetch } = useInvoices(projectId);
   const sendInvoice = useSendInvoice();
   const [internalFilter, setInternalFilter] = useState<string>('ALL');
   const controlled = controlledStatus != null && onStatusChange != null;
   const filter = controlled ? controlledStatus : internalFilter;
   const setFilter = controlled ? onStatusChange! : setInternalFilter;
+  const q = query.trim();
+
+  const {
+    data: invoicePages,
+    isLoading,
+    isFetching,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInvoicesInfinite(projectId, {
+    status: filter !== 'ALL' ? filter : undefined,
+    search: q || undefined,
+  });
 
   useEffect(() => {
     if (controlled) return;
@@ -183,14 +197,7 @@ export function ProjectInvoicesList({
   const detailReturnTo =
     returnTo ?? (embedded ? `/accounting/project/${projectId}?tab=invoices` : DISMISS.accounting);
 
-  const q = query.trim().toLowerCase();
-  const filtered = (invoices ?? []).filter((inv: Invoice) => {
-    if (filter !== 'ALL' && inv.status !== filter) return false;
-    if (!q) return true;
-    return [inv.invoiceNumber, inv.clientName, inv.clientPhone]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q));
-  });
+  const filtered = invoicePages?.pages.flatMap((p) => p.data) ?? [];
 
   if (isLoading) {
     return (
@@ -238,6 +245,10 @@ export function ProjectInvoicesList({
         keyExtractor={(item) => item.id}
         scrollEnabled={!embedded ? !tableMode : true}
         refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refetch} />}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.4}
         contentContainerClassName={embedded || tableMode ? undefined : 'px-4 pt-2'}
         contentContainerStyle={
           tableMode
@@ -314,13 +325,26 @@ export function ProjectBillsList({
   const { isTablet, isDesktop } = useViewport();
   const tableMode = isTablet || isDesktop;
   const { busy, run } = useBusy();
-  const { data: bills, isLoading, isFetching, refetch } = useBills(projectId);
   const approve = useApproveBill();
   const reject = useRejectBill();
   const [internalFilter, setInternalFilter] = useState<string>('ALL');
   const controlled = controlledStatus != null && onStatusChange != null;
   const filter = controlled ? controlledStatus : internalFilter;
   const setFilter = controlled ? onStatusChange! : setInternalFilter;
+  const q = query.trim();
+
+  const {
+    data: billPages,
+    isLoading,
+    isFetching,
+    refetch,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useBillsInfinite(projectId, {
+    status: filter !== 'ALL' ? filter : undefined,
+    search: q || undefined,
+  });
 
   useEffect(() => {
     if (controlled) return;
@@ -330,14 +354,7 @@ export function ProjectBillsList({
   const detailReturnTo =
     returnTo ?? (embedded ? `/accounting/project/${projectId}?tab=bills` : DISMISS.accounting);
 
-  const q = query.trim().toLowerCase();
-  const filtered = (bills ?? []).filter((b: Bill) => {
-    if (filter !== 'ALL' && b.status !== filter) return false;
-    if (!q) return true;
-    return [b.billNumber, b.vendorName, b.category]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q));
-  });
+  const filtered = billPages?.pages.flatMap((p) => p.data) ?? [];
 
   if (isLoading) {
     return (
@@ -399,6 +416,10 @@ export function ProjectBillsList({
         keyExtractor={(item) => item.id}
         scrollEnabled={!embedded ? !tableMode : true}
         refreshControl={<RefreshControl refreshing={isFetching} onRefresh={refetch} />}
+        onEndReached={() => {
+          if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+        }}
+        onEndReachedThreshold={0.4}
         contentContainerClassName={embedded || tableMode ? undefined : 'px-4 pt-2'}
         contentContainerStyle={
           tableMode
@@ -464,10 +485,6 @@ function InvoiceRow({
       ? Math.abs(daysBetween(new Date(), item.dueDate))
       : 0;
   const balance = item.total - item.paidAmount;
-  const actions =
-    canSend && item.status === 'DRAFT' && onSend ? (
-      <Button label="Confirm" size="sm" variant="primary" onPress={onSend} />
-    ) : null;
 
   if (tableMode) {
     return (
@@ -507,8 +524,29 @@ function InvoiceRow({
         <Text className={`${DOC_COL.total} text-sm font-semibold text-text text-right`}>
           {formatINR(item.total)}
         </Text>
-        <View className={`${DOC_COL.actions} flex-row flex-wrap justify-end gap-2 pl-2`}>
-          {actions}
+        <View className={`${DOC_COL.actions} flex-row justify-end pl-2`}>
+          <RowActionsMenu
+            title={item.invoiceNumber}
+            items={[
+              {
+                key: 'open',
+                label: 'Open invoice',
+                icon: 'open-outline',
+                onPress,
+              },
+              ...(canSend && item.status === 'DRAFT' && onSend
+                ? ([
+                    {
+                      key: 'confirm',
+                      label: 'Confirm draft',
+                      icon: 'checkmark-circle-outline' as const,
+                      tone: 'accent' as const,
+                      onPress: onSend,
+                    },
+                  ] as const)
+                : []),
+            ]}
+          />
         </View>
       </Pressable>
     );
@@ -626,18 +664,31 @@ function BillRow({
         <Text className={`${DOC_COL.total} text-sm font-semibold text-text text-right`}>
           {formatINR(item.total)}
         </Text>
-        <View className={`${DOC_COL.actions} flex-row flex-wrap justify-end gap-2 pl-2`}>
-          {showActions ? (
-            <>
-              <Button
-                label={item.status === 'DRAFT' ? 'Confirm' : 'Approve'}
-                variant="primary"
-                size="sm"
-                onPress={onApprove}
-              />
-              <Button label="Reject" variant="danger" size="sm" onPress={onReject} />
-            </>
-          ) : null}
+        <View className={`${DOC_COL.actions} flex-row justify-end pl-2`}>
+          <RowActionsMenu
+            title={item.billNumber}
+            items={[
+              { key: 'open', label: 'Open bill', icon: 'open-outline', onPress },
+              ...(showActions
+                ? ([
+                    {
+                      key: 'approve',
+                      label: item.status === 'DRAFT' ? 'Confirm draft' : 'Approve',
+                      icon: 'checkmark-circle-outline' as const,
+                      tone: 'accent' as const,
+                      onPress: onApprove,
+                    },
+                    {
+                      key: 'reject',
+                      label: 'Reject',
+                      icon: 'close-circle-outline' as const,
+                      tone: 'danger' as const,
+                      onPress: onReject,
+                    },
+                  ] as const)
+                : []),
+            ]}
+          />
         </View>
       </Pressable>
     );

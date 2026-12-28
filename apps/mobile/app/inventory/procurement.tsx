@@ -106,7 +106,9 @@ export default function InventoryProcurementScreen() {
   const [scanInvoiceOpen, setScanInvoiceOpen] = useState(false);
 
   const { data: requisitions, isLoading: reqLoading, refetch } = useRequisitions(projectId);
-  const { data: resources } = useResources();
+  const catalogNeeded =
+    createIndentOpen || createPoOpen || recordGrnOpen || scanInvoiceOpen;
+  const { data: resources } = useResources({ enabled: catalogNeeded });
   const createRequisition = useCreateRequisition(projectId);
   const createPo = useCreatePurchaseOrder(projectId);
   const approvePo = useApprovePurchaseOrder(projectId);
@@ -1473,7 +1475,7 @@ function CreatePOModal({
   const approved = requisitions.filter(indentAvailableForNewPo);
   const vendorsQ = useVendors();
   const vendors = ((vendorsQ.data ?? []) as PartyRow[]).filter((v) => v.isActive);
-  const { data: resourceData } = useResources();
+  const { data: resourceData } = useResources({ enabled: open });
   const resourcesById = useMemo(() => {
     const map = new Map<string, Resource>();
     for (const r of resourceData?.data ?? []) map.set(r.id, r);

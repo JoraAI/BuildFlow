@@ -5,8 +5,22 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  useInfiniteQuery,
+  type InfiniteData,
 } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import { apiFetch, apiFetchList } from '@/lib/api-client';
+
+export const INVOICES_PAGE_SIZE = 50;
+export const BILLS_PAGE_SIZE = 50;
+
+type InvoiceListResult = {
+  data: Invoice[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+};
+type BillListResult = {
+  data: Bill[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+};
 import { invalidateProjectBoq, invalidateProjectCore, invalidateBillPaymentImpact, invalidateAnalyticsDashboard } from '@/lib/project-query-invalidation';
 
 // ---------------------------------------------------------------------------
@@ -192,6 +206,39 @@ export function useInvoices(projectId: string) {
   });
 }
 
+export function useInvoicesInfinite(
+  projectId: string,
+  opts?: { status?: string; search?: string; enabled?: boolean },
+) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status;
+  return useInfiniteQuery<
+    InvoiceListResult,
+    Error,
+    InfiniteData<InvoiceListResult>,
+    readonly ['invoices', 'list', string, 'infinite', string, string],
+    number
+  >({
+    queryKey: ['invoices', 'list', projectId, 'infinite', search, status ?? ''] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({ page: String(page), limit: String(INVOICES_PAGE_SIZE) });
+      if (search) qs.set('search', search);
+      if (status) qs.set('status', status);
+      const { data, meta } = await apiFetchList<Invoice>(`/projects/${projectId}/invoices?${qs}`, {
+        signal,
+      });
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => {
+      const { page, totalPages } = last.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    enabled: !!projectId && opts?.enabled !== false,
+  });
+}
+
 export function useInvoice(id: string) {
   return useQuery({
     queryKey: ['invoices', 'detail', id] as const,
@@ -273,6 +320,37 @@ export function useBills(projectId: string) {
     queryKey: ['bills', 'list', projectId] as const,
     queryFn: () => apiFetch<Bill[]>(`/projects/${projectId}/bills`),
     enabled: !!projectId,
+  });
+}
+
+export function useBillsInfinite(
+  projectId: string,
+  opts?: { status?: string; search?: string; enabled?: boolean },
+) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status;
+  return useInfiniteQuery<
+    BillListResult,
+    Error,
+    InfiniteData<BillListResult>,
+    readonly ['bills', 'list', string, 'infinite', string, string],
+    number
+  >({
+    queryKey: ['bills', 'list', projectId, 'infinite', search, status ?? ''] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const qs = new URLSearchParams({ page: String(page), limit: String(BILLS_PAGE_SIZE) });
+      if (search) qs.set('search', search);
+      if (status) qs.set('status', status);
+      const { data, meta } = await apiFetchList<Bill>(`/projects/${projectId}/bills?${qs}`, { signal });
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => {
+      const { page, totalPages } = last.meta;
+      return page < totalPages ? page + 1 : undefined;
+    },
+    enabled: !!projectId && opts?.enabled !== false,
   });
 }
 

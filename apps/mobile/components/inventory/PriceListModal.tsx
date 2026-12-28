@@ -23,7 +23,7 @@ export function PriceListModal({
   const { data: rows, isLoading } = usePriceList();
   const upsert = useUpsertPrice();
   const remove = useDeletePrice();
-  const { data: resources } = useResources();
+  const { data: resources } = useResources({ enabled: open });
   const { data: customers } = useCustomers();
 
   const [resourceId, setResourceId] = useState('');

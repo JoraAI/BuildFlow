@@ -573,18 +573,16 @@ export default function InventoryStockScreen() {
             ? undefined
             : () => router.push(inventoryMaterialsHref({ q: stockSearch.trim() || undefined }) as never)
         }
+        tertiaryLabel={
+          !isPhone && stockAdjustEnabled
+            ? translate('inventory.stock.importOpening', 'Import opening stock')
+            : undefined
+        }
+        onTertiary={
+          !isPhone && stockAdjustEnabled ? () => setOpeningOpen(true) : undefined
+        }
+        tertiaryDisabled={buffering}
       />
-      {!isPhone && stockAdjustEnabled ? (
-        <View className="px-4 pb-1 shrink-0 flex-row justify-end">
-          <Button
-            label={translate('inventory.stock.importOpening', 'Import opening stock')}
-            variant="secondary"
-            size="sm"
-            disabled={buffering}
-            onPress={() => setOpeningOpen(true)}
-          />
-        </View>
-      ) : null}
 
       {!isPhone && multiWarehouseEnabled ? (
         <View className="px-4 pb-3 shrink-0">{filtersBlock}</View>

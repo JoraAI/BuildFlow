@@ -15,7 +15,7 @@ import { OfflineBanner } from '@/components/common/OfflineBanner';
 import { useViewport } from '@/hooks/useViewport';
 import { confirmAsync, alertAsync } from '@/utils/confirm';
 import { SummaryBreakdownCard } from '@/components/ui';
-import { useEstimate, useEstimateMutations, useExportEstimate, useSubEstimates, useCreateSubEstimate, useRateAnalysis, useMaterials, useEstimateVariations, type EstimateSection, type EstimateItem, type SubEstimateRow, type EstimateVariationRow, type RateAnalysisComponent, type Resource } from '@/services/estimate.queries';
+import { useEstimate, useEstimateMutations, useExportEstimate, useSubEstimates, useCreateSubEstimate, useRateAnalysis, useResource, useEstimateVariations, type EstimateSection, type EstimateItem, type SubEstimateRow, type EstimateVariationRow, type RateAnalysisComponent } from '@/services/estimate.queries';
 import { useProject } from '@/services/project.queries';
 import { useAuthStore } from '@/stores/auth.store';
 import { formatINR, formatDate } from '@/utils/format';
@@ -157,9 +157,7 @@ function SubEstimatesSection({ parentEstimateId }: { parentEstimateId: string })
 function LineItemWithBreakdown({ item }: { item: EstimateItem }) {
   const [expanded, setExpanded] = useState(false);
   const { data: raDetail } = useRateAnalysis(item.rateAnalysisId ?? '');
-  const { data: materialsData } = useMaterials({ limit: 300 });
-  const materials = materialsData?.data ?? [];
-  const linkedMaterial = item.resourceId ? materials.find((m: Resource) => m.id === item.resourceId) : undefined;
+  const { data: linkedMaterial } = useResource(item.resourceId ?? undefined);
   const hasRA = !!item.rateAnalysisId;
   const hasMaterial = !!item.resourceId || !!linkedMaterial;
 

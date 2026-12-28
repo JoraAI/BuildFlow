@@ -50,7 +50,6 @@ export default function ManufacturerProductionScreen() {
   const recipesQ = useRecipes(enabled);
   const productionQ = useProductionBatches(enabled);
   const salesQ = useSalesDashboard(enabled);
-  const resourcesQ = useResources();
 
   const createRecipe = useCreateRecipe();
   const updateRecipe = useUpdateRecipe();
@@ -71,6 +70,10 @@ export default function ManufacturerProductionScreen() {
   const [batchQty, setBatchQty] = useState('100');
   const [batchWastage, setBatchWastage] = useState('0');
   const [batchCode, setBatchCode] = useState(`B-${Date.now().toString().slice(-6)}`);
+
+  const resourcesQ = useResources({
+    enabled: enabled && (editingRecipeId !== null || tab === 'production'),
+  });
 
   // useResources() returns { data: Resource[] } (list envelope), not a bare array.
   const resources = useMemo<Resource[]>(

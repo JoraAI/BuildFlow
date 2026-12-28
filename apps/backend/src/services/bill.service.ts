@@ -162,6 +162,38 @@ function extractBillSnapshotLines(snapshot: Prisma.JsonValue | null | undefined)
 
 export type BillListItem = ReturnType<typeof serializeBill>;
 
+export async function listBillsPaginated(
+  companyId: string,
+  access: ProjectAccessCtx,
+  opts: { projectId?: string; status?: string; search?: string; page: number; limit: number },
+): Promise<{ rows: BillListItem[]; total: number; page: number; limit: number }> {
+  const where: Record<string, unknown> = { companyId };
+  if ((await applyProjectListScope(companyId, access, where, opts.projectId)) === 'empty') {
+    return { rows: [], total: 0, page: opts.page, limit: opts.limit };
+  }
+  if (opts.status) where.status = opts.status;
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { billNumber: { contains: search, mode: 'insensitive' } },
+      { vendorName: { contains: search, mode: 'insensitive' } },
+    ];
+  }
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(100, Math.max(1, opts.limit));
+  const [bills, total] = await Promise.all([
+    prisma.bill.findMany({
+      where,
+      orderBy: { billDate: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: { project: { select: { id: true, name: true } } },
+    }),
+    prisma.bill.count({ where }),
+  ]);
+  return { rows: bills.map(serializeBill), total, page, limit };
+}
+
 export async function listBills(
   companyId: string,
   access: ProjectAccessCtx,

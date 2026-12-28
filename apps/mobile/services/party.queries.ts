@@ -76,18 +76,28 @@ export function useVendorLedger(vendorId: string) {
   });
 }
 
-function useList<T>(key: readonly unknown[], path: string, enabled = true) {
-  return useQuery<T[]>({
-    queryKey: key as readonly string[],
-    queryFn: () => apiFetch<T[]>(path),
-    enabled,
-  });
+function buildPartyQuery(search?: string, status?: string): string {
+  const params = new URLSearchParams();
+  const q = search?.trim();
+  if (q) params.set('search', q);
+  if (status === 'ACTIVE') params.set('active', 'true');
+  if (status === 'INACTIVE') params.set('active', 'false');
+  params.set('limit', '500');
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
 }
 
 /* ── Customers ─────────────────────────────────────────────────────── */
 
-export function useCustomers() {
-  return useList<PartyRow>(partyKeys.customers, '/inventory/parties/customers');
+export function useCustomers(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useQuery<PartyRow[]>({
+    queryKey: [...partyKeys.customers, search, status] as const,
+    queryFn: () =>
+      apiFetch<PartyRow[]>(`/inventory/parties/customers${buildPartyQuery(search, status)}`),
+    enabled: opts?.enabled !== false,
+  });
 }
 
 export function useCreateCustomer() {
@@ -128,8 +138,15 @@ export function useDeleteCustomer() {
 
 /* ── Vendors ───────────────────────────────────────────────────────── */
 
-export function useVendors() {
-  return useList<PartyRow>(partyKeys.vendors, '/inventory/parties/vendors');
+export function useVendors(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useQuery<PartyRow[]>({
+    queryKey: [...partyKeys.vendors, search, status] as const,
+    queryFn: () =>
+      apiFetch<PartyRow[]>(`/inventory/parties/vendors${buildPartyQuery(search, status)}`),
+    enabled: opts?.enabled !== false,
+  });
 }
 
 export function useCreateVendor() {
