@@ -252,6 +252,25 @@ export function emptyDraftLine(): DraftLine {
   return { key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' };
 }
 
+function initialDraftLines(): DraftLine[] {
+  return [emptyDraftLine()];
+}
+
+/** Changing fulfillment warehouse invalidates line picks and on-hand hints for the prior store. */
+function applyFulfillmentWarehouseChange(
+  nextId: string,
+  prevId: string,
+  setLocationId: (id: string) => void,
+  setLines: React.Dispatch<React.SetStateAction<DraftLine[]>>,
+  clearError?: () => void,
+) {
+  if (prevId && prevId !== nextId) {
+    setLines(initialDraftLines());
+    clearError?.();
+  }
+  setLocationId(nextId);
+}
+
 /** Inline add control — bottom-right, directly under the line table or card list. */
 export function LineAddRowButton({
   onPress,
@@ -742,7 +761,7 @@ export function NewSalesOrderModal({
     setCustomerName('');
     setOrderDate(new Date().toISOString().slice(0, 10));
     setNotes('');
-    setLines([{ key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' }]);
+    setLines(initialDraftLines());
     setError('');
     setLocationId('');
   }, [open]);
@@ -815,8 +834,12 @@ export function NewSalesOrderModal({
             title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
             value: w.id,
           }))}
-          onChange={(v) => v && setLocationId(v)}
+          onChange={(v) => {
+            if (!v) return;
+            applyFulfillmentWarehouseChange(v, locationId, setLocationId, setLines, () => setError(''));
+          }}
           placeholder="Select Warehouse / Store"
+          helper="Changing warehouse clears line items so stock checks match the selected store."
         />
         <Select
           label="Customer / distributor"
@@ -853,6 +876,7 @@ export function NewSalesOrderModal({
         <Input label="Notes (optional)" value={notes} onChangeText={setNotes} />
       </FormRow>
       <LineEditor
+        key={locationId || 'warehouse'}
         lines={lines}
         setLines={setLines}
         rateOverrides={effectiveRates}
@@ -1096,7 +1120,7 @@ export function NewQuoteModal({
     setQuoteDate(new Date().toISOString().slice(0, 10));
     setValidUntil('');
     setNotes('');
-    setLines([{ key: newKey(), resourceId: '', quantity: '', rate: '', gstRate: '18', unit: '', returnKind: 'GOOD' }]);
+    setLines(initialDraftLines());
     setError('');
     setLocationId('');
   }, [open]);
@@ -1176,8 +1200,12 @@ export function NewQuoteModal({
           title: `${w.name}${w.isDefault ? ' (Default Store)' : ''}${w.code ? ` · ${w.code}` : ''}`,
           value: w.id,
         }))}
-        onChange={(v) => v && setLocationId(v)}
+        onChange={(v) => {
+          if (!v) return;
+          applyFulfillmentWarehouseChange(v, locationId, setLocationId, setLines, () => setError(''));
+        }}
         placeholder="Select Warehouse"
+        helper="Changing warehouse clears line items so stock checks match the selected store."
       />
       <Select
         label="Customer / Client"
@@ -1231,6 +1259,7 @@ export function NewQuoteModal({
         multiline
       />
       <LineEditor
+        key={locationId || 'warehouse'}
         lines={lines}
         setLines={setLines}
         rateOverrides={effectiveRates}
