@@ -752,7 +752,7 @@ export async function createInvoiceFromDeliveryChallan(
       })
     : null;
 
-  const today = new Date();
+  const today = parseDateOnlyToDate(todayDateOnly());
   const invoice = await createInvoice(companyId, userId, role, {
     projectId,
     invoiceNumber: input.invoiceNumber ?? '',

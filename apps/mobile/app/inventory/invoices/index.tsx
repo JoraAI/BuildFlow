@@ -22,6 +22,7 @@ import { useInventoryLanguage } from '@/components/inventory/InventoryLanguagePr
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { inventorySearchHint } from '@/hooks/useInventoryServerSearch';
+import { todayDateOnly } from '@/utils/date-field';
 import { InventoryScrollChrome } from '@/components/inventory/InventoryScreenList';
 import { GstTaxModeToggle } from '@/components/inventory/GstTaxModeToggle';
 import {
@@ -191,8 +192,8 @@ function NewInvoiceModal({
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [clientAddress, setClientAddress] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
-  const [dueDate, setDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invoiceDate, setInvoiceDate] = useState(todayDateOnly());
+  const [dueDate, setDueDate] = useState(todayDateOnly());
   const [discountPct, setDiscountPct] = useState('');
   const [taxMode, setTaxMode] = useState<'GST' | 'NON_GST'>('GST');
   const [headerGstRate, setHeaderGstRate] = useState('18');
@@ -213,8 +214,8 @@ function NewInvoiceModal({
       setClientName('');
       setClientPhone('');
       setClientAddress('');
-      setInvoiceDate(new Date().toISOString().slice(0, 10));
-      setDueDate(new Date().toISOString().slice(0, 10));
+      setInvoiceDate(todayDateOnly());
+      setDueDate(todayDateOnly());
       setDiscountPct('');
       setTaxMode(hasCompanyGstin ? 'GST' : 'NON_GST');
       setHeaderGstRate('18');

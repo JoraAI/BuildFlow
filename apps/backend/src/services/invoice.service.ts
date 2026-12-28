@@ -23,6 +23,8 @@ import { resolveEffectiveRates } from './price-list.service';
 import { resolveCustomerIdByName } from './party.service';
 import {
   CHECKOUT_MAILROOM_NOTES_MARKER,
+  parseDateOnlyToDate,
+  todayDateOnly,
   type CreateInvoiceInput,
   type RecordPaymentInput,
   type Role,
@@ -1300,7 +1302,7 @@ export async function createDraftInvoiceFromStockIssue(opts: {
     opts.companyId,
     invoiceCounterType(taxMode),
   );
-  const today = new Date();
+  const today = parseDateOnlyToDate(todayDateOnly());
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 2.5): optional party-master link on the
   // issue path - the draft invoice records customerId and copies party contact.
   let customerId = opts.customerId ?? null;
@@ -1499,7 +1501,7 @@ export async function createDraftInvoiceForCheckoutMailroom(
 
   const total = subtotal + gstAmount;
   const invoiceNumber = await nextSequentialNumberTx(tx, opts.companyId, invoiceCounterType(taxMode));
-  const today = new Date();
+  const today = parseDateOnlyToDate(todayDateOnly());
   let customerId = opts.customerId ?? null;
   let clientName = (opts.customerName ?? '').trim() || 'Walk-in customer';
   let clientPhone = opts.customerPhone;
