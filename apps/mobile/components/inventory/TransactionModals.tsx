@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, TextInput, Platform, KeyboardAvoidingView } from 'react-native';
 import { Button, Input, Select, Badge, FormRow, DateField } from '@/components/ui';
 import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
@@ -367,6 +367,35 @@ export function LineEditor({
     },
     [resources, rateOverrides, buyerRole],
   );
+
+  type LineFocusField = 'quantity' | 'rate' | 'gstRate';
+  const focusedLineFieldRef = useRef<{ lineKey: string; field: LineFocusField } | null>(null);
+  const lineInputRefs = useRef<Record<string, Partial<Record<LineFocusField, TextInput | null>>>>(
+    {},
+  );
+  const setLineInputRef = useCallback(
+    (lineKey: string, field: LineFocusField) => (el: TextInput | null) => {
+      if (!lineInputRefs.current[lineKey]) lineInputRefs.current[lineKey] = {};
+      lineInputRefs.current[lineKey][field] = el;
+    },
+    [],
+  );
+  const rememberLineFocus = useCallback((lineKey: string, field: LineFocusField) => {
+    focusedLineFieldRef.current = { lineKey, field };
+  }, []);
+  const restoreLineFocus = useCallback(() => {
+    const snap = focusedLineFieldRef.current;
+    if (!snap) return;
+    requestAnimationFrame(() => {
+      lineInputRefs.current[snap.lineKey]?.[snap.field]?.focus();
+    });
+  }, []);
+  const focusLineField = useCallback((lineKey: string, field: LineFocusField) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => lineInputRefs.current[lineKey]?.[field]?.focus(), 0);
+    });
+  }, []);
+
   const patch = (key: string, field: keyof DraftLine, value: string) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, [field]: value } : l)));
 
@@ -395,6 +424,7 @@ export function LineEditor({
           : l,
       ),
     );
+    focusLineField(lineKey, 'quantity');
   };
 
   const applyUnit = (lineKey: string, unitName: string) => {
@@ -438,9 +468,10 @@ export function LineEditor({
         return { ...l, rate: next };
       }),
     );
+    restoreLineFocus();
     // Retag when the party (or their price book) changes — not on every catalog refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buyerRole, rateOverrides]);
+  }, [buyerRole, rateOverrides, restoreLineFocus]);
 
   const addLine = () =>
     setLines((prev) => [
@@ -569,6 +600,8 @@ export function LineEditor({
                       onChangeText={(v) => patch(l.key, 'quantity', v)}
                       keyboardType="numeric"
                       placeholder="0"
+                      inputRef={setLineInputRef(l.key, 'quantity')}
+                      onFocus={() => rememberLineFocus(l.key, 'quantity')}
                     />
                   </View>
                   <View className="w-[100px]">
@@ -581,6 +614,8 @@ export function LineEditor({
                       onChangeText={(v) => patch(l.key, 'rate', v)}
                       keyboardType="numeric"
                       placeholder="0"
+                      inputRef={setLineInputRef(l.key, 'rate')}
+                      onFocus={() => rememberLineFocus(l.key, 'rate')}
                     />
                   </View>
                   <View className="w-[72px]">
@@ -592,6 +627,8 @@ export function LineEditor({
                       value={l.gstRate}
                       onChangeText={(v) => patch(l.key, 'gstRate', v)}
                       keyboardType="numeric"
+                      inputRef={setLineInputRef(l.key, 'gstRate')}
+                      onFocus={() => rememberLineFocus(l.key, 'gstRate')}
                     />
                   </View>
                   <Pressable
@@ -660,13 +697,36 @@ export function LineEditor({
                 ) : null}
                 <View className="flex-row gap-2 mt-2">
                   <View className="flex-1">
-                    <Input label="Qty" value={l.quantity} onChangeText={(v) => patch(l.key, 'quantity', v)} keyboardType="numeric" />
+                    <Input
+                      label="Qty"
+                      value={l.quantity}
+                      onChangeText={(v) => patch(l.key, 'quantity', v)}
+                      keyboardType="numeric"
+                      placeholder="0"
+                      inputRef={setLineInputRef(l.key, 'quantity')}
+                      onFocus={() => rememberLineFocus(l.key, 'quantity')}
+                    />
                   </View>
                   <View className="flex-1">
-                    <Input label={rateLabel} value={l.rate} onChangeText={(v) => patch(l.key, 'rate', v)} keyboardType="numeric" />
+                    <Input
+                      label={rateLabel}
+                      value={l.rate}
+                      onChangeText={(v) => patch(l.key, 'rate', v)}
+                      keyboardType="numeric"
+                      placeholder="0"
+                      inputRef={setLineInputRef(l.key, 'rate')}
+                      onFocus={() => rememberLineFocus(l.key, 'rate')}
+                    />
                   </View>
                   <View className="w-[80px]">
-                    <Input label="GST %" value={l.gstRate} onChangeText={(v) => patch(l.key, 'gstRate', v)} keyboardType="numeric" />
+                    <Input
+                      label="GST %"
+                      value={l.gstRate}
+                      onChangeText={(v) => patch(l.key, 'gstRate', v)}
+                      keyboardType="numeric"
+                      inputRef={setLineInputRef(l.key, 'gstRate')}
+                      onFocus={() => rememberLineFocus(l.key, 'gstRate')}
+                    />
                   </View>
                   <Pressable
                     onPress={() => setLines((prev) => prev.filter((x) => x.key !== l.key || prev.length === 1))}
