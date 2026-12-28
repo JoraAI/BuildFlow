@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
+import { patchReachableDatabaseUrlSync } from '../reachable-database-url';
 
 // Monorepo: secrets live in the repo-root .env, but the backend CWD is often
 // apps/backend (which may have its own empty .env). Load root first, then
@@ -29,6 +30,7 @@ function loadEnvFiles(): void {
 }
 
 loadEnvFiles();
+patchReachableDatabaseUrlSync();
 
 /** Accept redis:// and rediss:// (Upstash TLS). Zod .url() rejects rediss://. */
 const redisUrlSchema = z

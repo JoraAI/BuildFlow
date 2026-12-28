@@ -66,7 +66,7 @@ export default function InventoryActivityScreen() {
   const [action, setAction] = useState('');
   const [entityType, setEntityType] = useState('');
   const [userId, setUserId] = useState('');
-  const limit = 40;
+  const limit = 20;
   const filters = useMemo<AuditLogFilters>(
     () => ({
       q: query.trim() || undefined,

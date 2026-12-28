@@ -1,10 +1,22 @@
 /**
  * Inventory cash book + daily sales summary (all verticals).
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Platform, View, Text, FlatList, Modal, Pressable, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Button, Card, DateField, EmptyState, Input, LoadingSkeleton, Select, toast, useBusy } from '@/components/ui';
+import {
+  Button,
+  Card,
+  DateField,
+  EmptyState,
+  Input,
+  LoadingSkeleton,
+  OverflowMenu,
+  Select,
+  toast,
+  useBusy,
+} from '@/components/ui';
+import { useClearErrorOnChange } from '@/hooks/useClearErrorOnChange';
 import { useViewport } from '@/hooks/useViewport';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { compareDateOnly, dateOnlyFromDate, parseDateOnlyToLocalDate, todayDateOnly } from '@/utils/date-field';
@@ -52,6 +64,7 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
   const [entryType, setEntryType] = useState('');
   const [category, setCategory] = useState('');
   const [paymentMode, setPaymentMode] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const dayQ = useCashBookDay(date);
   const categoriesQ = useCashBookCategories();
@@ -62,6 +75,9 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
   const entries: CashBookEntry[] = dayQ.data?.entries ?? [];
   const categories = categoriesQ.data ?? [];
   const filtersActive = Boolean(query.trim() || direction || entryType || category || paymentMode);
+  const advancedFiltersActive = Boolean(direction || entryType || category || paymentMode);
+  const advancedFilterCount = [direction, entryType, category, paymentMode].filter(Boolean).length;
+  const showAdvancedFilters = !isPhone || filtersOpen || advancedFiltersActive;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -101,12 +117,21 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
     [categories],
   );
 
+  const clearFilters = useCallback(() => {
+    setQuery('');
+    setDirection('');
+    setEntryType('');
+    setCategory('');
+    setPaymentMode('');
+    setFiltersOpen(false);
+  }, []);
+
   const header = useMemo(
     () => (
-      <View className="gap-3 mb-3">
+      <View className={`${isPhone ? 'gap-2' : 'gap-3'} mb-3`}>
         {leadingChrome ? <View className="-mx-4">{leadingChrome}</View> : null}
-        <View className={isPhone ? 'gap-2' : 'flex-row flex-wrap items-end gap-2'}>
-          <View className={isPhone ? 'w-full' : 'min-w-[260px] max-w-sm'}>
+        <View className={isPhone ? 'gap-2' : 'flex-row flex-wrap items-end gap-2 w-full'}>
+          <View className={isPhone ? 'w-full' : 'flex-1 min-w-[260px]'}>
             <View className="flex-row items-end gap-1">
               <Pressable
                 onPress={() => setDate((d) => shiftDate(d, -1))}
@@ -118,7 +143,7 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
               </Pressable>
               <View className="flex-1 min-w-0">
                 <DateField
-                  label="Date"
+                  label={isPhone ? undefined : 'Date'}
                   value={date}
                   onChange={setDate}
                   maximumDate={today}
@@ -139,94 +164,154 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
               </Pressable>
             </View>
           </View>
-          <View className="flex-row flex-wrap gap-2">
-            {compareDateOnly(date, today) !== 0 ? (
-              <Button label="Today" size="sm" variant="ghost" onPress={() => setDate(today)} />
-            ) : null}
-            <Button label="Add entry" size="sm" variant="accent" onPress={() => setEntryOpen(true)} />
-            <Button label="Categories" size="sm" variant="secondary" onPress={() => setCategoriesOpen(true)} />
-            <Button label="Daily summary" size="sm" variant="secondary" onPress={() => setSummaryOpen(true)} />
-          </View>
+          {isPhone ? (
+            <View className="flex-row items-center gap-2">
+              <Button
+                label="Add entry"
+                size="sm"
+                variant="accent"
+                className="flex-1"
+                onPress={() => setEntryOpen(true)}
+              />
+              <OverflowMenu
+                trigger="outline"
+                title="Cash book"
+                accessibilityLabel="More cash book actions"
+                items={[
+                  ...(compareDateOnly(date, today) !== 0
+                    ? [
+                        {
+                          key: 'today',
+                          label: 'Jump to today',
+                          icon: 'today-outline' as const,
+                          onPress: () => setDate(today),
+                        },
+                      ]
+                    : []),
+                  {
+                    key: 'categories',
+                    label: 'Expense categories',
+                    icon: 'pricetags-outline',
+                    onPress: () => setCategoriesOpen(true),
+                  },
+                  {
+                    key: 'summary',
+                    label: 'Daily sales summary',
+                    icon: 'stats-chart-outline',
+                    onPress: () => setSummaryOpen(true),
+                  },
+                ]}
+              />
+            </View>
+          ) : (
+            <View className="flex-row flex-wrap gap-2">
+              {compareDateOnly(date, today) !== 0 ? (
+                <Button label="Today" size="sm" variant="ghost" onPress={() => setDate(today)} />
+              ) : null}
+              <Button label="Add entry" size="sm" variant="accent" onPress={() => setEntryOpen(true)} />
+              <Button label="Categories" size="sm" variant="secondary" onPress={() => setCategoriesOpen(true)} />
+              <Button label="Daily summary" size="sm" variant="secondary" onPress={() => setSummaryOpen(true)} />
+            </View>
+          )}
         </View>
-        <View className="flex-row flex-wrap gap-2">
-          <Stat label="Opening" value={dayQ.data?.opening} />
-          <Stat label="In" value={dayQ.data?.inTotal} />
-          <Stat label="Out" value={dayQ.data?.outTotal} />
-          <Stat label="Closing" value={dayQ.data?.closing} />
+        <View className={isPhone ? 'flex-row gap-1.5 w-full' : 'flex-row gap-2 w-full'}>
+          <Stat label="Opening" value={dayQ.data?.opening} compact={isPhone} className="flex-1" />
+          <Stat label="In" value={dayQ.data?.inTotal} compact={isPhone} className="flex-1" />
+          <Stat label="Out" value={dayQ.data?.outTotal} compact={isPhone} className="flex-1" />
+          <Stat label="Closing" value={dayQ.data?.closing} compact={isPhone} className="flex-1" />
         </View>
         <Input
-          label="Search"
+          label={isPhone ? '' : 'Search'}
           value={query}
           onChangeText={setQuery}
-          placeholder="Description, person, category…"
+          placeholder="Search description, person, category…"
           compact
           fullWidth
         />
-        <View className={isPhone ? 'gap-2' : 'flex-row flex-wrap items-end gap-2'}>
-          <View className={isPhone ? 'w-full' : 'w-40'}>
-            <Select
-              label="Direction"
-              value={direction}
-              onChange={(v) => setDirection(v ?? '')}
-              compact={!isPhone}
-              options={[
-                { title: 'All', value: '' },
-                { title: 'Money in', value: 'IN' },
-                { title: 'Money out', value: 'OUT' },
-              ]}
-            />
+        {isPhone ? (
+          <Pressable
+            onPress={() => setFiltersOpen((o) => !o)}
+            accessibilityRole="button"
+            className="flex-row items-center justify-between rounded-lg border border-border bg-card px-3 py-2.5 active:bg-surface"
+          >
+            <View className="flex-row items-center gap-2">
+              <Ionicons name="options-outline" size={18} color="#1E3A5F" />
+              <Text className="text-sm font-semibold text-text">
+                {showAdvancedFilters ? 'Hide filters' : 'More filters'}
+              </Text>
+              {advancedFilterCount > 0 ? (
+                <View className="bg-primary/15 rounded-full px-2 py-0.5">
+                  <Text className="text-[10px] font-bold text-primary">{advancedFilterCount}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Ionicons name={showAdvancedFilters ? 'chevron-up' : 'chevron-down'} size={18} color="#64748B" />
+          </Pressable>
+        ) : null}
+        {showAdvancedFilters ? (
+          <View
+            className={
+              isPhone ? 'flex-row flex-wrap gap-2' : 'flex-row flex-wrap items-end gap-2 w-full'
+            }
+          >
+            <View className={isPhone ? 'w-[48%] grow' : 'flex-1 min-w-[120px]'}>
+              <Select
+                label={isPhone ? undefined : 'Direction'}
+                placeholder="Direction"
+                value={direction}
+                onChange={(v) => setDirection(v ?? '')}
+                compact
+                options={[
+                  { title: 'All directions', value: '' },
+                  { title: 'Money in', value: 'IN' },
+                  { title: 'Money out', value: 'OUT' },
+                ]}
+              />
+            </View>
+            <View className={isPhone ? 'w-[48%] grow' : 'flex-1 min-w-[130px]'}>
+              <Select
+                label={isPhone ? undefined : 'Type'}
+                placeholder="Type"
+                value={entryType}
+                onChange={(v) => setEntryType(v ?? '')}
+                compact
+                options={typeOptions}
+              />
+            </View>
+            <View className={isPhone ? 'w-[48%] grow' : 'flex-1 min-w-[130px]'}>
+              <Select
+                label={isPhone ? undefined : 'Category'}
+                placeholder="Category"
+                value={category}
+                onChange={(v) => setCategory(v ?? '')}
+                compact
+                options={categoryOptions}
+              />
+            </View>
+            <View className={isPhone ? 'w-[48%] grow' : 'flex-1 min-w-[110px]'}>
+              <Select
+                label={isPhone ? undefined : 'Mode'}
+                placeholder="Payment mode"
+                value={paymentMode}
+                onChange={(v) => setPaymentMode(v ?? '')}
+                compact
+                options={[
+                  { title: 'All modes', value: '' },
+                  { title: 'Cash', value: 'CASH' },
+                  { title: 'UPI', value: 'UPI' },
+                  { title: 'Bank', value: 'BANK' },
+                  { title: 'Other', value: 'OTHER' },
+                ]}
+              />
+            </View>
           </View>
-          <View className={isPhone ? 'w-full' : 'w-44'}>
-            <Select
-              label="Type"
-              value={entryType}
-              onChange={(v) => setEntryType(v ?? '')}
-              compact={!isPhone}
-              options={typeOptions}
-            />
-          </View>
-          <View className={isPhone ? 'w-full' : 'w-44'}>
-            <Select
-              label="Category"
-              value={category}
-              onChange={(v) => setCategory(v ?? '')}
-              compact={!isPhone}
-              options={categoryOptions}
-            />
-          </View>
-          <View className={isPhone ? 'w-full' : 'w-36'}>
-            <Select
-              label="Mode"
-              value={paymentMode}
-              onChange={(v) => setPaymentMode(v ?? '')}
-              compact={!isPhone}
-              options={[
-                { title: 'All modes', value: '' },
-                { title: 'Cash', value: 'CASH' },
-                { title: 'UPI', value: 'UPI' },
-                { title: 'Bank', value: 'BANK' },
-                { title: 'Other', value: 'OTHER' },
-              ]}
-            />
-          </View>
-        </View>
+        ) : null}
         {filtersActive ? (
-          <View className="flex-row items-center justify-between">
-            <Text className="text-xs text-muted">
-              Showing {filtered.length} of {entries.length} entries
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-xs text-muted flex-1" numberOfLines={1}>
+              {filtered.length} of {entries.length} entries
             </Text>
-            <Button
-              label="Clear filters"
-              size="sm"
-              variant="ghost"
-              onPress={() => {
-                setQuery('');
-                setDirection('');
-                setEntryType('');
-                setCategory('');
-                setPaymentMode('');
-              }}
-            />
+            <Button label="Clear" size="sm" variant="ghost" onPress={clearFilters} />
           </View>
         ) : null}
       </View>
@@ -244,14 +329,17 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
       typeOptions,
       categoryOptions,
       filtersActive,
+      advancedFilterCount,
+      showAdvancedFilters,
       filtered.length,
       entries.length,
       leadingChrome,
+      clearFilters,
     ],
   );
 
   return (
-    <View className="flex-1 min-h-0 px-4">
+    <View className="flex-1 min-h-0 w-full px-4">
       {dayQ.isLoading ? (
         <View className="gap-2 mt-2">
           {leadingChrome ? <View className="-mx-4">{leadingChrome}</View> : null}
@@ -273,29 +361,32 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
               description={
                 filtersActive
                   ? 'Try a different search or clear filters.'
-                  : 'Add opening, expense, or deposit for this day.'
+                  : 'Add opening, expense, or bank deposit (cash out) for this day.'
               }
             />
           }
           contentContainerStyle={{ paddingBottom: inventoryPageListPadding(), flexGrow: 1 }}
           renderItem={({ item }) => (
-            <Card className="mb-2 p-3">
+            <Card className={`mb-2 ${isPhone ? 'p-2.5' : 'p-3'}`}>
               <View className="flex-row justify-between gap-2">
                 <View className="flex-1 min-w-0">
-                  <Text className="text-sm font-semibold text-text" numberOfLines={2}>
+                  <Text className="text-sm font-semibold text-text" numberOfLines={isPhone ? 1 : 2}>
                     {item.description}
                   </Text>
-                  <Text className="text-[11px] text-muted mt-0.5">
+                  <Text className="text-[11px] text-muted mt-0.5" numberOfLines={1}>
                     {item.entryType.replace(/_/g, ' ')}
                     {item.categoryName || item.category
                       ? ` · ${item.categoryName ?? String(item.category).replace(/_/g, ' ')}`
                       : ''}
                     {' · '}
                     {item.paymentMode} · {item.direction}
+                    {isPhone ? '' : ` · ${item.recordedByName ?? 'Team member'}`}
                   </Text>
-                  <Text className="text-[11px] text-muted mt-0.5">
-                    By {item.recordedByName ?? 'Team member'}
-                  </Text>
+                  {!isPhone ? (
+                    <Text className="text-[11px] text-muted mt-0.5">
+                      By {item.recordedByName ?? 'Team member'}
+                    </Text>
+                  ) : null}
                 </View>
                 <View className="items-end">
                   <Text
@@ -335,11 +426,9 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
         categories={categories}
         onClose={() => setEntryOpen(false)}
         onSave={async (body) => {
-          await run(async () => {
-            await createEntry.mutateAsync(body);
-            toast.success('Entry saved');
-            setEntryOpen(false);
-          });
+          await createEntry.mutateAsync(body);
+          toast.success('Entry saved');
+          setEntryOpen(false);
         }}
       />
 
@@ -394,11 +483,38 @@ export function CashBookPanel({ leadingChrome }: { leadingChrome?: React.ReactNo
   );
 }
 
-function Stat({ label, value }: { label: string; value?: number }) {
+function ModalErrorBanner({ message }: { message: string }) {
+  if (!message) return null;
   return (
-    <View className="bg-card border border-border rounded-xl px-3 py-2 min-w-[72px]">
-      <Text className="text-[10px] uppercase text-muted font-bold">{label}</Text>
-      <Text className="text-sm font-semibold text-text">₹{(value ?? 0).toFixed(2)}</Text>
+    <View className="mb-3 px-3 py-2 rounded-lg bg-danger/10 border border-danger/30">
+      <Text className="text-sm text-danger">{message}</Text>
+    </View>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  className,
+  compact,
+}: {
+  label: string;
+  value?: number;
+  className?: string;
+  compact?: boolean;
+}) {
+  return (
+    <View
+      className={`bg-card border border-border rounded-xl min-w-0 ${
+        compact ? 'px-2 py-1.5' : 'px-3 py-2 min-w-[72px]'
+      } ${className ?? ''}`}
+    >
+      <Text className={`uppercase text-muted font-bold ${compact ? 'text-[9px]' : 'text-[10px]'}`}>
+        {label}
+      </Text>
+      <Text className={`font-semibold text-text ${compact ? 'text-xs' : 'text-sm'}`} numberOfLines={1}>
+        ₹{(value ?? 0).toFixed(2)}
+      </Text>
     </View>
   );
 }
@@ -413,8 +529,19 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
   const [name, setName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const [error, setError] = useState('');
 
   const rows = categoriesQ.data ?? [];
+
+  useClearErrorOnChange(error, () => setError(''), [name, editName, editingId]);
+
+  useEffect(() => {
+    if (open) return;
+    setName('');
+    setEditingId(null);
+    setEditName('');
+    setError('');
+  }, [open]);
 
   return (
     <Modal visible={open} transparent animationType={isPhone ? 'slide' : 'fade'} onRequestClose={onClose}>
@@ -430,6 +557,7 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
           <Text className="text-xs text-muted mb-3">
             Add shop-specific labels. Hidden categories stay on older entries.
           </Text>
+          <ModalErrorBanner message={error} />
           <View className="flex-row items-end gap-2 mb-3">
             <View className="flex-1 min-w-0">
               <Input
@@ -448,16 +576,17 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
               loading={busy}
               onPress={() =>
                 void run(async () => {
+                  setError('');
                   if (!name.trim()) {
-                    toast.error('Enter a category name');
+                    setError('Enter a category name');
                     return;
                   }
                   try {
                     await createCat.mutateAsync({ name: name.trim() });
-                    setName('');
                     toast.success('Category added');
+                    onClose();
                   } catch (e) {
-                    toast.error(e instanceof Error ? e.message : 'Could not add');
+                    setError(e instanceof Error ? e.message : 'Could not add');
                   }
                 })
               }
@@ -482,13 +611,17 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
                           className="flex-1"
                           onPress={() =>
                             void run(async () => {
-                              if (!editName.trim()) return;
+                              setError('');
+                              if (!editName.trim()) {
+                                setError('Enter a category name');
+                                return;
+                              }
                               try {
                                 await updateCat.mutateAsync({ id: c.id, name: editName.trim() });
-                                setEditingId(null);
                                 toast.success('Category updated');
+                                onClose();
                               } catch (e) {
-                                toast.error(e instanceof Error ? e.message : 'Could not update');
+                                setError(e instanceof Error ? e.message : 'Could not update');
                               }
                             })
                           }
@@ -524,6 +657,7 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
                           variant="ghost"
                           onPress={() =>
                             void run(async () => {
+                              setError('');
                               const ok = await confirmDelete(
                                 `Remove “${c.name}”? Entries that already use it will keep the old label.`,
                               );
@@ -535,8 +669,9 @@ function CategoriesModal({ open, onClose }: { open: boolean; onClose: () => void
                                     ? 'Category hidden (still used on older entries)'
                                     : 'Category deleted',
                                 );
+                                onClose();
                               } catch (e) {
-                                toast.error(e instanceof Error ? e.message : 'Could not delete');
+                                setError(e instanceof Error ? e.message : 'Could not delete');
                               }
                             })
                           }
@@ -590,6 +725,20 @@ function CashEntryModal({
 
   const categoryOptions = categories.map((c) => ({ title: c.name, value: c.slug }));
 
+  useClearErrorOnChange(error, () => setError(''), [
+    entryType,
+    paymentMode,
+    category,
+    amount,
+    description,
+    reference,
+  ]);
+
+  useEffect(() => {
+    if (!open) return;
+    setError('');
+  }, [open]);
+
   useEffect(() => {
     if (!categories.length) return;
     if (!categories.some((c) => c.slug === category)) {
@@ -597,8 +746,14 @@ function CashEntryModal({
     }
   }, [categories, category]);
 
+  useEffect(() => {
+    if (entryType === 'DEPOSIT') setPaymentMode('CASH');
+  }, [entryType]);
+
   const direction: 'IN' | 'OUT' =
     entryType === 'EXPENSE' || entryType === 'DEPOSIT' ? 'OUT' : entryType === 'OPENING' ? 'IN' : 'IN';
+
+  const [saving, setSaving] = useState(false);
 
   const submit = async () => {
     setError('');
@@ -606,12 +761,13 @@ function CashEntryModal({
       setError('Amount and description are required.');
       return;
     }
+    setSaving(true);
     try {
       await onSave({
         entryDate: date,
         direction: entryType === 'ADJUSTMENT' ? 'OUT' : direction,
         entryType,
-        paymentMode,
+        paymentMode: entryType === 'DEPOSIT' ? 'CASH' : paymentMode,
         amount: Number(amount),
         description: description.trim(),
         reference: reference.trim() || undefined,
@@ -624,6 +780,8 @@ function CashEntryModal({
       setEntryType('EXPENSE');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -638,6 +796,7 @@ function CashEntryModal({
           className={`bg-card w-full ${isPhone ? 'rounded-t-2xl max-h-[92%] p-4' : 'rounded-2xl max-w-lg p-4'}`}
         >
           <Text className="text-lg font-bold text-text mb-2">Cash book entry</Text>
+          <ModalErrorBanner message={error} />
           <ScrollView keyboardShouldPersistTaps="handled">
             <Select
               label="Type"
@@ -645,22 +804,29 @@ function CashEntryModal({
               onChange={(v) => v && setEntryType(v as typeof entryType)}
               options={[
                 { title: 'Expense', value: 'EXPENSE' },
-                { title: 'Deposit (bank)', value: 'DEPOSIT' },
+                { title: 'Bank deposit (cash out)', value: 'DEPOSIT' },
                 { title: 'Opening', value: 'OPENING' },
                 { title: 'Adjustment', value: 'ADJUSTMENT' },
               ]}
             />
-            <Select
-              label="Payment mode"
-              value={paymentMode}
-              onChange={(v) => v && setPaymentMode(v as typeof paymentMode)}
-              options={[
-                { title: 'Cash', value: 'CASH' },
-                { title: 'UPI', value: 'UPI' },
-                { title: 'Bank', value: 'BANK' },
-                { title: 'Other', value: 'OTHER' },
-              ]}
-            />
+            {entryType === 'DEPOSIT' ? (
+              <Text className="text-xs text-muted mb-2 -mt-1">
+                Cash removed from the drawer and deposited in the bank.
+              </Text>
+            ) : null}
+            {entryType !== 'DEPOSIT' ? (
+              <Select
+                label="Payment mode"
+                value={paymentMode}
+                onChange={(v) => v && setPaymentMode(v as typeof paymentMode)}
+                options={[
+                  { title: 'Cash', value: 'CASH' },
+                  { title: 'UPI', value: 'UPI' },
+                  { title: 'Bank', value: 'BANK' },
+                  { title: 'Other', value: 'OTHER' },
+                ]}
+              />
+            ) : null}
             {entryType === 'EXPENSE' ? (
               <Select
                 label="Expense category"
@@ -674,12 +840,30 @@ function CashEntryModal({
               />
             ) : null}
             <Input label="Amount ₹" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-            <Input label="Description" value={description} onChangeText={setDescription} />
+            <Input
+              label="Description"
+              value={description}
+              onChangeText={setDescription}
+              placeholder={
+                entryType === 'DEPOSIT' ? 'e.g. HDFC branch drop, evening banking' : undefined
+              }
+            />
             <Input label="Reference (optional)" value={reference} onChangeText={setReference} />
-            {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
             <View className="flex-row gap-2 mt-4 mb-4">
-              <Button label="Cancel" variant="secondary" className="flex-1" onPress={onClose} disabled={busy} />
-              <Button label="Save" variant="accent" className="flex-1" loading={busy} onPress={submit} />
+              <Button
+                label="Cancel"
+                variant="secondary"
+                className="flex-1"
+                onPress={onClose}
+                disabled={busy || saving}
+              />
+              <Button
+                label="Save"
+                variant="accent"
+                className="flex-1"
+                loading={busy || saving}
+                onPress={submit}
+              />
             </View>
           </ScrollView>
         </Pressable>

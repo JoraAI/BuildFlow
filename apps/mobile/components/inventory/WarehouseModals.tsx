@@ -11,6 +11,8 @@ import { useViewport } from '@/hooks/useViewport';
 import { useAuthStore } from '@/stores/auth.store';
 import { useStockSummaryInfinite, STOCK_SUMMARY_PAGE_SIZE, type StockSummaryRow } from '@/services/expansion.queries';
 import type { Warehouse } from '@/services/warehouse.queries';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
+import { todayDateOnly } from '@/utils/date-field';
 
 function Sheet({
   title,
@@ -348,11 +350,9 @@ export function TransferModal({
         );
       })}
       {itemOptions.length > 0 ? (
-        <Button
-          label="+ Add item"
-          variant="secondary"
-          size="sm"
-          fullWidth
+        <LineAddRowButton
+          label="Add line"
+          accessibilityLabel="Add transfer line"
           onPress={() => setLines((ls) => [...ls, { key: newKey(), resourceId: '', quantity: '' }])}
         />
       ) : null}
@@ -399,7 +399,7 @@ export function CountModal({
   const rows: StockSummaryRow[] = summaryPages?.pages.flatMap((p) => p.data) ?? [];
 
   const [locationId, setLocationId] = useState('');
-  const [countDate, setCountDate] = useState(new Date().toISOString().slice(0, 10));
+  const [countDate, setCountDate] = useState(todayDateOnly());
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<CountLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -409,7 +409,7 @@ export function CountModal({
   useEffect(() => {
     if (!open) return;
     setLocationId('');
-    setCountDate(new Date().toISOString().slice(0, 10));
+    setCountDate(todayDateOnly());
     setNotes('');
     setLines([{ key: newKey(), resourceId: '', countedQty: '' }]);
     setError('');
@@ -516,11 +516,9 @@ export function CountModal({
           </View>
         );
       })}
-      <Button
-        label="+ Add item"
-        variant="secondary"
-        size="sm"
-        fullWidth
+      <LineAddRowButton
+        label="Add line"
+        accessibilityLabel="Add count line"
         onPress={() => setLines((ls) => [...ls, { key: newKey(), resourceId: '', countedQty: '' }])}
       />
       <Input label="Notes (optional)" value={notes} onChangeText={setNotes} multiline placeholder="e.g. year-end stocktake" />

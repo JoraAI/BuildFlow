@@ -267,7 +267,7 @@ export async function executeAssistantTool(
         await prisma.resource.findMany({
           where,
           select: { id: true, name: true, type: true, unit: true, rate: true, gstRate: true, hsnSacCode: true },
-          take: Math.min(Number(limit) || 50, 200),
+          take: Math.min(Number(limit) || 20, 200),
           orderBy: { name: 'asc' },
         }),
       );
@@ -323,7 +323,7 @@ export async function executeAssistantTool(
         await prisma.rateAnalysis.findMany({
           where,
           select: { id: true, name: true, unit: true, totalRate: true, stale: true },
-          take: Math.min(Number(limit) || 50, 200),
+          take: Math.min(Number(limit) || 20, 200),
           orderBy: { name: 'asc' },
         }),
       );

@@ -22,7 +22,7 @@ import {
   resolveBuyCost,
 } from '@buildflow/shared';
 import {
-  useRequisitions,
+  useRequisitionsInfinite,
   useCreateRequisition,
   useCreatePurchaseOrder,
   useApprovePurchaseOrder,
@@ -38,6 +38,7 @@ import { useReorderSuggestions, useOrderReorderItems, type ReorderSuggestion } f
 import { confirmAsync } from '@/utils/confirm';
 import { useInventoryLanguage } from '@/components/inventory/InventoryLanguageProvider';
 import { SegmentedTabsInline, type SegmentedTab } from '@/components/inventory/SegmentedTabs';
+import { LineAddRowButton } from '@/components/inventory/TransactionModals';
 import { InventoryFilterBar } from '@/components/inventory/InventoryFilterBar';
 import { useInventoryListFilters } from '@/hooks/useInventoryListFilters';
 import { matchesText } from '@/utils/inventory-filters';
@@ -49,6 +50,7 @@ import {
   inventoryPageListPadding,
 } from '@/components/inventory/InventoryScreenList';
 import { ScanInvoiceModal } from '@/components/inventory/ScanInvoiceModal';
+import { todayDateOnly } from '@/utils/date-field';
 
 const APPROVAL_COLOR: Record<string, 'warning' | 'success' | 'danger' | 'neutral'> = {
   DRAFT: 'neutral',
@@ -72,16 +74,14 @@ const SEARCH_PLACEHOLDER: Record<Section, string> = {
 async function bufferUntilVisible(
   refetch: () => Promise<{ data?: Requisition[] | undefined }>,
   predicate: (list: Requisition[]) => boolean,
-  timeoutMs = 12000,
+  timeoutMs = 6000,
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const result = await refetch();
-    const list = result.data ?? [];
-    if (predicate(list)) return true;
+    if (predicate(result.data ?? [])) return true;
     await new Promise((r) => setTimeout(r, 200));
   }
-  // One last attempt so the UI is at least as fresh as possible.
   const last = await refetch();
   return predicate(last.data ?? []);
 }
@@ -101,11 +101,26 @@ export default function InventoryProcurementScreen() {
   /** Preselects for the Create PO / Record GRN modals opened from row CTAs. */
   const [prefillRequisitionId, setPrefillRequisitionId] = useState<string | null>(null);
   const [prefillPurchaseOrderId, setPrefillPurchaseOrderId] = useState<string | null>(null);
-  /** True while waiting for list refetch to show the new/updated row. */
-  const [buffering, setBuffering] = useState(false);
   const [scanInvoiceOpen, setScanInvoiceOpen] = useState(false);
+  /** Blocks list chrome, row actions, and modal fields until save + list refresh finish. */
+  const [buffering, setBuffering] = useState(false);
 
-  const { data: requisitions, isLoading: reqLoading, refetch } = useRequisitions(projectId);
+  const requisitionsQ = useRequisitionsInfinite(projectId);
+  const requisitions = useMemo(
+    () => requisitionsQ.data?.pages.flatMap((p) => p.data) ?? [],
+    [requisitionsQ.data?.pages],
+  );
+  const reqLoading = requisitionsQ.isLoading;
+  const loadMoreRequisitions = () => {
+    if (buffering) return;
+    if (requisitionsQ.hasNextPage && !requisitionsQ.isFetchingNextPage) {
+      void requisitionsQ.fetchNextPage();
+    }
+  };
+  const refetchRequisitionsList = async () => {
+    const result = await requisitionsQ.refetch();
+    return { data: result.data?.pages.flatMap((p) => p.data) ?? [] };
+  };
   const catalogNeeded =
     createIndentOpen || createPoOpen || recordGrnOpen || scanInvoiceOpen;
   const { data: resources } = useResources({ enabled: catalogNeeded });
@@ -127,8 +142,8 @@ export default function InventoryProcurementScreen() {
 
   // Locked picker rules (PROCUREMENT_PICKER_PERF + INVENTORY_UX_POLISH D3/D4):
   // New PO lists APPROVED indents with zero POs; Record GRN lists POs with qty left.
-  const eligiblePoIndents = (requisitions ?? []).filter(indentAvailableForNewPo);
-  const eligibleGrnPos = allPurchaseOrders(requisitions ?? []).filter(poAvailableForNewGrn);
+  const eligiblePoIndents = requisitions.filter(indentAvailableForNewPo);
+  const eligibleGrnPos = allPurchaseOrders(requisitions).filter(poAvailableForNewGrn);
 
   /** Open the PO modal on this screen so tab changes cannot dismiss it. */
   const openCreatePoForIndent = (requisitionId: string) => {
@@ -179,10 +194,6 @@ export default function InventoryProcurementScreen() {
           {translate('inventory.page.procurement', 'Procurement')}
         </Text>
         <Text className="text-sm text-muted mt-0.5">{indentLabel} → Create PO → Record GRN</Text>
-        <Text className="text-xs text-muted mt-1">
-          Scan a supplier invoice to draft a material bill (match PO/GRN), then confirm and pay under Vendor
-          bills.
-        </Text>
       </View>
 
       <View
@@ -262,33 +273,36 @@ export default function InventoryProcurementScreen() {
       <BusyOverlay
         visible={buffering}
         title={translate('inventory.page.procurement', 'Procurement')}
-        subtitle="Please wait until the list refreshes. Do not tap again."
+        subtitle="Please wait until the list refreshes. Do not edit lines or tap again."
       />
 
       {section === 'indents' && (
         <IndentsSection
           listChrome={scrollingChrome}
           isLoading={reqLoading}
-          requisitions={requisitions ?? []}
+          requisitions={requisitions}
           query={filters.debouncedQuery}
           indentLabel={indentLabel}
           indentLabelPlural={indentLabelPlural}
           onCreatePo={openCreatePoForIndent}
+          onLoadMore={loadMoreRequisitions}
+          actionsDisabled={buffering}
         />
       )}
 
       {section === 'orders' && (
         <OrdersSection
           listChrome={scrollingChrome}
-          requisitions={requisitions ?? []}
+          requisitions={requisitions}
           query={filters.debouncedQuery}
           isLoading={reqLoading}
           onRecordGrn={openRecordGrnForPo}
+          actionsDisabled={buffering}
           onApprovePo={async (poId) => {
             setBuffering(true);
             try {
               await approvePo.mutateAsync(poId);
-              await bufferUntilVisible(refetch, (list) =>
+              await bufferUntilVisible(refetchRequisitionsList, (list) =>
                 allPurchaseOrders(list).some((p) => p.id === poId && p.status === 'APPROVED'),
               );
               toast.success('Purchase order approved');
@@ -302,16 +316,18 @@ export default function InventoryProcurementScreen() {
           indentLabel={indentLabel}
           indentLabelPlural={indentLabelPlural}
           itemLabel={getInventoryLabel('item', labelMode)}
+          onLoadMore={loadMoreRequisitions}
         />
       )}
 
       {section === 'grns' && (
         <GrnsSection
           listChrome={scrollingChrome}
-          requisitions={requisitions ?? []}
+          requisitions={requisitions}
           query={filters.debouncedQuery}
           isLoading={reqLoading}
           onGoToOrders={() => setSection('orders')}
+          onLoadMore={loadMoreRequisitions}
         />
       )}
 
@@ -321,7 +337,7 @@ export default function InventoryProcurementScreen() {
           suggestions={suggestions ?? []}
           query={filters.debouncedQuery}
           isLoading={reorderLoading}
-          ordering={orderReorder.isPending}
+          ordering={orderReorder.isPending || buffering}
           itemLabel={getInventoryLabel('item', labelMode)}
           onOrder={async (resourceIds) => {
             const ok = await confirmAsync(
@@ -332,13 +348,15 @@ export default function InventoryProcurementScreen() {
             setBuffering(true);
             try {
               const result = await orderReorder.mutateAsync(resourceIds);
+              await bufferUntilVisible(refetchRequisitionsList, (list) =>
+                allPurchaseOrders(list).some((p) => p.poNumber === result.purchaseOrder.poNumber),
+              );
               toast.success(
                 result.purchaseOrder.status === 'APPROVED'
                   ? `${result.suggestionCount} item(s) ordered - ${result.purchaseOrder.poNumber} approved`
                   : `${result.suggestionCount} item(s) ordered - ${result.purchaseOrder.poNumber} pending approval`,
               );
               setSection('orders');
-              void refetch();
             } catch (e) {
               toast.error(e instanceof Error ? e.message : 'Could not create purchase order');
             } finally {
@@ -350,6 +368,7 @@ export default function InventoryProcurementScreen() {
 
       <CreateIndentModal
         open={createIndentOpen}
+        flowLocked={buffering}
         onClose={() => {
           if (!buffering) setCreateIndentOpen(false);
         }}
@@ -360,7 +379,7 @@ export default function InventoryProcurementScreen() {
           setBuffering(true);
           try {
             const created = await createRequisition.mutateAsync({ lines, notes });
-            await bufferUntilVisible(refetch, (list) => list.some((r) => r.id === created.id));
+            await bufferUntilVisible(refetchRequisitionsList, (list) => list.some((r) => r.id === created.id));
             toast.success(`${indentLabel} created & approved`);
             setCreateIndentOpen(false);
             setPrefillRequisitionId(created.id);
@@ -373,6 +392,7 @@ export default function InventoryProcurementScreen() {
 
       <CreatePOModal
         open={createPoOpen}
+        flowLocked={buffering}
         onClose={closeCreatePo}
         projectId={projectId}
         requisitions={requisitions ?? []}
@@ -386,9 +406,9 @@ export default function InventoryProcurementScreen() {
             const po = (await createPo.mutateAsync(input)) as { id?: string; poNumber?: string };
             const poId = po?.id;
             const poNumber = po?.poNumber ?? input.poNumber;
-            await bufferUntilVisible(refetch, (list) =>
+            await bufferUntilVisible(refetchRequisitionsList, (list) =>
               allPurchaseOrders(list).some(
-                (p) => (poId && p.id === poId) || p.poNumber === poNumber,
+                (p) => (poId && p.id === poId) || (poNumber != null && p.poNumber === poNumber),
               ),
             );
             toast.success('Purchase order created');
@@ -403,6 +423,7 @@ export default function InventoryProcurementScreen() {
 
       <RecordGrnModal
         open={recordGrnOpen}
+        flowLocked={buffering}
         onClose={closeRecordGrn}
         projectId={projectId}
         requisitions={requisitions ?? []}
@@ -413,10 +434,10 @@ export default function InventoryProcurementScreen() {
             const grn = (await createGrn.mutateAsync(input)) as { id?: string; grnNumber?: string };
             const grnId = grn?.id;
             const grnNumber = grn?.grnNumber ?? input.grnNumber;
-            await bufferUntilVisible(refetch, (list) =>
+            await bufferUntilVisible(refetchRequisitionsList, (list) =>
               allPurchaseOrders(list).some((p) =>
                 (p.goodsReceipts ?? []).some(
-                  (g) => (grnId && g.id === grnId) || g.grnNumber === grnNumber,
+                  (g) => (grnId && g.id === grnId) || (grnNumber != null && g.grnNumber === grnNumber),
                 ),
               ),
             );
@@ -442,6 +463,8 @@ function IndentsSection({
   indentLabel,
   indentLabelPlural,
   onCreatePo,
+  onLoadMore,
+  actionsDisabled = false,
 }: {
   listChrome?: React.ReactNode;
   isLoading: boolean;
@@ -450,6 +473,8 @@ function IndentsSection({
   indentLabel: string;
   indentLabelPlural: string;
   onCreatePo: (requisitionId: string) => void;
+  onLoadMore?: () => void;
+  actionsDisabled?: boolean;
 }) {
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.6): desktop/tablet tables.
   const { isTablet, isDesktop } = useViewport();
@@ -498,6 +523,8 @@ function IndentsSection({
       keyExtractor={(r) => r.id}
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.4}
       ListHeaderComponent={listChrome ? <>{listChrome}</> : null}
       renderItem={({ item }) => {
         const canCreatePo = indentAvailableForNewPo(item);
@@ -516,7 +543,12 @@ function IndentsSection({
                 </View>
                 <View className="flex-[1.6] items-end pl-2">
                   {canCreatePo ? (
-                    <Button label="Create PO" size="sm" onPress={() => onCreatePo(item.id)} />
+                    <Button
+                      label="Create PO"
+                      size="sm"
+                      disabled={actionsDisabled}
+                      onPress={() => onCreatePo(item.id)}
+                    />
                   ) : item.status === 'APPROVED' ? (
                     <Text className="text-[11px] text-muted text-right">PO created</Text>
                   ) : null}
@@ -548,6 +580,7 @@ function IndentsSection({
                 <Button
                   label="Create PO"
                   size="sm"
+                  disabled={actionsDisabled}
                   onPress={() => onCreatePo(item.id)}
                 />
               </View>
@@ -588,10 +621,12 @@ function CreateIndentModal({
   resources,
   indentLabel,
   itemLabel,
+  flowLocked = false,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
+  flowLocked?: boolean;
   resources: Array<{
     id: string;
     name: string;
@@ -615,6 +650,7 @@ function CreateIndentModal({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const formLocked = saving || flowLocked;
 
   // INVENTORY_UX_POLISH (D9): multi-material draft editor. Reset each open.
   useEffect(() => {
@@ -704,26 +740,17 @@ function CreateIndentModal({
   };
 
   return (
-    <ModalShell open={open} onClose={onClose} title={`New ${indentLabel}`} closeDisabled={saving} fullScreen>
+    <ModalShell open={open} onClose={onClose} title={`New ${indentLabel}`} closeDisabled={formLocked} fullScreen>
       <Text className="text-xs text-muted mb-3">
         Create a {indentLabel === 'Indent' ? 'material requisition' : 'purchase request'}. It is
         approved instantly - you can raise a purchase order against it right away. Add multiple{' '}
         {indentLabel === 'Indent' ? 'materials' : 'items'} to procure them in one go.
       </Text>
-      <View className="flex-row items-end justify-between gap-2 mb-2">
-        <View className="flex-1 min-w-0">
-          <Text className="text-sm font-bold text-text">Items</Text>
-          <Text className="text-[11px] text-muted mt-0.5">
-            Add {itemLabel.toLowerCase()}s and quantities to request.
-          </Text>
-        </View>
-        <Button
-          label={`Add ${itemLabel.toLowerCase()}`}
-          variant="secondary"
-          size="sm"
-          disabled={saving || lines.some((l) => !l.resourceId)}
-          onPress={addLine}
-        />
+      <View className="mb-2">
+        <Text className="text-sm font-bold text-text">Items</Text>
+        <Text className="text-[11px] text-muted mt-0.5">
+          Add {itemLabel.toLowerCase()}s and quantities to request.
+        </Text>
       </View>
       {tableMode ? (
         <View className="rounded-xl border border-border overflow-hidden bg-card mb-3">
@@ -762,7 +789,7 @@ function CreateIndentModal({
                     }}
                     options={optionsFor(line)}
                     placeholder={`${itemLabel} ${idx + 1}`}
-                    disabled={saving}
+                    disabled={formLocked}
                   />
                 </View>
                 <View className="w-[100px]">
@@ -775,6 +802,7 @@ function CreateIndentModal({
                     onChangeText={(t) => updateLine(line.key, { quantity: t })}
                     keyboardType="numeric"
                     placeholder="0"
+                    editable={!formLocked}
                   />
                 </View>
                 {showUnitPicker ? (
@@ -785,7 +813,7 @@ function CreateIndentModal({
                       options={unitOpts}
                       onChange={(v) => v && updateLine(line.key, { unit: v })}
                       placeholder="Unit"
-                      disabled={saving}
+                      disabled={formLocked}
                     />
                   </View>
                 ) : (
@@ -794,7 +822,7 @@ function CreateIndentModal({
                   </Text>
                 )}
                 <Pressable
-                  disabled={saving}
+                  disabled={formLocked}
                   onPress={() => removeLine(line.key)}
                   className="w-8 h-10 items-center justify-center"
                   hitSlop={6}
@@ -804,6 +832,15 @@ function CreateIndentModal({
               </View>
             );
           })}
+          <View className="px-3 py-2 border-t border-border">
+            <LineAddRowButton
+              className="mt-0"
+              onPress={addLine}
+              label={`Add ${itemLabel.toLowerCase()}`}
+              accessibilityLabel={`Add ${itemLabel.toLowerCase()}`}
+              disabled={formLocked || lines.some((l) => !l.resourceId)}
+            />
+          </View>
         </View>
       ) : (
         <View className="gap-2 mb-3">
@@ -816,7 +853,7 @@ function CreateIndentModal({
                 <View className="flex-row items-center justify-between mb-1">
                   <Text className="text-xs font-bold text-text">{itemLabel} {idx + 1}</Text>
                   {lines.length > 1 ? (
-                    <Pressable disabled={saving} onPress={() => removeLine(line.key)} className="px-2 py-1">
+                    <Pressable disabled={formLocked} onPress={() => removeLine(line.key)} className="px-2 py-1">
                       <Text className="text-xs font-semibold text-danger">Remove</Text>
                     </Pressable>
                   ) : null}
@@ -841,7 +878,7 @@ function CreateIndentModal({
                   }}
                   options={optionsFor(line)}
                   placeholder={`Choose ${itemLabel.toLowerCase()}`}
-                  disabled={saving}
+                  disabled={formLocked}
                 />
                 {showUnitPicker ? (
                   <View className="mt-2">
@@ -851,7 +888,7 @@ function CreateIndentModal({
                       options={unitOpts}
                       onChange={(v) => v && updateLine(line.key, { unit: v })}
                       placeholder="Unit"
-                      disabled={saving}
+                      disabled={formLocked}
                     />
                   </View>
                 ) : null}
@@ -865,17 +902,36 @@ function CreateIndentModal({
                     value={line.quantity}
                     onChangeText={(t) => updateLine(line.key, { quantity: t })}
                     keyboardType="numeric"
+                    editable={!formLocked}
                   />
                 </View>
               </View>
             );
           })}
+          <LineAddRowButton
+            onPress={addLine}
+            label={`Add ${itemLabel.toLowerCase()}`}
+            accessibilityLabel={`Add ${itemLabel.toLowerCase()}`}
+            disabled={formLocked || lines.some((l) => !l.resourceId)}
+          />
         </View>
       )}
-      <Input label="Notes (optional)" value={notes} onChangeText={setNotes} multiline />
+      <Input
+        label="Notes (optional)"
+        value={notes}
+        onChangeText={setNotes}
+        multiline
+        editable={!formLocked}
+      />
       {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
       <View className="h-4" />
-      <Button label={`Create ${indentLabel.toLowerCase()}`} onPress={submit} loading={saving} fullWidth />
+      <Button
+        label={`Create ${indentLabel.toLowerCase()}`}
+        onPress={submit}
+        loading={formLocked}
+        disabled={formLocked}
+        fullWidth
+      />
     </ModalShell>
   );
 }
@@ -961,6 +1017,8 @@ function OrdersSection({
   indentLabel,
   indentLabelPlural,
   itemLabel,
+  onLoadMore,
+  actionsDisabled = false,
 }: {
   listChrome?: React.ReactNode;
   requisitions: Requisition[];
@@ -972,6 +1030,8 @@ function OrdersSection({
   indentLabel: string;
   indentLabelPlural: string;
   itemLabel: string;
+  onLoadMore?: () => void;
+  actionsDisabled?: boolean;
 }) {
   const router = useRouter();
   const pos = useMemo(
@@ -1022,6 +1082,8 @@ function OrdersSection({
       keyExtractor={(po) => po.id}
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.4}
       ListHeaderComponent={listChrome ? <>{listChrome}</> : null}
       renderItem={({ item }) => {
         const draftBills = (item.bills ?? []).filter((b) => b.status === 'DRAFT');
@@ -1058,10 +1120,21 @@ function OrdersSection({
                     />
                   ) : null}
                   {item.status === 'SUBMITTED' ? (
-                    <Button label="Approve PO" size="sm" variant="accent" onPress={() => void onApprovePo(item.id)} />
+                    <Button
+                      label="Approve PO"
+                      size="sm"
+                      variant="accent"
+                      disabled={actionsDisabled}
+                      onPress={() => void onApprovePo(item.id)}
+                    />
                   ) : null}
                   {canRecordGrn ? (
-                    <Button label="Record GRN" size="sm" onPress={() => onRecordGrn(item.id)} />
+                    <Button
+                      label="Record GRN"
+                      size="sm"
+                      disabled={actionsDisabled}
+                      onPress={() => onRecordGrn(item.id)}
+                    />
                   ) : null}
                 </View>
               </View>
@@ -1113,6 +1186,7 @@ function OrdersSection({
                   label="Approve PO"
                   size="sm"
                   variant="accent"
+                  disabled={actionsDisabled}
                   onPress={() => void onApprovePo(item.id)}
                 />
                 <Text className="text-[11px] text-muted w-full">
@@ -1122,7 +1196,12 @@ function OrdersSection({
             ) : null}
             {canRecordGrn ? (
               <View className="mt-3">
-                <Button label="Record GRN" size="sm" onPress={() => onRecordGrn(item.id)} />
+                <Button
+                  label="Record GRN"
+                  size="sm"
+                  disabled={actionsDisabled}
+                  onPress={() => onRecordGrn(item.id)}
+                />
               </View>
             ) : null}
           </Card>
@@ -1167,12 +1246,14 @@ function GrnsSection({
   query,
   isLoading,
   onGoToOrders,
+  onLoadMore,
 }: {
   listChrome?: React.ReactNode;
   requisitions: Requisition[];
   query: string;
   isLoading?: boolean;
   onGoToOrders: () => void;
+  onLoadMore?: () => void;
 }) {
   const router = useRouter();
   const grns = useMemo(
@@ -1232,6 +1313,8 @@ function GrnsSection({
       keyExtractor={(g) => g.id}
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.4}
       ListHeaderComponent={listChrome ? <>{listChrome}</> : null}
       renderItem={({ item }) => {
         const expanded = expandedId === item.id;
@@ -1453,10 +1536,12 @@ function CreatePOModal({
   indentLabel,
   indentLabelPlural,
   itemLabel,
+  flowLocked = false,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
+  flowLocked?: boolean;
   projectId: string;
   requisitions: Requisition[];
   initialRequisitionId?: string | null;
@@ -1488,6 +1573,7 @@ function CreatePOModal({
   const [rates, setRates] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const formLocked = saving || flowLocked;
   const nextNumbers = useNextProcurementNumbers(projectId, open);
 
   const req = approved.find((r) => r.id === requisitionId);
@@ -1581,7 +1667,7 @@ function CreatePOModal({
   };
 
   return (
-    <ModalShell open={open} onClose={onClose} title="New purchase order" closeDisabled={saving} fullScreen>
+    <ModalShell open={open} onClose={onClose} title="New purchase order" closeDisabled={formLocked} fullScreen>
       <Text className="text-xs text-muted mb-3">
         Raise a PO against an approved {indentLabel.toLowerCase()}. Each{' '}
         {indentLabel.toLowerCase()} can have only one PO.
@@ -1601,6 +1687,7 @@ function CreatePOModal({
               prefillRatesForIndent(approved.find((r) => r.id === v));
             }}
             options={approved.map((r) => ({ title: `${r.reqNumber} (${r.lines.length} lines)`, value: r.id }))}
+            disabled={formLocked}
           />
           <View className="h-3" />
           <Input
@@ -1609,6 +1696,7 @@ function CreatePOModal({
             onChangeText={setPoNumber}
             autoCapitalize="characters"
             placeholder={nextNumbers.data?.po ?? 'Auto'}
+            editable={!formLocked}
           />
           <Text className="text-[11px] text-muted mt-1 mb-1">
             Suggested automatically - edit if you need a custom number.
@@ -1629,6 +1717,7 @@ function CreatePOModal({
                 subtitle: [v.phone, v.gstin].filter(Boolean).join(' · ') || undefined,
               }))}
               placeholder="Choose a vendor"
+              disabled={formLocked}
             />
           ) : (
             <Input
@@ -1636,6 +1725,7 @@ function CreatePOModal({
               value={vendorName}
               onChangeText={setVendorName}
               helper="Add vendors under Parties to pick them from a list next time."
+              editable={!formLocked}
             />
           )}
           {req ? (
@@ -1671,6 +1761,7 @@ function CreatePOModal({
                             if (l.resourceId) setRates((prev) => ({ ...prev, [l.resourceId]: v }));
                           }}
                           keyboardType="numeric"
+                          editable={!formLocked}
                         />
                       </View>
                     </View>
@@ -1691,6 +1782,7 @@ function CreatePOModal({
                           if (l.resourceId) setRates((prev) => ({ ...prev, [l.resourceId]: v }));
                         }}
                         keyboardType="numeric"
+                        editable={!formLocked}
                       />
                     </View>
                   </View>
@@ -1700,7 +1792,13 @@ function CreatePOModal({
           ) : null}
           {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
           <View className="h-4" />
-          <Button label="Create purchase order" onPress={submit} loading={saving} fullWidth />
+          <Button
+            label="Create purchase order"
+            onPress={submit}
+            loading={formLocked}
+            disabled={formLocked}
+            fullWidth
+          />
         </>
       )}
     </ModalShell>
@@ -1713,10 +1811,12 @@ function RecordGrnModal({
   projectId,
   requisitions,
   initialPurchaseOrderId,
+  flowLocked = false,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
+  flowLocked?: boolean;
   projectId: string;
   requisitions: Requisition[];
   initialPurchaseOrderId?: string | null;
@@ -1749,7 +1849,7 @@ function RecordGrnModal({
   const eligiblePos = allPurchaseOrders(requisitions).filter(poAvailableForNewGrn);
   const [poId, setPoId] = useState('');
   const [grnNumber, setGrnNumber] = useState('');
-  const [receivedDate, setReceivedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receivedDate, setReceivedDate] = useState(todayDateOnly());
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   // INVENTORY_HORIZONTAL_PLATFORM (Phase 5.1): landed cost allocation.
   const [freight, setFreight] = useState('');
@@ -1766,6 +1866,7 @@ function RecordGrnModal({
   const { data: warehouses } = useWarehouses();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const formLocked = saving || flowLocked;
   const nextNumbers = useNextProcurementNumbers(projectId, open);
 
   const selectedPo = eligiblePos.find((po) => po.id === poId) ?? null;
@@ -1806,7 +1907,7 @@ function RecordGrnModal({
       setGrnNumber('');
       setQuantities({});
       setError('');
-      setReceivedDate(new Date().toISOString().slice(0, 10));
+      setReceivedDate(todayDateOnly());
       setBatchCodes({});
       setBatchMfg({});
       setBatchExp({});
@@ -1866,7 +1967,7 @@ function RecordGrnModal({
       setBatchMfg({});
       setBatchExp({});
       setLocationId('');
-      setReceivedDate(new Date().toISOString().slice(0, 10));
+      setReceivedDate(todayDateOnly());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to record GRN');
     } finally {
@@ -1875,7 +1976,7 @@ function RecordGrnModal({
   };
 
   return (
-    <ModalShell open={open} onClose={onClose} title="Record goods receipt" closeDisabled={saving} fullScreen>
+    <ModalShell open={open} onClose={onClose} title="Record goods receipt" closeDisabled={formLocked} fullScreen>
       <Text className="text-xs text-muted mb-3">
         Receiving stock updates the on-hand balance and logs a stock movement. Partial receipts
         are allowed until the PO is fully received.
@@ -1895,6 +1996,7 @@ function RecordGrnModal({
               title: `${po.poNumber} · ${po.vendorName ?? 'Vendor'}`,
               value: po.id,
             }))}
+            disabled={formLocked}
           />
           <View className="h-3" />
           <Input
@@ -1903,12 +2005,19 @@ function RecordGrnModal({
             onChangeText={setGrnNumber}
             autoCapitalize="characters"
             placeholder={nextNumbers.data?.grn ?? 'Auto'}
+            editable={!formLocked}
           />
           <Text className="text-[11px] text-muted mt-1 mb-1">
             Suggested automatically - edit if you need a custom number.
           </Text>
           <View className="h-3" />
-          <DateField label="Received date" value={receivedDate} onChange={setReceivedDate} fullWidth />
+          <DateField
+            label="Received date"
+            value={receivedDate}
+            onChange={setReceivedDate}
+            fullWidth
+            disabled={formLocked}
+          />
           {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 8.6): receiving warehouse picker. */}
           <Select
             label="Receive into warehouse (optional)"
@@ -1916,6 +2025,7 @@ function RecordGrnModal({
             onChange={(v) => setLocationId(v ?? '')}
             options={(warehouses ?? []).map((w: Warehouse) => ({ title: w.name, value: w.id }))}
             placeholder="Company default warehouse"
+            disabled={formLocked}
           />
           {/* INVENTORY_HORIZONTAL_PLATFORM (Phase 8.3/9.6): per-line batch codes. */}
           {selectedPo ? (
@@ -1956,6 +2066,7 @@ function RecordGrnModal({
                             value={quantities[l.resourceId] ?? String(rem)}
                             onChangeText={(v) => setQuantities((prev) => ({ ...prev, [l.resourceId]: v }))}
                             keyboardType="numeric"
+                            editable={!formLocked}
                           />
                         </View>
                         <View className="flex-1 min-w-0">
@@ -1968,6 +2079,7 @@ function RecordGrnModal({
                             onChangeText={(v) => setBatchCodes((prev) => ({ ...prev, [l.resourceId]: v }))}
                             autoCapitalize="characters"
                             placeholder="LOT"
+                            editable={!formLocked}
                           />
                         </View>
                         <View className="w-[140px]">
@@ -1980,6 +2092,7 @@ function RecordGrnModal({
                             maximumDate={receivedDate || undefined}
                             placeholder="Mfg"
                             clearable
+                            disabled={formLocked}
                           />
                         </View>
                         <View className="w-[140px]">
@@ -1992,6 +2105,7 @@ function RecordGrnModal({
                             minimumDate={batchMfg[l.resourceId] || receivedDate || undefined}
                             placeholder="Expiry"
                             clearable
+                            disabled={formLocked}
                           />
                         </View>
                       </View>
@@ -2015,6 +2129,7 @@ function RecordGrnModal({
                             value={quantities[l.resourceId] ?? String(rem)}
                             onChangeText={(v) => setQuantities((prev) => ({ ...prev, [l.resourceId]: v }))}
                             keyboardType="numeric"
+                            editable={!formLocked}
                           />
                         </View>
                       </View>
@@ -2024,6 +2139,7 @@ function RecordGrnModal({
                         onChangeText={(v) => setBatchCodes((prev) => ({ ...prev, [l.resourceId]: v }))}
                         autoCapitalize="characters"
                         placeholder="e.g. LOT-2026-A"
+                        editable={!formLocked}
                       />
                       <FormRow className="mt-1">
                         <DateField
@@ -2034,6 +2150,7 @@ function RecordGrnModal({
                           placeholder="Optional"
                           clearable
                           fullWidth
+                          disabled={formLocked}
                         />
                         <DateField
                           label="Expiry date (optional)"
@@ -2043,6 +2160,7 @@ function RecordGrnModal({
                           placeholder="Optional"
                           clearable
                           fullWidth
+                          disabled={formLocked}
                         />
                       </FormRow>
                     </View>
@@ -2060,16 +2178,44 @@ function RecordGrnModal({
             </Text>
             <View className="flex-row flex-wrap gap-2">
               <View className="flex-1 min-w-[130px]">
-                <Input label="Freight (₹)" value={freight} onChangeText={setFreight} keyboardType="numeric" placeholder="0" />
+                <Input
+                  label="Freight (₹)"
+                  value={freight}
+                  onChangeText={setFreight}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  editable={!formLocked}
+                />
               </View>
               <View className="flex-1 min-w-[130px]">
-                <Input label="Insurance (₹)" value={insurance} onChangeText={setInsurance} keyboardType="numeric" placeholder="0" />
+                <Input
+                  label="Insurance (₹)"
+                  value={insurance}
+                  onChangeText={setInsurance}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  editable={!formLocked}
+                />
               </View>
               <View className="flex-1 min-w-[130px]">
-                <Input label="Handling (₹)" value={handling} onChangeText={setHandling} keyboardType="numeric" placeholder="0" />
+                <Input
+                  label="Handling (₹)"
+                  value={handling}
+                  onChangeText={setHandling}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  editable={!formLocked}
+                />
               </View>
               <View className="flex-1 min-w-[130px]">
-                <Input label="Customs (₹)" value={customs} onChangeText={setCustoms} keyboardType="numeric" placeholder="0" />
+                <Input
+                  label="Customs (₹)"
+                  value={customs}
+                  onChangeText={setCustoms}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  editable={!formLocked}
+                />
               </View>
             </View>
             <Select
@@ -2080,11 +2226,18 @@ function RecordGrnModal({
                 { title: 'Quantity (same per unit)', value: 'QUANTITY' },
                 { title: 'Value (proportional to line value)', value: 'VALUE' },
               ]}
+              disabled={formLocked}
             />
           </View>
           {error ? <Text className="text-danger text-sm mt-2">{error}</Text> : null}
           <View className="h-4" />
-          <Button label="Record GRN" onPress={submit} loading={saving} fullWidth />
+          <Button
+            label="Record GRN"
+            onPress={submit}
+            loading={formLocked}
+            disabled={formLocked}
+            fullWidth
+          />
         </>
       )}
     </ModalShell>

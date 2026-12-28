@@ -6,10 +6,15 @@ export function RowActionsMenu({
   items,
   title = 'Actions',
   accessibilityLabel = 'Actions',
+  trigger = 'button',
+  label = 'Actions',
 }: {
   items: OverflowMenuItem[];
   title?: string;
   accessibilityLabel?: string;
+  /** Phone rows: `outline` or `ghost` shows ⋯ instead of a wide “Actions” button. */
+  trigger?: 'ghost' | 'outline' | 'button';
+  label?: string;
 }) {
   return (
     <OverflowMenu
@@ -17,8 +22,8 @@ export function RowActionsMenu({
       title={title}
       accessibilityLabel={accessibilityLabel}
       align="right"
-      trigger="button"
-      label="Actions"
+      trigger={trigger}
+      label={trigger === 'button' ? label : undefined}
     />
   );
 }

@@ -10,6 +10,7 @@ import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { notifyMany } from './notification.service';
 import { ApiError } from '../utils/errors';
+import { parseDateOnlyToDate, todayDateOnly } from '@buildflow/shared';
 
 /** PO rate vs WAC/last-buy flag band - mirrors inventory-ai.service (8.1-8.3). */
 const PO_RATE_BAND_PCT = 0.15;
@@ -163,7 +164,7 @@ export { ANOMALY_WINDOW_MS };
 export async function notifyOverdueInvoices(companyId: string): Promise<void> {
   try {
     if (!(await isInventoryTenant(companyId))) return;
-    const today = new Date();
+    const today = parseDateOnlyToDate(todayDateOnly());
     const invoices = await prisma.invoice.findMany({
       where: { companyId, status: { in: ['SENT', 'OVERDUE'] }, dueDate: { lt: today } },
       select: { id: true, invoiceNumber: true, clientName: true, total: true, dueDate: true },

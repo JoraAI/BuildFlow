@@ -2,6 +2,7 @@
  * BuildFlow - Inventory GTM controller (INVENTORY_HORIZONTAL_PLATFORM Phase 9).
  * 9.1 Customer price lists · 9.2 Quote → SO · 9.3 printable PDFs · 9.4 reminders.
  */
+import { INVENTORY_LIST_PAGE_MAX, INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import { NextFunction, Request, Response } from 'express';
 import {
   upsertCustomerPrice,
@@ -120,7 +121,10 @@ export async function listQuotesCtrl(req: Request, res: Response, next: NextFunc
     const limitRaw = req.query.limit;
     if (pageRaw != null && limitRaw != null) {
       const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
-      const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+      const limit = Math.min(
+        INVENTORY_LIST_PAGE_MAX,
+        Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+      );
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined;
       const result = await listQuotesPaginated(companyId, userId, role, {

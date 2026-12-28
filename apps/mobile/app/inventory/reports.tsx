@@ -43,6 +43,7 @@ import {
 } from '@/components/inventory/inventory-report-links';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { DonutChart } from '@/components/charts/DonutChart';
+import { todayDateOnly } from '@/utils/date-field';
 
 type Tab = 'health' | 'warehouse' | 'margin' | 'purchase' | 'pnl';
 
@@ -54,9 +55,6 @@ const TABS = [
   { value: 'pnl' as const, label: 'P&L' },
 ];
 
-function istTodayISO() {
-  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-}
 function addDaysISO(iso: string, days: number): string {
   const d = new Date(`${iso}T12:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -72,7 +70,7 @@ const PNL_PRESETS: Array<{ value: PnlPreset; label: string }> = [
 ];
 
 function pnlRange(preset: PnlPreset): { from: string; to: string } {
-  const to = istTodayISO();
+  const to = todayDateOnly();
   if (preset === 'today') return { from: to, to };
   if (preset === 'week') return { from: addDaysISO(to, -6), to };
   if (preset === 'month') return { from: `${to.slice(0, 8)}01`, to };

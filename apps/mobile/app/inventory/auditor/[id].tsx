@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useViewport } from '@/hooks/useViewport';
 import { Button, Input, OverflowMenu, toast } from '@/components/ui';
 import { SegmentedTabsInline, SegmentedTrack } from '@/components/inventory/SegmentedTabs';
+import { todayDateOnly } from '@/utils/date-field';
 import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { AuditorShopSwitcher } from '@/components/auditor/AuditorShopSwitcher';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -135,7 +136,7 @@ export default function AuditorPackScreen() {
   const [entryType, setEntryType] = useState<'JOURNAL' | 'BANK_NOTE' | 'GST_NOTE'>('GST_NOTE');
   const [openingInput, setOpeningInput] = useState('');
   const [notesInput, setNotesInput] = useState('');
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => todayDateOnly(), []);
   const pad = isDesktop ? 28 : 16;
   const backHref = isOwnerMode ? '/inventory/settings' : '/inventory/auditor';
   const exportAsOwner = isOwnerMode;

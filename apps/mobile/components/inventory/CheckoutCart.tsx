@@ -14,8 +14,19 @@
  *     over-quantity, batch note) and surfaces the allocations returned in the
  *     issue response. It NEVER chooses lot quantities.
  */
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, Modal, Pressable, ScrollView, Platform, TextInput, KeyboardAvoidingView } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  Modal,
+  Pressable,
+  ScrollView,
+  Platform,
+  TextInput,
+  KeyboardAvoidingView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Input, Select, Badge, toast } from '@/components/ui';
 import { useViewport } from '@/hooks/useViewport';
@@ -29,12 +40,19 @@ import { useCommittedQuantities } from '@/services/sales.queries';
 import { DateField } from '@/components/ui/DateField';
 import { todayDateOnly } from '@/utils/date-field';
 import { useCompany } from '@/services/settings.queries';
-import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useMaterialsInfinite, MATERIALS_PAGE_SIZE, type Resource } from '@/services/estimate.queries';
 import { mrpCapForUnit, resolveSellRate, toBaseQty } from '@buildflow/shared';
 import { apiFetch } from '@/lib/api-client';
 import type { BarcodeItem } from '@/services/warehouse.queries';
-import type { StockSummaryRow } from '@/services/expansion.queries';
+import {
+  useStockBalancesLitePerMaterialPages,
+  type StockSummaryRow,
+} from '@/services/expansion.queries';
+import {
+  inventorySearchHint,
+  useInventoryServerSearch,
+} from '@/hooks/useInventoryServerSearch';
+import { matchesInventoryResourceSearch } from '@/utils/inventory-filters';
 
 type CartLine = { key: string; resourceId: string; quantity: string; unit: string; unitPrice: string };
 
@@ -92,6 +110,8 @@ function round2(n: number): number {
 
 export function CheckoutCart({
   open,
+  projectId,
+  locationId,
   submitting,
   rows,
   itemLabel,
@@ -100,6 +120,8 @@ export function CheckoutCart({
   onSubmit,
 }: {
   open: boolean;
+  projectId: string;
+  locationId?: string;
   submitting: boolean;
   rows: StockSummaryRow[];
   itemLabel: string;
@@ -111,17 +133,28 @@ export function CheckoutCart({
   const { isPhone } = useViewport();
   const insets = useSafeAreaInsets();
   const keyboardOpen = useKeyboardOpen();
-  const { data: customers } = useCustomers();
+  const [customerOpen, setCustomerOpen] = useState(false);
+  const { data: customers } = useCustomers({ enabled: open && customerOpen });
   const { data: company } = useCompany();
 
   const [lines, setLines] = useState<CartLine[]>([]);
   const [search, setSearch] = useState('');
-  const debouncedCatalogSearch = useDebouncedValue(search, 300);
-  const { data: catalogPages } = useMaterialsInfinite({
-    search: debouncedCatalogSearch,
+  const { apiSearchQuery, isSearchBelowMin, isSearchReloading } = useInventoryServerSearch(search);
+  const catalogSearchHint = inventorySearchHint(search, isSearchBelowMin, isSearchReloading);
+  const {
+    data: catalogPages,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useMaterialsInfinite({
+    search: apiSearchQuery,
     limit: MATERIALS_PAGE_SIZE,
-    enabled: open,
+    enabled: open && !!projectId && !isSearchReloading,
     type: 'MATERIAL',
+  });
+  const { stock: pageBalances } = useStockBalancesLitePerMaterialPages(projectId, catalogPages?.pages, {
+    locationId,
+    enabled: open && !!projectId,
   });
   const catalogMaterials = useMemo(
     () => catalogPages?.pages.flatMap((p) => p.data) ?? [],
@@ -133,15 +166,24 @@ export function CheckoutCart({
     for (const r of catalogMaterials) map.set(r.id, r);
     return map;
   }, [catalogMaterials]);
-  // Stock summary only lists items that have a balance or movement. For
-  // "deliver later" orders we also need items that were never stocked, so add
-  // zero-balance rows for the rest of the active material catalog.
-  const allRows = useMemo<StockSummaryRow[]>(() => {
-    const have = new Set(rows.map((r) => r.resourceId));
-    const extra: StockSummaryRow[] = [];
-    for (const r of catalogMaterials) {
-      if (have.has(r.id) || r.type !== 'MATERIAL' || r.isActive === false) continue;
-      extra.push({
+  const stockFromParent = useMemo(() => new Map(rows.map((r) => [r.resourceId, r])), [rows]);
+  const balanceByResourceId = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const lite of pageBalances) m.set(lite.resourceId, Number(lite.balance) || 0);
+    for (const [id, row] of stockFromParent) {
+      if (!m.has(id)) m.set(id, Number(row.balance) || 0);
+    }
+    return m;
+  }, [pageBalances, stockFromParent]);
+
+  const materialToRow = useCallback(
+    (r: Resource): StockSummaryRow => {
+      const parent = stockFromParent.get(r.id);
+      const balance = balanceByResourceId.get(r.id) ?? Number(parent?.balance) ?? 0;
+      if (parent && parent.name !== 'Item') {
+        return { ...parent, balance };
+      }
+      return {
         resourceId: r.id,
         name: r.name,
         unit: r.unit,
@@ -154,21 +196,35 @@ export function CheckoutCart({
         reorderPoint: r.reorderPoint == null ? 0 : Number(r.reorderPoint),
         received: 0,
         issued: 0,
-        balance: 0,
+        balance,
         gstRate: Number(r.gstRate) || 0,
         trackingMode: r.trackingMode ?? 'NONE',
-      });
+      };
+    },
+    [balanceByResourceId, stockFromParent],
+  );
+
+  const rowByResourceId = useMemo(() => {
+    const map = new Map<string, StockSummaryRow>();
+    for (const r of rows) map.set(r.resourceId, r);
+    for (const m of catalogMaterials) {
+      if (m.type !== 'MATERIAL' || m.isActive === false) continue;
+      map.set(m.id, materialToRow(m));
     }
-    return extra.length > 0 ? [...rows, ...extra] : rows;
-  }, [rows, catalogMaterials]);
-  const rowFor = (resourceId: string) => allRows.find((r) => r.resourceId === resourceId);
+    return map;
+  }, [rows, catalogMaterials, materialToRow]);
+
+  const rowFor = (resourceId: string) => rowByResourceId.get(resourceId);
   const catalogFor = (resourceId: string) => resourcesById.get(resourceId);
+
+  const onCatalogScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (layoutMeasurement.height + contentOffset.y < contentSize.height - 160) return;
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  };
   // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.8 / UX polish M7.1): phone POS
   // uses two modes - Browse (full-height catalog) | Cart (lines + Charge).
   const [mode, setMode] = useState<'browse' | 'cart'>('browse');
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.7.6): customer block stays
-  // collapsed behind "Add customer" until the shopkeeper needs it.
-  const [customerOpen, setCustomerOpen] = useState(false);
   const [customerId, setCustomerId] = useState('');
   // ICE_CREAM / B2B: role SKU + price-list rates for the selected party.
   const { data: effectiveRates } = useEffectiveRates(customerId || undefined);
@@ -301,27 +357,37 @@ export function CheckoutCart({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, submitting, onClose]);
 
-  // Immediate sales only offer in-stock items; "deliver later" orders may include
-  // out-of-stock items because stock only has to exist on delivery day.
-  const issuable = useMemo(
-    () => (deliverLater ? allRows : rows.filter((r) => Number(r.balance) > 0)),
-    [deliverLater, allRows, rows],
-  );
-  // INVENTORY_KIRANA_RETAIL_WHOLESALE (Phase 11.6.4): do NOT truncate the
-  // catalog at 60 rows - render all filtered issuable items (search still
-  // filters by name). FlatList virtualization elsewhere covers very large
-  // catalogs; a Kirana store is a few hundred rows at most.
   const catalog = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return issuable;
-    // 11.8/M7.1: search also matches sku / itemCode / barcode when present.
-    return issuable.filter((r) =>
-      [r.name, r.unit, r.sku ?? '', r.itemCode ?? '', r.barcode ?? '']
-        .join(' ')
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [issuable, search]);
+    let list = catalogMaterials.filter((m) => m.type === 'MATERIAL' && m.isActive !== false);
+    if (!deliverLater) {
+      list = list.filter((m) => (balanceByResourceId.get(m.id) ?? 0) > 0);
+    }
+    const localQ = search.trim();
+    if (!apiSearchQuery && localQ && isSearchBelowMin) {
+      list = list.filter((m) =>
+        matchesInventoryResourceSearch(
+          {
+            name: m.name,
+            sku: m.sku,
+            itemCode: m.itemCode,
+            barcode: m.barcode,
+            category: m.category,
+            brandOrSpec: m.brandOrSpec,
+          },
+          localQ,
+        ),
+      );
+    }
+    return list.map((m) => materialToRow(m));
+  }, [
+    catalogMaterials,
+    deliverLater,
+    balanceByResourceId,
+    apiSearchQuery,
+    search,
+    isSearchBelowMin,
+    materialToRow,
+  ]);
 
   /** Base-unit qty already in the cart for a resource (all rows). */
   const cartBaseNeedFor = (resourceId: string, extra?: { unit: string; qty: number }) => {
@@ -940,7 +1006,12 @@ export function CheckoutCart({
                       <Button label="Scan" accessibilityLabel="Scan barcode to add to cart" variant="secondary" onPress={() => setScannerOpen(true)} disabled={submitting} />
                     </View>
                   </View>
-                  <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+                  <ScrollView
+                    className="flex-1"
+                    keyboardShouldPersistTaps="handled"
+                    onScroll={onCatalogScroll}
+                    scrollEventThrottle={200}
+                  >
                     {catalog.map((r) => {
                       const inCart = lines.find((l) => l.resourceId === r.resourceId);
                       const inCartQty = inCart ? (Number(inCart.quantity) || 0) : 0;
@@ -979,6 +1050,9 @@ export function CheckoutCart({
                     })}
                     {catalog.length === 0 ? (
                       <Text className="text-xs text-muted py-8 text-center">No matching items with stock.</Text>
+                    ) : null}
+                    {isFetchingNextPage ? (
+                      <Text className="text-xs text-muted py-3 text-center">Loading more…</Text>
                     ) : null}
                   </ScrollView>
                   {/* Floating mini cart bar once items are picked - switch to Cart. */}
@@ -1034,7 +1108,12 @@ export function CheckoutCart({
                   <Text className="flex-[1.2] text-[11px] font-bold text-muted uppercase text-right">Status</Text>
                   <Text className="flex-1 text-[11px] font-bold text-muted uppercase text-right">Add</Text>
                 </View>
-                <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
+                <ScrollView
+                  className="flex-1"
+                  keyboardShouldPersistTaps="handled"
+                  onScroll={onCatalogScroll}
+                  scrollEventThrottle={200}
+                >
                   {catalog.map((r) => (
                     <Pressable
                       key={r.resourceId}
@@ -1064,6 +1143,9 @@ export function CheckoutCart({
                   ))}
                   {catalog.length === 0 ? (
                     <Text className="text-xs text-muted py-8 text-center">No matching items with stock.</Text>
+                  ) : null}
+                  {isFetchingNextPage ? (
+                    <Text className="text-xs text-muted py-3 text-center">Loading more…</Text>
                   ) : null}
                 </ScrollView>
               </View>

@@ -14,7 +14,7 @@ import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '@/components/ui';
 import {
-  useMaterials,
+  useMaterialsInfinite,
   MATERIALS_PAGE_SIZE,
   type Resource,
   type ResourceKindFilter,
@@ -86,15 +86,19 @@ export function MaterialPicker({
   const showCatalogSection =
     !hasProjectMaterials || showAll || apiSearchQuery.length > 0 || kindChosen;
 
-  const { data, isLoading, isFetching } = useMaterials({
+  const catalogQ = useMaterialsInfinite({
     search: apiSearchQuery,
     limit: MATERIALS_PAGE_SIZE,
     type: kind,
-    // Only fetch catalog when it is visible (searching, expanded, or a kind chosen).
     enabled: showCatalogSection && !isSearchReloading,
   });
-  const catalogMaterials = data?.data ?? [];
-  const total = data?.meta.total ?? catalogMaterials.length;
+  const catalogMaterials = useMemo(
+    () => catalogQ.data?.pages.flatMap((p) => p.data) ?? [],
+    [catalogQ.data?.pages],
+  );
+  const total = catalogQ.data?.pages[0]?.meta.total ?? catalogMaterials.length;
+  const isLoading = catalogQ.isLoading;
+  const isFetching = catalogQ.isFetching;
 
   // Project section is filtered by the active search term and kind chip.
   const filteredProjectMaterials = useMemo(() => {
@@ -111,8 +115,8 @@ export function MaterialPicker({
   const footer = useMemo(() => {
     if (isLoading) return null;
     if (total === 0 && !showProjectSection) return emptyLabel;
-    if (catalogMaterials.length < total && showCatalogSection) {
-      return `Showing ${catalogMaterials.length} of ${total} - refine search to find more`;
+    if (catalogQ.hasNextPage && showCatalogSection) {
+      return `Showing ${catalogMaterials.length} of ${total} — scroll for more`;
     }
     if (showCatalogSection) return `${total} ${noun}${total === 1 ? '' : 's'}`;
     return null;
@@ -196,7 +200,18 @@ export function MaterialPicker({
       {isLoading && showCatalogSection ? (
         <ActivityIndicator className="py-4" />
       ) : showProjectSection || showCatalogSection ? (
-        <ScrollView style={{ maxHeight }} nestedScrollEnabled>
+        <ScrollView
+          style={{ maxHeight }}
+          nestedScrollEnabled
+          scrollEventThrottle={200}
+          onScroll={(e) => {
+            if (!showCatalogSection || !catalogQ.hasNextPage || catalogQ.isFetchingNextPage) return;
+            const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+            if (layoutMeasurement.height + contentOffset.y >= contentSize.height - 32) {
+              void catalogQ.fetchNextPage();
+            }
+          }}
+        >
           {/* Project-relevant materials first */}
           {showProjectSection && (
             <View className="mb-2">
@@ -222,6 +237,9 @@ export function MaterialPicker({
                   ) : (
                     catalogMaterials.map((r: Resource) => renderRow(r))
                   )}
+                  {catalogQ.isFetchingNextPage ? (
+                    <ActivityIndicator className="py-2" />
+                  ) : null}
                 </>
               )}
             </View>

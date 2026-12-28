@@ -18,8 +18,8 @@ type Props = {
 };
 
 const OPTIONS: Array<{ value: InvoiceTaxModeValue; label: string; hint: string }> = [
-  { value: 'GST', label: 'GST', hint: 'Tax invoice · INV-…' },
-  { value: 'NON_GST', label: 'Non-GST', hint: 'Bill of Supply · BS-…' },
+  { value: 'GST', label: 'GST', hint: 'Tax invoice' },
+  { value: 'NON_GST', label: 'Non-GST', hint: 'Bill of Supply' },
 ];
 
 export function GstTaxModeToggle({
@@ -70,15 +70,6 @@ export function GstTaxModeToggle({
           );
         })}
       </View>
-      {showHelper ? (
-        <Text className="text-[11px] text-muted mt-1.5">
-          {lockedNonGst
-            ? 'No company GSTIN — only Non-GST (Bill of Supply) invoices.'
-            : effective === 'GST'
-              ? 'GST tax applies; number series INV-…'
-              : 'No tax on this invoice; number series BS-…'}
-        </Text>
-      ) : null}
     </View>
   );
 }

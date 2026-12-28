@@ -5,7 +5,23 @@
 import { NextFunction, Request, Response } from 'express';
 import * as salesOrderService from '../services/sales-order.service';
 import * as returnService from '../services/return.service';
+import { INVENTORY_LIST_PAGE_MAX, INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import { ok, created, okList, buildMeta } from '../utils/response';
+
+function parseInventoryListQuery(req: Request) {
+  const pageRaw = req.query.page;
+  const limitRaw = req.query.limit;
+  if (pageRaw == null || limitRaw == null) return null;
+  return {
+    page: Math.max(1, parseInt(String(pageRaw), 10) || 1),
+    limit: Math.min(
+      INVENTORY_LIST_PAGE_MAX,
+      Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+    ),
+    search: typeof req.query.search === 'string' ? req.query.search.trim() : undefined,
+    status: typeof req.query.status === 'string' ? req.query.status.trim() : undefined,
+  };
+}
 
 /* ── Sales orders ─────────────────────────────────────────────────── */
 export async function listSalesOrders(req: Request, res: Response, next: NextFunction) {
@@ -15,7 +31,10 @@ export async function listSalesOrders(req: Request, res: Response, next: NextFun
     const limitRaw = req.query.limit;
     if (pageRaw != null && limitRaw != null) {
       const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
-      const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+      const limit = Math.min(
+        INVENTORY_LIST_PAGE_MAX,
+        Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+      );
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined;
       const result = await salesOrderService.listSalesOrdersPaginated(companyId, userId, role, {
@@ -124,7 +143,18 @@ export async function createInvoiceFromSalesOrder(req: Request, res: Response, n
 /* ── Delivery challans ────────────────────────────────────────────── */
 export async function listDeliveryChallans(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await salesOrderService.listDeliveryChallans(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pq = parseInventoryListQuery(req);
+    if (pq) {
+      const result = await salesOrderService.listDeliveryChallansPaginated(companyId, userId, role, {
+        page: pq.page,
+        limit: pq.limit,
+        search: pq.search || undefined,
+        status: pq.status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await salesOrderService.listDeliveryChallans(companyId, userId, role));
   } catch (err) {
     next(err);
   }
@@ -216,7 +246,18 @@ export async function approveSalesReturn(req: Request, res: Response, next: Next
 
 export async function listSalesReturns(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await returnService.listSalesReturns(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pq = parseInventoryListQuery(req);
+    if (pq) {
+      const result = await returnService.listSalesReturnsPaginated(companyId, userId, role, {
+        page: pq.page,
+        limit: pq.limit,
+        search: pq.search || undefined,
+        status: pq.status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await returnService.listSalesReturns(companyId, userId, role));
   } catch (err) {
     next(err);
   }
@@ -230,7 +271,18 @@ export async function createPurchaseReturn(req: Request, res: Response, next: Ne
 }
 export async function listPurchaseReturns(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await returnService.listPurchaseReturns(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pq = parseInventoryListQuery(req);
+    if (pq) {
+      const result = await returnService.listPurchaseReturnsPaginated(companyId, userId, role, {
+        page: pq.page,
+        limit: pq.limit,
+        search: pq.search || undefined,
+        status: pq.status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await returnService.listPurchaseReturns(companyId, userId, role));
   } catch (err) {
     next(err);
   }
@@ -239,14 +291,36 @@ export async function listPurchaseReturns(req: Request, res: Response, next: Nex
 /* ── Notes ────────────────────────────────────────────────────────── */
 export async function listCreditNotes(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await returnService.listCreditNotes(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pq = parseInventoryListQuery(req);
+    if (pq) {
+      const result = await returnService.listCreditNotesPaginated(companyId, userId, role, {
+        page: pq.page,
+        limit: pq.limit,
+        search: pq.search || undefined,
+        status: pq.status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await returnService.listCreditNotes(companyId, userId, role));
   } catch (err) {
     next(err);
   }
 }
 export async function listDebitNotes(req: Request, res: Response, next: NextFunction) {
   try {
-    ok(res, await returnService.listDebitNotes(req.user!.companyId, req.user!.id, req.user!.role));
+    const { companyId, id: userId, role } = req.user!;
+    const pq = parseInventoryListQuery(req);
+    if (pq) {
+      const result = await returnService.listDebitNotesPaginated(companyId, userId, role, {
+        page: pq.page,
+        limit: pq.limit,
+        search: pq.search || undefined,
+        status: pq.status || undefined,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await returnService.listDebitNotes(companyId, userId, role));
   } catch (err) {
     next(err);
   }

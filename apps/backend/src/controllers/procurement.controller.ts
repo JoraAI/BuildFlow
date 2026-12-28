@@ -1,6 +1,7 @@
 /**
  * BuildFlow - Procurement controller (thin handlers).
  */
+import { INVENTORY_LIST_PAGE_MAX, INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import type { Request, Response } from 'express';
 import * as procurementService from '../services/procurement.service';
 import { ok, created, okList, buildMeta } from '../utils/response';
@@ -13,7 +14,25 @@ import {
 
 export async function listRequisitions(req: Request, res: Response) {
   const { companyId, id: userId, role } = req.user!;
-  const data = await procurementService.listRequisitions(companyId, userId, role, req.params.id);
+  const projectId = req.params.id;
+  const pageRaw = req.query.page;
+  const limitRaw = req.query.limit;
+  if (pageRaw != null && limitRaw != null) {
+    const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
+    const limit = Math.min(
+      INVENTORY_LIST_PAGE_MAX,
+      Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+    );
+    const result = await procurementService.listRequisitionsPaginated(
+      companyId,
+      userId,
+      role,
+      projectId,
+      { page, limit },
+    );
+    return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+  }
+  const data = await procurementService.listRequisitions(companyId, userId, role, projectId);
   return ok(res, data);
 }
 
@@ -212,7 +231,10 @@ export async function getStockSummary(req: Request, res: Response) {
 
   if (pageRaw != null && limitRaw != null) {
     const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+    const limit = Math.min(
+      INVENTORY_LIST_PAGE_MAX,
+      Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+    );
     const result = await procurementService.listStockSummaryPaginated(
       companyId,
       userId,

@@ -2,8 +2,15 @@
  * BuildFlow - Party master hooks (INVENTORY_HORIZONTAL_PLATFORM Phase 1.1).
  * Customers (AR) + Vendors (AP) - company-scoped, INVENTORY plan only.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch } from '@/lib/api-client';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
+import { INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
+import { apiFetch, apiFetchList } from '@/lib/api-client';
 
 export interface PartyRow {
   id: string;
@@ -76,26 +83,65 @@ export function useVendorLedger(vendorId: string) {
   });
 }
 
-function buildPartyQuery(search?: string, status?: string): string {
+function buildPartyQuery(search?: string, status?: string, page?: number): string {
   const params = new URLSearchParams();
   const q = search?.trim();
   if (q) params.set('search', q);
   if (status === 'ACTIVE') params.set('active', 'true');
   if (status === 'INACTIVE') params.set('active', 'false');
-  params.set('limit', '500');
-  const qs = params.toString();
-  return qs ? `?${qs}` : '';
+  if (page != null) {
+    params.set('page', String(page));
+    params.set('limit', String(INVENTORY_LIST_PAGE_SIZE));
+  } else {
+    params.set('page', '1');
+    params.set('limit', String(INVENTORY_LIST_PAGE_SIZE));
+  }
+  return `?${params.toString()}`;
 }
 
+type PartyListResult = {
+  data: PartyRow[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+};
+
 /* ── Customers ─────────────────────────────────────────────────────── */
+
+export function useCustomersInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery<
+    PartyListResult,
+    Error,
+    InfiniteData<PartyListResult>,
+    readonly [string, string, string, string, string],
+    number
+  >({
+    queryKey: [...partyKeys.customers, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<PartyRow>(
+        `/inventory/parties/customers${buildPartyQuery(search, status, page)}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined),
+    enabled: opts?.enabled !== false,
+  });
+}
 
 export function useCustomers(opts?: { search?: string; status?: string; enabled?: boolean }) {
   const search = opts?.search?.trim() ?? '';
   const status = opts?.status ?? 'ALL';
   return useQuery<PartyRow[]>({
     queryKey: [...partyKeys.customers, search, status] as const,
-    queryFn: () =>
-      apiFetch<PartyRow[]>(`/inventory/parties/customers${buildPartyQuery(search, status)}`),
+    queryFn: async () => {
+      const { data } = await apiFetchList<PartyRow>(
+        `/inventory/parties/customers${buildPartyQuery(search, status, 1)}`,
+      );
+      return data;
+    },
     enabled: opts?.enabled !== false,
   });
 }
@@ -138,13 +184,42 @@ export function useDeleteCustomer() {
 
 /* ── Vendors ───────────────────────────────────────────────────────── */
 
+export function useVendorsInfinite(opts?: { search?: string; status?: string; enabled?: boolean }) {
+  const search = opts?.search?.trim() ?? '';
+  const status = opts?.status ?? 'ALL';
+  return useInfiniteQuery<
+    PartyListResult,
+    Error,
+    InfiniteData<PartyListResult>,
+    readonly [string, string, string, string, string],
+    number
+  >({
+    queryKey: [...partyKeys.vendors, 'infinite', search, status] as const,
+    queryFn: async ({ pageParam, signal }) => {
+      const page = typeof pageParam === 'number' ? pageParam : 1;
+      const { data, meta } = await apiFetchList<PartyRow>(
+        `/inventory/parties/vendors${buildPartyQuery(search, status, page)}`,
+        { signal },
+      );
+      return { data, meta };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.meta.page < last.meta.totalPages ? last.meta.page + 1 : undefined),
+    enabled: opts?.enabled !== false,
+  });
+}
+
 export function useVendors(opts?: { search?: string; status?: string; enabled?: boolean }) {
   const search = opts?.search?.trim() ?? '';
   const status = opts?.status ?? 'ALL';
   return useQuery<PartyRow[]>({
     queryKey: [...partyKeys.vendors, search, status] as const,
-    queryFn: () =>
-      apiFetch<PartyRow[]>(`/inventory/parties/vendors${buildPartyQuery(search, status)}`),
+    queryFn: async () => {
+      const { data } = await apiFetchList<PartyRow>(
+        `/inventory/parties/vendors${buildPartyQuery(search, status, 1)}`,
+      );
+      return data;
+    },
     enabled: opts?.enabled !== false,
   });
 }

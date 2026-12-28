@@ -27,13 +27,14 @@ import { mergeCounterSaleLines } from '../lib/merge-counter-sale-lines';
 import { resolveEffectiveRates } from './price-list.service';
 import { allocateBatchOut, isBatchTracked } from './stock-batch.service';
 import { loadUnitFactors, unitFactorKey, toBaseQty } from './company-unit.service';
-import type {
-  CreateSalesOrderInput,
-  CreateScheduledSaleInput,
-  CreateDeliveryChallanInput,
-  CreateInvoiceFromSalesOrderInput,
-  RecordChallanReturnInput,
-  Role,
+import {
+  INVENTORY_LIST_PAGE_MAX,
+  type CreateSalesOrderInput,
+  type CreateScheduledSaleInput,
+  type CreateDeliveryChallanInput,
+  type CreateInvoiceFromSalesOrderInput,
+  type RecordChallanReturnInput,
+  type Role,
 } from '@buildflow/shared';
 import { todayDateOnly, parseDateOnlyToDate, dateOnlyFromDate } from '@buildflow/shared';
 
@@ -317,6 +318,13 @@ export interface CancelAdvanceOpts {
   refundMethod?: 'CASH' | 'UPI' | 'BANK';
 }
 
+function withChallanListSummaryInclude() {
+  return {
+    salesOrder: { select: { id: true, soNumber: true } },
+    _count: { select: { lines: true } },
+  };
+}
+
 export async function listDeliveryChallans(companyId: string, userId: string, role: string) {
   const projectId = await resolveDefaultProject(companyId, userId, role);
   return prisma.deliveryChallan.findMany({
@@ -327,6 +335,42 @@ export async function listDeliveryChallans(companyId: string, userId: string, ro
       salesOrder: { select: { id: true, soNumber: true } },
     },
   });
+}
+
+export async function listDeliveryChallansPaginated(
+  companyId: string,
+  userId: string,
+  role: string,
+  opts: { page: number; limit: number; search?: string; status?: string },
+): Promise<{ rows: Awaited<ReturnType<typeof prisma.deliveryChallan.findMany>>; total: number; page: number; limit: number }> {
+  const projectId = await resolveDefaultProject(companyId, userId, role);
+  const page = Math.max(1, opts.page);
+  const limit = Math.min(INVENTORY_LIST_PAGE_MAX, Math.max(1, opts.limit));
+  const where: Prisma.DeliveryChallanWhereInput = { companyId, projectId };
+  const status = opts.status?.trim();
+  if (status && status !== 'ALL') {
+    where.status = status as Prisma.EnumDeliveryChallanStatusFilter['equals'];
+  }
+  const search = opts.search?.trim();
+  if (search) {
+    where.OR = [
+      { dcNumber: { contains: search, mode: 'insensitive' } },
+      { customerName: { contains: search, mode: 'insensitive' } },
+      { notes: { contains: search, mode: 'insensitive' } },
+      { salesOrder: { soNumber: { contains: search, mode: 'insensitive' } } },
+    ];
+  }
+  const [rows, total] = await Promise.all([
+    prisma.deliveryChallan.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: withChallanListSummaryInclude(),
+    }),
+    prisma.deliveryChallan.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 export async function createDeliveryChallan(
@@ -780,7 +824,7 @@ export async function createInvoiceFromSalesOrder(
       })
     : null;
 
-  const today = new Date();
+  const today = parseDateOnlyToDate(todayDateOnly());
   const invoice = await createInvoice(companyId, userId, role, {
     projectId,
     invoiceNumber: input.invoiceNumber ?? '', // '' → service auto-assigns
@@ -1062,7 +1106,6 @@ export async function createScheduledSale(
         {
           amount: advance,
           method: input.advanceMethod ?? 'CASH',
-          paymentDate: new Date(),
           reference: `Advance ${so.soNumber}`,
         },
         access,

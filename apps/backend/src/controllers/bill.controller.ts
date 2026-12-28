@@ -2,7 +2,7 @@
  * BuildFlow - Bill controller (thin handlers).
  */
 import type { Request, Response } from 'express';
-import type { Role } from '@buildflow/shared';
+import { INVENTORY_LIST_PAGE_MAX, INVENTORY_LIST_PAGE_SIZE, type Role } from '@buildflow/shared';
 import * as billService from '../services/bill.service';
 import { extractBillFromFile, extractBillsFromFiles } from '../services/bill-extract.service';
 import { ok, created, okList, buildMeta } from '../utils/response';
@@ -26,7 +26,10 @@ export async function list(req: Request, res: Response) {
   const limitRaw = req.query.limit;
   if (pageRaw != null && limitRaw != null) {
     const page = Math.max(1, parseInt(String(pageRaw), 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(String(limitRaw), 10) || 50));
+    const limit = Math.min(
+      INVENTORY_LIST_PAGE_MAX,
+      Math.max(1, parseInt(String(limitRaw), 10) || INVENTORY_LIST_PAGE_SIZE),
+    );
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
     const result = await billService.listBillsPaginated(companyId, accessOf(req), {
       projectId,

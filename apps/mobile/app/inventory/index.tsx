@@ -19,10 +19,7 @@ import { CompanyLogo } from '@/components/ui/Avatar';
 import { inventoryPageListPadding } from '@/components/inventory/InventoryScreenList';
 import { IncomeExpenseSection } from '@/components/inventory/IncomeExpenseSection';
 import { UpcomingDeliveriesSection } from '@/components/inventory/UpcomingDeliveriesSection';
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
+import { todayDateOnly } from '@/utils/date-field';
 
 type QuickAction = {
   key: string;
@@ -38,7 +35,7 @@ export default function InventoryHomeScreen() {
   const { isPhone, isDesktop } = useViewport();
   const projectId = user?.defaultProjectId ?? '';
   const { data: dashboard, isLoading, refetch } = useInventoryDashboard();
-  const date = todayISO();
+  const date = todayDateOnly();
   const summaryQ = useDailySalesSummary(date, true);
   const [pullRefreshing, setPullRefreshing] = useState(false);
 

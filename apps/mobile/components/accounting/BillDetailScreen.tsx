@@ -7,7 +7,7 @@ import { View, Text, ScrollView, KeyboardAvoidingView, Platform, Pressable, type
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Card, Badge, Button, Input, EmptyState, LoadingSkeleton, ProgressBar, BusyOverlay, useBusy } from '@/components/ui';
+import { Card, Badge, Button, Input, Select, EmptyState, LoadingSkeleton, ProgressBar, BusyOverlay, useBusy, toast } from '@/components/ui';
 import { OfflineBanner } from '@/components/common/OfflineBanner';
 import { FormScreenHeader } from '@/components/layout/ScreenHeader';
 import { useViewport } from '@/hooks/useViewport';
@@ -82,6 +82,7 @@ export function BillDetailScreen({
   const payBill = usePayBill();
   const [showPayment, setShowPayment] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'BANK' | 'UPI' | 'CARD' | 'OTHER'>('CASH');
   const [formError, setFormError] = useState<string | null>(null);
 
   if (isLoading) {
@@ -139,16 +140,20 @@ export function BillDetailScreen({
     }
     void (async () => {
       try {
-        await run(async () => {
-          await recordPayment.mutateAsync({ id: bill.id, amount });
+        await recordPayment.mutateAsync({
+          id: bill.id,
+          amount,
+          ...(inventoryMode ? { method: paymentMethod } : {}),
         });
         setShowPayment(false);
         setPaymentAmount('');
-        await alertAsync('Success', 'Payment recorded successfully.');
+        setFormError(null);
+        toast.success('Payment recorded');
       } catch (e) {
+        recordPayment.reset();
         const msg = e instanceof Error ? e.message : 'Could not record payment';
         setFormError(msg);
-        await alertAsync('Error', msg);
+        toast.error(msg);
       }
     })();
   };
@@ -156,11 +161,18 @@ export function BillDetailScreen({
   const onPayFull = () => {
     void (async () => {
       try {
-        await run(async () => {
+        if (inventoryMode) {
+          await recordPayment.mutateAsync({
+            id: bill.id,
+            amount: balanceDue,
+            method: paymentMethod,
+          });
+        } else {
           await payBill.mutateAsync(bill.id);
-        });
-        await alertAsync('Paid', 'Bill marked as fully paid.');
+        }
+        toast.success('Bill marked as fully paid');
       } catch (e) {
+        payBill.reset();
         await alertAsync('Error', e instanceof Error ? e.message : 'Could not pay bill');
       }
     })();
@@ -225,12 +237,15 @@ export function BillDetailScreen({
       paymentAmount={paymentAmount}
       formError={formError}
       approvePending={approveBill.isPending}
-      payPending={payBill.isPending}
+      payPending={inventoryMode ? recordPayment.isPending : payBill.isPending}
       recordPending={recordPayment.isPending}
       onApprove={onApprove}
       onPayFull={onPayFull}
+      inventoryMode={inventoryMode}
+      paymentMethod={paymentMethod}
+      onPaymentMethodChange={setPaymentMethod}
       onShowPayment={() => {
-        setPaymentAmount(String(balanceDue));
+        setPaymentAmount(inventoryMode ? '' : String(balanceDue));
         setShowPayment(true);
       }}
       onHidePayment={() => setShowPayment(false)}
@@ -258,7 +273,10 @@ export function BillDetailScreen({
 
   return (
     <SafeAreaView className="flex-1 bg-surface min-h-0" edges={isDesktop ? [] : ['bottom']}>
-      <BusyOverlay visible={busy} title="Updating bill…" />
+      <BusyOverlay
+        visible={busy && !recordPayment.isPending && !payBill.isPending}
+        title="Updating bill…"
+      />
       <OfflineBanner />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -525,6 +543,9 @@ function BillActions({
   onHidePayment,
   onPaymentAmountChange,
   onRecordPayment,
+  inventoryMode,
+  paymentMethod,
+  onPaymentMethodChange,
 }: {
   bill: Bill;
   canApprove: boolean;
@@ -543,6 +564,9 @@ function BillActions({
   onHidePayment: () => void;
   onPaymentAmountChange: (v: string) => void;
   onRecordPayment: () => void;
+  inventoryMode: boolean;
+  paymentMethod: 'CASH' | 'BANK' | 'UPI' | 'CARD' | 'OTHER';
+  onPaymentMethodChange: (v: 'CASH' | 'BANK' | 'UPI' | 'CARD' | 'OTHER') => void;
 }) {
   const downloadButton = (
     <Button
@@ -617,6 +641,33 @@ function BillActions({
             keyboardType="numeric"
             placeholder={String(balanceDue)}
           />
+          {inventoryMode ? (
+            <>
+              <Select
+                label="Payment mode"
+                value={paymentMethod}
+                onChange={(v) =>
+                  v && onPaymentMethodChange(v as typeof paymentMethod)
+                }
+                options={[
+                  { title: 'Cash', value: 'CASH' },
+                  { title: 'UPI', value: 'UPI' },
+                  { title: 'Bank', value: 'BANK' },
+                  { title: 'Card', value: 'CARD' },
+                  { title: 'Other', value: 'OTHER' },
+                ]}
+              />
+              {paymentMethod === 'CARD' ? (
+                <Text className="text-[11px] text-muted mt-2">
+                  Card payments update the bill only — they are not posted to the physical cash book.
+                </Text>
+              ) : (
+                <Text className="text-[11px] text-muted mt-2">
+                  This payment posts to today's cash book as vendor payment (money out).
+                </Text>
+              )}
+            </>
+          ) : null}
           <View className="flex-row gap-2 mt-3">
             <View className="flex-1">
               <Button label="Confirm" onPress={onRecordPayment} loading={recordPending} />

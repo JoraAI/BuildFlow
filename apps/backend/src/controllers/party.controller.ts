@@ -5,12 +5,22 @@
 import { NextFunction, Request, Response } from 'express';
 import * as partyService from '../services/party.service';
 import * as financeService from '../services/finance.service';
-import { ok, created } from '../utils/response';
+import { ok, created, okList, buildMeta } from '../utils/response';
 
 export async function listCustomers(req: Request, res: Response, next: NextFunction) {
   try {
-    const data = await partyService.listCustomers(req.user!.companyId, req.query as never);
-    ok(res, data);
+    const companyId = req.user!.companyId;
+    const q = req.query as { search?: string; active?: string; page?: number; limit?: number };
+    if (q.page != null) {
+      const result = await partyService.listCustomersPaginated(companyId, {
+        search: q.search,
+        active: q.active,
+        page: Number(q.page) || 1,
+        limit: Number(q.limit) || 20,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await partyService.listCustomers(companyId, q));
   } catch (err) {
     next(err);
   }
@@ -50,8 +60,18 @@ export async function deleteCustomer(req: Request, res: Response, next: NextFunc
 
 export async function listVendors(req: Request, res: Response, next: NextFunction) {
   try {
-    const data = await partyService.listVendors(req.user!.companyId, req.query as never);
-    ok(res, data);
+    const companyId = req.user!.companyId;
+    const q = req.query as { search?: string; active?: string; page?: number; limit?: number };
+    if (q.page != null) {
+      const result = await partyService.listVendorsPaginated(companyId, {
+        search: q.search,
+        active: q.active,
+        page: Number(q.page) || 1,
+        limit: Number(q.limit) || 20,
+      });
+      return okList(res, result.rows, buildMeta(result.page, result.limit, result.total));
+    }
+    ok(res, await partyService.listVendors(companyId, q));
   } catch (err) {
     next(err);
   }

@@ -12,7 +12,7 @@ import { assertProjectAccess } from '../middleware/project-access.middleware';
 import { getDefaultProjectId } from './module-gate.service';
 import { nextSequentialNumber } from '../lib/id-generator';
 import { createSalesOrder } from './sales-order.service';
-import type { CreateQuoteInput, QuoteStatusActionInput } from '@buildflow/shared';
+import { businessDateFromInstant, type CreateQuoteInput, type QuoteStatusActionInput } from '@buildflow/shared';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -172,7 +172,7 @@ export async function createQuote(
       customerId: input.customerId ?? null,
       customerName,
       status: 'DRAFT',
-      quoteDate: input.quoteDate ?? new Date(),
+      quoteDate: input.quoteDate ? businessDateFromInstant(input.quoteDate) : businessDateFromInstant(),
       validUntil: input.validUntil ?? null,
       subtotal: round2(subtotal),
       gstAmount: round2(gstAmount),

@@ -11,9 +11,10 @@ import {
   useInfiniteQuery,
   type InfiniteData,
 } from '@tanstack/react-query';
+import { INVENTORY_LIST_PAGE_SIZE } from '@buildflow/shared';
 import { apiFetch, apiFetchList } from '@/lib/api-client';
 
-export const QUOTES_PAGE_SIZE = 50;
+export const QUOTES_PAGE_SIZE = INVENTORY_LIST_PAGE_SIZE;
 
 const quoteKeys = {
   all: ['inventory', 'quotes'] as const,

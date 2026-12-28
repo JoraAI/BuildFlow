@@ -70,7 +70,10 @@ function toPatch<T extends Record<string, unknown>>(input: T): Partial<T> {
 
 /* ── Customers ─────────────────────────────────────────────────────── */
 
-export async function listCustomers(companyId: string, query: { search?: string; active?: string; limit?: number }) {
+function customerListWhere(
+  companyId: string,
+  query: { search?: string; active?: string },
+): Record<string, unknown> {
   const where: Record<string, unknown> = { companyId };
   if (query.search) {
     where.OR = [
@@ -83,11 +86,38 @@ export async function listCustomers(companyId: string, query: { search?: string;
   }
   if (query.active === 'true') where.isActive = true;
   if (query.active === 'false') where.isActive = false;
+  return where;
+}
+
+export async function listCustomers(
+  companyId: string,
+  query: { search?: string; active?: string; limit?: number },
+) {
+  const where = customerListWhere(companyId, query);
   return prisma.customer.findMany({
     where,
     orderBy: { name: 'asc' },
     take: Math.min(query.limit ?? 100, 500),
   });
+}
+
+export async function listCustomersPaginated(
+  companyId: string,
+  query: { search?: string; active?: string; page: number; limit: number },
+) {
+  const page = Math.max(1, query.page);
+  const limit = Math.min(100, Math.max(1, query.limit));
+  const where = customerListWhere(companyId, query);
+  const [rows, total] = await Promise.all([
+    prisma.customer.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.customer.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 export async function getCustomer(companyId: string, id: string) {
@@ -118,7 +148,10 @@ export async function deleteCustomer(companyId: string, id: string) {
 
 /* ── Vendors ───────────────────────────────────────────────────────── */
 
-export async function listVendors(companyId: string, query: { search?: string; active?: string; limit?: number }) {
+function vendorListWhere(
+  companyId: string,
+  query: { search?: string; active?: string },
+): Record<string, unknown> {
   const where: Record<string, unknown> = { companyId };
   if (query.search) {
     where.OR = [
@@ -131,11 +164,38 @@ export async function listVendors(companyId: string, query: { search?: string; a
   }
   if (query.active === 'true') where.isActive = true;
   if (query.active === 'false') where.isActive = false;
+  return where;
+}
+
+export async function listVendors(
+  companyId: string,
+  query: { search?: string; active?: string; limit?: number },
+) {
+  const where = vendorListWhere(companyId, query);
   return prisma.vendor.findMany({
     where,
     orderBy: { name: 'asc' },
     take: Math.min(query.limit ?? 100, 500),
   });
+}
+
+export async function listVendorsPaginated(
+  companyId: string,
+  query: { search?: string; active?: string; page: number; limit: number },
+) {
+  const page = Math.max(1, query.page);
+  const limit = Math.min(100, Math.max(1, query.limit));
+  const where = vendorListWhere(companyId, query);
+  const [rows, total] = await Promise.all([
+    prisma.vendor.findMany({
+      where,
+      orderBy: { name: 'asc' },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.vendor.count({ where }),
+  ]);
+  return { rows, total, page, limit };
 }
 
 export async function getVendor(companyId: string, id: string) {

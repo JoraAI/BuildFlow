@@ -13,6 +13,7 @@ import Razorpay from 'razorpay';
 import { prisma } from '../lib/prisma';
 import { logger } from '../config/logger';
 import { Decimal } from '@prisma/client/runtime/library';
+import { businessDateFromInstant } from '@buildflow/shared';
 import { notify } from './notification.service';
 import { resolveRazorpayConfig } from './integration.service';
 
@@ -218,7 +219,7 @@ export async function handlePaymentCaptured(
       data: {
         companyId: invoice.companyId,
         projectId: invoice.projectId,
-        entryDate: new Date(),
+        entryDate: businessDateFromInstant(),
         description: `Payment captured via Razorpay for ${invoice.invoiceNumber}`,
         reference: paymentId ?? 'razorpay',
         debitAccount: 'Bank',

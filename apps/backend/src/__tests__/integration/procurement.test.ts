@@ -439,6 +439,19 @@ describe('Procurement (integration)', () => {
     expect(movRes.status).toBe(200);
   });
 
+  it('paginated requisitions returns meta with limit 20 default page size', async () => {
+    const res = await authGet(
+      token,
+      `/api/projects/${projectId}/procurement/requisitions?page=1&limit=20`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.meta?.page).toBe(1);
+    expect(res.body.meta?.limit).toBe(20);
+    expect(typeof res.body.meta?.total).toBe('number');
+    expect(Array.isArray(res.body.data)).toBe(true);
+    expect(res.body.data.length).toBeLessThanOrEqual(20);
+  });
+
   it('paginated stock summary returns meta and balances lite can scope resourceIds', async () => {
     const page1 = await authGet(
       token,

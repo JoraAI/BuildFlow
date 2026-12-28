@@ -15,6 +15,7 @@ import type {
   RecordPaymentInput,
   Role,
 } from '@buildflow/shared';
+import { businessDateFromInstant } from '@buildflow/shared';
 import {
   assertCanViewProject,
   getAccessibleProjectIds,
@@ -691,13 +692,19 @@ export async function recordBillPayment(
 
   const isFullyPaid = newPaid >= total;
   const status = isFullyPaid ? 'PAID' : 'APPROVED';
+  const paymentEntryDate = businessDateFromInstant(input.paymentDate ?? new Date());
+  const company = await prisma.company.findUniqueOrThrow({
+    where: { id: companyId },
+    select: { subscriptionPlan: true },
+  });
+  const inventoryTenant = company.subscriptionPlan === 'INVENTORY';
 
   const updated = await prisma.$transaction(async (tx) => {
     const result = await tx.bill.update({
       where: { id },
       data: {
         paidAmount: newPaid,
-        paidAt: isFullyPaid ? (input.paymentDate ?? new Date()) : bill.paidAt,
+        paidAt: isFullyPaid ? paymentEntryDate : bill.paidAt,
         status,
       },
       include: { project: { select: { id: true, name: true } } },
@@ -707,7 +714,7 @@ export async function recordBillPayment(
       data: {
         companyId,
         projectId: bill.projectId,
-        entryDate: input.paymentDate ?? new Date(),
+        entryDate: paymentEntryDate,
         description: `Payment to vendor for bill ${bill.billNumber}`,
         reference: input.reference ?? bill.billNumber,
         debitAccount: 'Accounts Payable',
@@ -721,7 +728,7 @@ export async function recordBillPayment(
     const cashBook = await postAutoInventoryCashBook(tx, {
       companyId,
       recordedBy: userId,
-      entryDate: input.paymentDate ?? new Date(),
+      entryDate: paymentEntryDate,
       direction: 'OUT',
       entryType: 'VENDOR_PAYMENT',
       method: input.method ?? 'BANK',
@@ -731,6 +738,7 @@ export async function recordBillPayment(
       category: bill.category === 'MATERIAL' ? 'RAW_MATERIAL' : 'MISC',
       billId: bill.id,
       vendorId: bill.vendorId,
+      inventoryTenant,
     });
 
     return { result, cashBook };
@@ -769,7 +777,6 @@ export async function payBill(
     id,
     {
       amount: remaining,
-      paymentDate: new Date(),
       method: 'BANK',
     },
     access,
