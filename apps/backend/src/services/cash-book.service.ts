@@ -396,6 +396,8 @@ export async function createCashBookEntry(
     if (!c) throw ApiError.notFound('Customer not found');
   }
 
+  const entryDate = businessDateFromInstant(input.entryDate);
+
   // Duplicate guard: same day + type + amount + description within 2 minutes.
   const since = new Date(Date.now() - 2 * 60 * 1000);
   const dup = await prisma.inventoryCashBookEntry.findFirst({
@@ -424,7 +426,6 @@ export async function createCashBookEntry(
     category = cat.slug;
   }
 
-  const entryDate = businessDateFromInstant(input.entryDate);
   const row = await prisma.inventoryCashBookEntry.create({
     data: {
       companyId,
